@@ -184,3 +184,15 @@ task verify:smoke         # 建置暫存執行檔並驗證 CLI 基本契約
 
 - **切勿提交或外洩** `cookies.txt`、`muse-token.txt`、`muse-config.json`、`browser-profile/` 或 `*.log`（均已列於 [`.gitignore`](.gitignore)）。
 - 本專案為 Alpha 階段的個人工作流獨立實作；上游協議定義已收口於 [`api_endpoints.go`](api_endpoints.go)，便於隨官方更新局部調整。
+
+---
+
+## Star 趨勢圖
+
+<a href="https://www.star-history.com/#Hsiang0717/muse-bridge-cli&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Hsiang0717/muse-bridge-cli&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Hsiang0717/muse-bridge-cli&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=Hsiang0717/muse-bridge-cli&type=Date" />
+ </picture>
+</a>

@@ -184,3 +184,15 @@ See [`docs/architecture.md`](docs/architecture.md) for module boundaries, TUI fo
 
 - **Never commit or share** `cookies.txt`, `muse-token.txt`, `muse-config.json`, `browser-profile/`, or `*.log`. All are excluded in [`.gitignore`](.gitignore).
 - This project is an independent, alpha-stage Go client/bridge for personal workflows. Protocol definitions are isolated in [`api_endpoints.go`](api_endpoints.go) and may require updates as upstream services evolve.
+
+---
+
+## Star History
+
+<a href="https://www.star-history.com/#Hsiang0717/muse-bridge-cli&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Hsiang0717/muse-bridge-cli&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Hsiang0717/muse-bridge-cli&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=Hsiang0717/muse-bridge-cli&type=Date" />
+ </picture>
+</a>
