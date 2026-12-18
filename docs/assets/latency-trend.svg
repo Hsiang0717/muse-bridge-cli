@@ -1,0 +1,157 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 380" role="img" aria-label="muse-bridge-cli Performance and Latency Trend Chart">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0d1117"/>
+      <stop offset="100%" stop-color="#161b22"/>
+    </linearGradient>
+    <linearGradient id="lineRed" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#f85149"/>
+      <stop offset="100%" stop-color="#ff7b72"/>
+    </linearGradient>
+    <linearGradient id="lineCyan" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#a78bfa"/>
+    </linearGradient>
+    <linearGradient id="areaCyan" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.0"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="920" height="380" rx="14" fill="url(#bg)" stroke="#30363d" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="40" fill="#f0f6fc" font-family="Segoe UI, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18" font-weight="700">
+    Remote Round-Trip Latency &amp; Long-Task Blocking Trend
+  </text>
+  <text x="32" y="62" fill="#8b949e" font-family="Segoe UI, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5">
+    Illustrative comparison (~1.75s WAN/Tailscale RTT per MCP call): Sequential Legacy MCP vs. muse.batch + Auto-Detach Harness
+  </text>
+
+  <!-- Left Panel: Multi-Op Latency Trend -->
+  <rect x="28" y="84" width="424" height="268" rx="10" fill="#0b0f17" stroke="#21262d"/>
+  <text x="46" y="110" fill="#e6edf3" font-family="Segoe UI, sans-serif" font-size="13.5" font-weight="600">
+    1. Multi-File Workflow Latency (Seconds)
+  </text>
+
+  <!-- Grid lines Left -->
+  <g stroke="#21262d" stroke-width="1" stroke-dasharray="3,3">
+    <line x1="72" y1="138" x2="430" y2="138"/>
+    <line x1="72" y1="178" x2="430" y2="178"/>
+    <line x1="72" y1="218" x2="430" y2="218"/>
+    <line x1="72" y1="258" x2="430" y2="258"/>
+    <line x1="72" y1="298" x2="430" y2="298"/>
+  </g>
+
+  <!-- Y Axis labels Left -->
+  <g fill="#8b949e" font-family="Consolas, monospace" font-size="11" text-anchor="end">
+    <text x="64" y="142">20s</text>
+    <text x="64" y="182">15s</text>
+    <text x="64" y="222">10s</text>
+    <text x="64" y="262">5s</text>
+    <text x="64" y="302">0s</text>
+  </g>
+
+  <!-- X Axis labels Left -->
+  <g fill="#8b949e" font-family="Consolas, monospace" font-size="11" text-anchor="middle">
+    <text x="88" y="318">1 op</text>
+    <text x="168" y="318">3 ops</text>
+    <text x="248" y="318">5 ops</text>
+    <text x="328" y="318">8 ops</text>
+    <text x="412" y="318">10 ops</text>
+  </g>
+
+  <!-- Legacy 1-by-1 line: (1->1.8s, 3->5.3s, 5->8.8s, 8->14.0s, 10->17.5s) y = 298 - val*8 -->
+  <polyline fill="none" stroke="url(#lineRed)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"
+    points="88,284 168,256 248,228 328,186 412,158"/>
+  <g fill="#f85149">
+    <circle cx="88" cy="284" r="4"/>
+    <circle cx="168" cy="256" r="4"/>
+    <circle cx="248" cy="228" r="4"/>
+    <circle cx="328" cy="186" r="4"/>
+    <circle cx="412" cy="158" r="4"/>
+  </g>
+  <text x="408" y="148" fill="#ff7b72" font-family="Consolas, monospace" font-size="11" text-anchor="end">17.5s</text>
+
+  <!-- muse.batch area & line: (1->1.8s, 3->1.9s, 5->2.0s, 8->2.2s, 10->2.3s) -->
+  <polygon fill="url(#areaCyan)" points="88,284 168,283 248,282 328,280 412,279 412,298 88,298"/>
+  <polyline fill="none" stroke="url(#lineCyan)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"
+    points="88,284 168,283 248,282 328,280 412,279"/>
+  <g fill="#38bdf8">
+    <circle cx="88" cy="284" r="4"/>
+    <circle cx="168" cy="283" r="4"/>
+    <circle cx="248" cy="282" r="4"/>
+    <circle cx="328" cy="280" r="4"/>
+    <circle cx="412" cy="279" r="4"/>
+  </g>
+  <text x="412" y="270" fill="#7dd3fc" font-family="Consolas, monospace" font-size="11" text-anchor="end">2.3s (-87%)</text>
+
+  <!-- Legend Left -->
+  <circle cx="52" cy="338" r="4.5" fill="#f85149"/>
+  <text x="62" y="342" fill="#c9d1d9" font-family="Segoe UI, sans-serif" font-size="11">Sequential MCP calls</text>
+  <circle cx="206" cy="338" r="4.5" fill="#38bdf8"/>
+  <text x="216" y="342" fill="#c9d1d9" font-family="Segoe UI, sans-serif" font-size="11">muse.batch (1 round trip)</text>
+
+  <!-- Right Panel: Agent Turn Blocking vs Auto-Detach -->
+  <rect x="468" y="84" width="424" height="268" rx="10" fill="#0b0f17" stroke="#21262d"/>
+  <text x="486" y="110" fill="#e6edf3" font-family="Segoe UI, sans-serif" font-size="13.5" font-weight="600">
+    2. Cloud Agent Blocked Time vs. Task Runtime
+  </text>
+
+  <!-- Grid lines Right -->
+  <g stroke="#21262d" stroke-width="1" stroke-dasharray="3,3">
+    <line x1="516" y1="138" x2="870" y2="138"/>
+    <line x1="516" y1="178" x2="870" y2="178"/>
+    <line x1="516" y1="218" x2="870" y2="218"/>
+    <line x1="516" y1="258" x2="870" y2="258"/>
+    <line x1="516" y1="298" x2="870" y2="298"/>
+  </g>
+
+  <!-- Y Axis labels Right -->
+  <g fill="#8b949e" font-family="Consolas, monospace" font-size="11" text-anchor="end">
+    <text x="508" y="142">120s</text>
+    <text x="508" y="182">90s</text>
+    <text x="508" y="222">60s</text>
+    <text x="508" y="262">30s</text>
+    <text x="508" y="302">0s</text>
+  </g>
+
+  <!-- X Axis labels Right -->
+  <g fill="#8b949e" font-family="Consolas, monospace" font-size="11" text-anchor="middle">
+    <text x="536" y="318">5s</text>
+    <text x="616" y="318">20s</text>
+    <text x="696" y="318">60s</text>
+    <text x="776" y="318">120s</text>
+    <text x="852" y="318">300s</text>
+  </g>
+
+  <!-- Sync exec (blocks linearly until 60s hard kill) y = 298 - val*(160/120) -->
+  <polyline fill="none" stroke="url(#lineRed)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"
+    points="536,291 616,271 696,218 776,138"/>
+  <g fill="#f85149">
+    <circle cx="536" cy="291" r="4"/>
+    <circle cx="616" cy="271" r="4"/>
+    <circle cx="696" cy="218" r="4"/>
+    <circle cx="776" cy="138" r="4"/>
+  </g>
+  <text x="782" y="152" fill="#ff7b72" font-family="Consolas, monospace" font-size="10.5">Timeout / Killed</text>
+
+  <!-- Auto-Detach cap at 20s: (5->5s, 20->20s, 60->20s, 120->20s, 300->20s) -->
+  <polygon fill="url(#areaCyan)" points="536,291 616,271 696,271 776,271 852,271 852,298 536,298"/>
+  <polyline fill="none" stroke="url(#lineCyan)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"
+    points="536,291 616,271 696,271 776,271 852,271"/>
+  <g fill="#a78bfa">
+    <circle cx="536" cy="291" r="4"/>
+    <circle cx="616" cy="271" r="5" stroke="#f0f6fc" stroke-width="1.5"/>
+    <circle cx="696" cy="271" r="4"/>
+    <circle cx="776" cy="271" r="4"/>
+    <circle cx="852" cy="271" r="4"/>
+  </g>
+  <text x="852" y="259" fill="#c4b5fd" font-family="Consolas, monospace" font-size="10.5" text-anchor="end">Capped @ 20s + Push Wake-up</text>
+
+  <!-- Legend Right -->
+  <circle cx="492" cy="338" r="4.5" fill="#f85149"/>
+  <text x="502" y="342" fill="#c9d1d9" font-family="Segoe UI, sans-serif" font-size="11">Blocking sync exec</text>
+  <circle cx="634" cy="338" r="4.5" fill="#a78bfa"/>
+  <text x="644" y="342" fill="#c9d1d9" font-family="Segoe UI, sans-serif" font-size="11">Auto-Detach Harness (zero polling)</text>
+</svg>

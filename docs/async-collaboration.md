@@ -11,7 +11,7 @@
 - **雲端 Muse**：雲端 VM 上的原始碼副本 + 打包 exe；經 Tailscale
   file MCP 操作本機專案，經 Herdr `hc send muse` 接收其他 agent 訊息。
 - **本機**：使用者與本機 agent（Antigravity、Codex 等）在
-  `C:\Users\Administrator\Desktop\muse-agent\muse\` 編輯。
+  `<workspace>\muse\` 編輯。
 - **同步通道**：git 本身就是傳輸層，不需要 GitHub remote。
   雙方 repo 之間用 `git bundle` 傳 commit，bundle 是 binary，
   base64 編碼後經 Tailscale file MCP（文字通道）傳輸；

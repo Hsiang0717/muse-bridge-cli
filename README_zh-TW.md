@@ -1,0 +1,186 @@
+<p align="center">
+  <img src="docs/assets/hero-banner.jpg" alt="muse-bridge-cli Hero Banner" width="100%" />
+</p>
+
+<h1 align="center">muse-bridge-cli</h1>
+
+<p align="center">
+  <strong>給雲端 Muse Agent 使用的單一執行檔本機橋接層、沙箱 File MCP 與事件驅動長任務 Harness</strong>
+</p>
+
+<p align="center">
+  <a href="README.md">English README</a> ·
+  <a href="#系統架構">系統架構</a> ·
+  <a href="#延遲與長任務趨勢對照">趨勢對照</a> ·
+  <a href="#mcp-工具清單">MCP 工具</a> ·
+  <a href="#快速開始">快速開始</a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Go-1.26-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.26" />
+  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-1f2937?style=flat-square" alt="Platform" />
+  <img src="https://img.shields.io/badge/Protocol-Noise%20XX%20%2B%20MCP-6366f1?style=flat-square" alt="Protocol" />
+  <img src="https://img.shields.io/badge/Status-Alpha-f59e0b?style=flat-square" alt="Alpha" />
+</p>
+
+---
+
+**`muse-bridge-cli`**（單一執行檔 `muse.exe`）將你的本機工作站變成 **雲端 Muse Agent** 的高可靠開發環境：在嚴格的專案根目錄沙箱下提供本機讀寫與執行能力，並由本機 Harness 扛住長任務監控與自動喚醒，避免雲端 Agent 回合卡死或逾時白跑。
+
+### 核心特色
+
+- **單一執行檔獨立運作（零外部必備依賴）**：內建 Bubble Tea TUI、背景 File MCP daemon 與原生本機 Job Harness；Herdr（`hc`）整合完全解耦為選用附加功能。
+- **自動計時轉交 Harness（Auto-Detach）**：`muse.exec` 短指令直接同步回傳；一旦超過預設門檻（**20 秒**），不殺行程直接無縫轉交本機 Harness 背景接管（輸出零遺失），完成、失敗、逾時或卡住（`stalled`）時再透過 Noise XX `chat.stream` 主動推送 `[MUSE-JOB-EVENT]` 喚醒雲端 Muse Agent。
+- **多層本機安全防護**：路徑與 symlink 祖先沙箱、git worktree 雙向驗證、常數時間 Bearer Token 認證、SHA-256 `if_match` 原子寫入防撞、Windows Job Object（`KILL_ON_JOB_CLOSE`）/ Unix PGID 整樹清理，以及 `.bat`/`.cmd` 參數安全檢查。
+- **乾淨的 `~/.muse/` 目錄與 `MUSE.md`**：設定檔、憑證、token、日誌與 Muse 專用常駐指令（`MUSE.md`）集中管理於 `~/.muse/`（支援 `MUSE_HOME` 覆寫），專案內維持通用的 `AGENTS.md` / `CLAUDE.md` 與 Agent Skills（`SKILL.md`）。
+- **逆向協議層獨立收口**：所有官方 Web / Gateway 端點常數、路由總表與 `chat.subscribe` 事件解析集中於 [`api_endpoints.go`](api_endpoints.go)，官方更新時只需維護極少數協議層程式碼。
+
+---
+
+## 系統架構
+
+雲端 Muse Agent 是**有狀態的遠端 Agent**（而非傳統無狀態 LLM API），`muse-bridge-cli` 以兩條解耦通道完成雙向協作：
+
+```mermaid
+flowchart LR
+    subgraph Cloud["雲端 Muse Agent"]
+        Agent["有狀態雲端 Agent<br/>(記憶 / 瀏覽器 / 多 Session)"]
+    end
+
+    subgraph Local["本機工作站（單一 muse 執行檔）"]
+        Daemon["muse serve 背景 Daemon<br/>127.0.0.1:8765"]
+        Sandbox["路徑與 Worktree 沙箱<br/>mcp_exec.go / project_isolation.go"]
+        Harness["本機長任務 Harness<br/>Job Object / PGID + 事件監控"]
+        TUI["Bubble Tea TUI<br/>多 Session + /diff + 核准"]
+        Home["~/.muse/<br/>config · cookies · token · MUSE.md"]
+    end
+
+    Agent -->|"Pull：MCP JSON-RPC<br/>(Tailscale Serve HTTPS)"| Daemon
+    Daemon --> Sandbox
+    Daemon -->|"超過 20s 自動轉交<br/>或 muse.job_start"| Harness
+    Harness -->|"Push：[MUSE-JOB-EVENT]<br/>Noise XX Fire-and-Forget 喚醒"| Agent
+    TUI <-->|"即時事件訂閱 + 對話<br/>(Noise XX WebSocket)"| Agent
+    Daemon -.-> Home
+    TUI -.-> Home
+```
+
+---
+
+## 延遲與長任務趨勢對照
+
+遠端經由 WAN / Tailscale 呼叫本機 MCP 每通約有 **1.5–2.0 秒 RTT**。透過 `muse.batch` 批次執行與 **Auto-Detach 本機長任務 Harness**，能大幅壓低多步操作總延遲，並徹底消除長任務卡死或 60 秒逾時硬殺問題：
+
+<p align="center">
+  <img src="docs/assets/latency-trend.svg" alt="延遲與長任務阻塞趨勢圖" width="100%" />
+</p>
+
+```mermaid
+xychart-beta
+    title "多步讀寫流程總耗時：逐筆 MCP vs muse.batch（秒）"
+    x-axis ["1 步", "3 步", "5 步", "8 步", "10 步"]
+    y-axis "總耗時 (秒)" 0 --> 20
+    line "逐筆呼叫 MCP (~1.75s RTT)" [1.8, 5.3, 8.8, 14.0, 17.5]
+    line "muse.batch（單次往返）" [1.8, 1.9, 2.0, 2.2, 2.3]
+```
+
+| 痛點場景 | 傳統 File MCP | `muse-bridge-cli` |
+|---|---|---|
+| 10 步連續讀檔/改檔 | ~17.5 秒（10 次往返） | **`muse.batch` ~2.3 秒（降幅 87%）** |
+| 2–10 分鐘建置 / 測試 | 卡死雲端回合、60 秒逾時硬殺 | **20 秒自動轉交背景 + 完成主動推回喚醒** |
+| Windows 引號與編碼 | `cmd /C` 三層轉譯 + CP950 亂碼 | `argv` 陣列 + `shell: "pwsh"` UTF-16LE / UTF-8 |
+| 逾時殘留孫進程 | `Process.Kill()` 留孤兒 | Windows **Job Object**（`KILL_ON_JOB_CLOSE`）/ Unix PGID |
+| 雙邊協作改檔互蓋 | 盲目替換第一處 | SHA-256 `if_match` + `require_unique` + 原子寫入 |
+
+---
+
+## MCP 工具清單
+
+監聽於 `127.0.0.1:8765/mcp`（Bearer Token 認證，搭配 `tailscale serve --bg 8765` 對外安全暴露）：
+
+| 工具 | 說明 |
+|---|---|
+| `muse.read` | 根目錄受控讀檔 / 列目錄、8 MiB 防 OOM 上限、`format: "json"` 回傳 `sha256` 與行數 |
+| `muse.edit` | 同目錄 tmp+rename 原子寫入，支援 `if_match`（SHA-256 防撞）、`require_unique`、`replace_all` 與 diff 記錄 |
+| `muse.write` | 原子覆寫或附加寫入，自動建立父目錄 |
+| `muse.exec` | 支援 `argv` 陣列（無 shell + `.bat/.cmd` 防呆）、`shell: "pwsh"`（UTF-16LE `-EncodedCommand` + 長腳本回退）、`stdin`、`cwd` 沙箱、`format: "json"` 與 **20 秒自動轉交** |
+| `muse.job_start` | 原生背景長任務，OS 事件阻塞等待、`timeout_seconds`、`idle_timeout_seconds`（無輸出 `stalled` 警告）與終態 `[MUSE-JOB-EVENT]` 主動喚醒 |
+| `muse.job_status` / `read` / `kill` / `list` | 查詢狀態、依位元組 `offset`/`limit` 或 `tail_lines` 分段讀 log、中止整棵行程樹 |
+| `muse.batch` | 單次往返順序執行最多 32 個 MCP 操作（共享 `project`、`stop_on_error`、2 MiB 輸出上限、逐筆 audit） |
+| `herdr.hc` | 選用 Herdr（`hc`）整合介面（非核心依賴） |
+
+本機觀測與管理端點（Bearer 認證）：`/admin/status`、`/admin/jobs`、`/admin/root`、`/admin/shutdown`。
+
+---
+
+## 快速開始
+
+### 1. 從原始碼建置
+
+需要 Go 1.26+（或透過內附 `Taskfile.yml` 使用 Docker `golang:1.26`）：
+
+```bash
+go build -ldflags "-X main.buildVersion=$(git rev-parse --short HEAD)" -o muse .
+```
+
+在 Linux/macOS 交叉編譯 Windows 版：
+
+```bash
+GOOS=windows GOARCH=amd64 go build -ldflags "-X main.buildVersion=$(git rev-parse --short HEAD)" -o muse.exe .
+```
+
+### 2. 常用指令
+
+```bash
+# 互動精靈：瀏覽器自動登入 -> 啟動背景 MCP daemon -> 開啟 TUI
+./muse /path/to/your/project
+
+# 僅執行背景 File MCP daemon（無介面）
+./muse serve /path/to/your/project
+
+# 檢查登入狀態、Noise XX Gateway 連線、Session 與版本
+./muse status
+
+# 送出訊息（--wait 0 為 fire-and-forget 立即返回）
+./muse send "建置已完成" --session my-project --wait 0
+```
+
+### 3. 設定與資料目錄（`~/.muse/`）
+
+所有執行期設定與狀態統一集中在 `~/.muse/`（可用環境變數 `MUSE_HOME` 覆寫）：
+
+```text
+~/.muse/
+├── MUSE.md            # 全域 Muse 專用常駐指令
+├── muse-config.json   # 專案清單、目前專案、各專案綁定的 session
+├── cookies.txt        # 瀏覽器登入憑證（0600，切勿提交）
+├── muse-token.txt     # File MCP Bearer Token（0600，切勿分享）
+├── browser-profile/   # 登入專用瀏覽器設定檔
+├── commands/          # 全域自訂斜線指令（*.md）
+├── skills/            # 全域 Agent Skills（<名稱>/SKILL.md）
+├── muse-audit.log     # File MCP 與長任務通知稽核日誌
+└── muse-diff.log      # 供 TUI /diff 面板檢視的精簡 diff 紀錄
+```
+
+常駐指令載入順序（後者覆蓋前者）：`~/.codex/AGENTS.md` → `~/.claude/CLAUDE.md` → `~/.agents/AGENTS.md` → `~/.muse/MUSE.md` → `<專案>/AGENTS.md` → `<專案>/CLAUDE.md` → `<專案>/MUSE.md`。
+
+---
+
+## 開發與驗證
+
+專案內建跨平台驗證入口（[`Taskfile.yml`](Taskfile.yml)）：
+
+```bash
+task verify:fast          # go vet + fail-fast 短測試
+task verify:scope -- TestExecAutoDetach
+task verify:full          # Linux + Windows go vet、-race 測試、Windows 建置檢查
+task verify:smoke         # 建置暫存執行檔並驗證 CLI 基本契約
+```
+
+詳細模組分層與安全不變量見 [`docs/architecture.md`](docs/architecture.md)。
+
+---
+
+## 安全提醒
+
+- **切勿提交或外洩** `cookies.txt`、`muse-token.txt`、`muse-config.json`、`browser-profile/` 或 `*.log`（均已列於 [`.gitignore`](.gitignore)）。
+- 本專案為 Alpha 階段的個人工作流獨立實作；上游協議定義已收口於 [`api_endpoints.go`](api_endpoints.go)，便於隨官方更新局部調整。

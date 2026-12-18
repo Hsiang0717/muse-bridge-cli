@@ -2,17 +2,25 @@
 *.exe
 muse
 muse.new.exe
+*.old.exe
 *.zip
 
-# Secrets / local state (never commit)
+# Secrets / credentials / local runtime state (never commit)
 cookies.txt
 *-token.txt
 muse-config.json
 muse-go-config.json
+muse-restart.json
 muse-go-profile/
+browser-profile/
 *-audit.log
+*-diff.log
 muse-hc-sent.jsonl
 *.log
+.env
+.env.*
+*.pem
+*.key
 
 # Sync artifacts / backups
 *.bundle
