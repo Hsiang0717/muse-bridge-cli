@@ -31,7 +31,12 @@ type config struct {
 	VMID     string    `json:"vm_id,omitempty"`
 	Projects []project `json:"projects,omitempty"`
 	Current  string    `json:"current,omitempty"` // current project path
-	// Session bound to terminal (herdr) mode.
+	// Legacy alias from the old split model (TUI session vs herdr
+	// terminal session). A session is an agent instance, not a
+	// channel: TUI and hc terminal share the project's default
+	// session, and /session new creates sub-agent instances. The
+	// herdr fields are kept (never deleted) as an alias of the
+	// unified project session; see unifyLegacyHerdrSession.
 	HerdrSessionID    string `json:"herdr_session_id,omitempty"`
 	HerdrSessionTitle string `json:"herdr_session_title,omitempty"`
 	// CopyOnRelease copies a mouse text selection when the button
@@ -83,6 +88,7 @@ func loadConfig() config {
 	if cfg.Current == "" {
 		cfg.Current = exeDir()
 	}
+	unifyLegacyHerdrSession(&cfg)
 	cfgVal = &cfg
 	if info, err := os.Stat(configPath()); err == nil {
 		cfgModTime = info.ModTime()
@@ -117,6 +123,7 @@ func mergeDiskConfigLocked() {
 	if cfgVal.CopyOnRelease == nil && disk.CopyOnRelease != nil {
 		cfgVal.CopyOnRelease = disk.CopyOnRelease
 	}
+	defer unifyLegacyHerdrSession(cfgVal)
 	known := map[string]int{}
 	for i, pr := range cfgVal.Projects {
 		known[pr.Path] = i
@@ -242,6 +249,12 @@ func setProjectSession(path string, s session) {
 			found = true
 		}
 	}
+	if path == cfgVal.Current && s.ID != "" {
+		// Keep the legacy herdr alias pointing at the unified
+		// project session.
+		cfgVal.HerdrSessionID = s.ID
+		cfgVal.HerdrSessionTitle = s.Title
+	}
 	if !found {
 		cfgVal.Projects = append(cfgVal.Projects, project{
 			Name: filepath.Base(path), Path: path,
@@ -256,13 +269,58 @@ func herdrSession() (id, title string, ok bool) {
 	return cfg.HerdrSessionID, cfg.HerdrSessionTitle, cfg.HerdrSessionID != ""
 }
 
+// setHerdrSession records the legacy alias and, under the unified
+// model, binds the same session as the current project's default.
 func setHerdrSession(s session) {
 	loadConfig()
 	cfgMu.Lock()
 	defer cfgMu.Unlock()
 	cfgVal.HerdrSessionID = s.ID
 	cfgVal.HerdrSessionTitle = s.Title
+	if s.ID != "" {
+		bindProjectSessionLocked(cfgVal.Current, s)
+	}
 	saveConfigLocked()
+}
+
+// bindProjectSessionLocked binds s to the project at path, creating
+// the project entry if needed. Caller holds cfgMu.
+func bindProjectSessionLocked(path string, s session) {
+	for i := range cfgVal.Projects {
+		if cfgVal.Projects[i].Path == path {
+			cfgVal.Projects[i].SessionID = s.ID
+			cfgVal.Projects[i].SessionTitle = s.Title
+			return
+		}
+	}
+	cfgVal.Projects = append(cfgVal.Projects, project{
+		Name: filepath.Base(path), Path: path,
+		SessionID: s.ID, SessionTitle: s.Title,
+	})
+}
+
+// unifyLegacyHerdrSession migrates the old split model: if a herdr
+// terminal session was stored separately, the current project adopts
+// it as its default session when it has none of its own (project
+// session wins when both exist). The herdr fields stay as a legacy
+// alias; the server-side session is never deleted. Idempotent.
+func unifyLegacyHerdrSession(cfg *config) {
+	if cfg.HerdrSessionID == "" || cfg.Current == "" {
+		return
+	}
+	for i := range cfg.Projects {
+		if cfg.Projects[i].Path == cfg.Current {
+			if cfg.Projects[i].SessionID == "" {
+				cfg.Projects[i].SessionID = cfg.HerdrSessionID
+				cfg.Projects[i].SessionTitle = cfg.HerdrSessionTitle
+			}
+			return
+		}
+	}
+	cfg.Projects = append(cfg.Projects, project{
+		Name: filepath.Base(cfg.Current), Path: cfg.Current,
+		SessionID: cfg.HerdrSessionID, SessionTitle: cfg.HerdrSessionTitle,
+	})
 }
 
 // sessionConfigBinding finds every config slot (project sessions,
@@ -316,11 +374,8 @@ func clearSessionConfigBinding(id string) {
 	saveConfigLocked()
 }
 
-// defaultProjectSessionTitle names a project's own session.
+// defaultProjectSessionTitle names a project's default agent
+// instance, shared by the TUI and the hc terminal.
 func defaultProjectSessionTitle(path string) string {
 	return "muse: " + filepath.Base(path)
-}
-
-func defaultHerdrSessionTitle(path string) string {
-	return "herdr: " + filepath.Base(path)
 }

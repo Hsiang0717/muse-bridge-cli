@@ -32,7 +32,7 @@ type slashCommand struct {
 var slashCommands = []slashCommand{
 	{"help", "顯示指令與快捷鍵說明", ""},
 	{"project", "列出或切換專案（工作範圍）", "[路徑|名稱]"},
-	{"session", "列出或切換 session（不汙染主對話）", "[list|new 名稱|名稱|main]"},
+	{"session", "agent 實例：列出/切換檢視/new 開 sub-agent/default 回專案 agent", "[list|new 名稱|名稱|default|main]"},
 	{"status", "顯示專案、session、file MCP、hc 狀態", ""},
 	{"attach", "附加檔案（路徑隨訊息送出）", "<路徑>"},
 	{"history", "顯示輸入歷史", ""},
@@ -495,7 +495,7 @@ var placeholderHints = []string{
 	"輸入訊息，或 / 查看指令",
 	"@檔案 附加檔案，例如 @README.md",
 	"/project 切換專案",
-	"/session 切換 session（不汙染主對話）",
+	"/session new <名稱> 開 sub-agent 實例",
 	"/skills 查看 Agent Skills",
 	"? 查看快捷鍵",
 	"直接問 Muse，或請它改這個專案的程式",
@@ -537,7 +537,7 @@ func welcomeLines(sess session, sessReady bool, hc hcStatus) []string {
 	if !sessReady {
 		sessText = "連接中…（預設 " + defaultProjectSessionTitle(proj) + "）"
 	} else if sess.ID != "" {
-		sessText += "（專案專用，不汙染主對話）"
+		sessText += "（agent 實例；專案預設與 hc 共用，不汙染主對話）"
 	}
 	exe, _ := os.Executable()
 	return []string{
@@ -546,7 +546,7 @@ func welcomeLines(sess session, sessReady bool, hc hcStatus) []string {
 		statusStyle.Render("  Session: " + sessText),
 		statusStyle.Render("  " + fileMCPStatusText(true)),
 		statusStyle.Render("  Herdr/" + hc.text(true)),
-		statusStyle.Render("  其他 agent 呼叫 Muse: hc send muse \"...\" · 讀回覆: hc read muse"),
+		statusStyle.Render("  其他 agent 呼叫 Muse: hc send muse \"...\"（訊息會出現在這個 session，標示 （hc））"),
 		statusStyle.Render(fmt.Sprintf("  啟動 hc 終端: hc run --bg --name muse %s terminal", exe)),
 		statusStyle.Render("  輸入 / 查看指令 · @ 附加檔案 · ? 快捷鍵 · /help 說明"),
 		"",
@@ -708,6 +708,7 @@ func shortcutLines() []string {
 		"",
 		statusStyle.Render("  指令: /help /project /session /status /attach /history /search /export /copy /theme /bell /skills /skill /clear /quit"),
 		statusStyle.Render("  自訂指令: <專案>/.muse/commands/<名稱>.md（$ARGUMENTS 代入參數）"),
+		statusStyle.Render("  Session = agent 實例: 專案預設與 hc 共用 · /session new <名稱> 開 sub-agent · /session default 回專案 agent"),
 		statusStyle.Render("  Agent Skills: /skills 列出 · /skill <名稱> [參數] 或 /<skill名稱> 呼叫（.muse/skills/<名稱>/SKILL.md）"),
 		statusStyle.Render("  按 Esc 或 ? 關閉"),
 	}

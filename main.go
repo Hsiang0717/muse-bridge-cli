@@ -455,8 +455,9 @@ func (s *gatewaySender) HistoryMessages(sessionID string, limit int) ([]syncMess
 	return syncMessages(events), nil
 }
 
-// resolveProjectSession returns the project's bound session, creating
-// and binding the default named one on first use.
+// resolveProjectSession returns the project's default agent
+// instance session (shared by TUI and hc terminal), creating and
+// binding the default named one on first use.
 func (s *gatewaySender) resolveProjectSession() (session, error) {
 	path := currentProject()
 	if id, title, ok := projectSession(path); ok {
@@ -475,20 +476,14 @@ func (s *gatewaySender) resolveProjectSession() (session, error) {
 	return sess, nil
 }
 
-// resolveHerdrSession is resolveProjectSession for terminal mode.
-func (s *gatewaySender) resolveHerdrSession() (session, error) {
-	if id, title, ok := herdrSession(); ok {
-		return s.validateStoredSession(
-			session{ID: id, Title: title, IsThread: true},
-			func(ns session) { setHerdrSession(ns) }), nil
-	}
-	sess, err := s.EnsureNamedSession(defaultHerdrSessionTitle(currentProject()))
-	if err != nil {
-		return session{}, err
-	}
-	setHerdrSession(sess)
-	s.registerSessionBinding(sess, func(ns session) { setHerdrSession(ns) })
-	return sess, nil
+// resolveTerminalSession resolves the session for hc terminal mode:
+// the project's default agent instance, the SAME session the TUI
+// shows. A session is an agent instance, not a channel — other
+// agents' hc messages land in the conversation the user is looking
+// at. Extra instances are explicit: terminal --session <name>
+// (suggested hc name muse-<name>), /session new <name> in the TUI.
+func (s *gatewaySender) resolveTerminalSession() (session, error) {
+	return s.resolveProjectSession()
 }
 
 func (s *gatewaySender) SendStream(text string, onPartial func(string), onTool func(string)) (string, error) {
@@ -633,8 +628,10 @@ func runTerminal(in io.Reader, out io.Writer, s terminalSender) {
 			continue
 		}
 		// Prefix each message with the current project so Muse knows
-		// the working scope; the file MCP root already follows it.
-		reply, err := s.Send("[project: " + currentProject() + "]\n" + q.text)
+		// the working scope (file MCP root follows it), plus a
+		// [via hc] marker so the TUI can label agent-originated
+		// messages in the shared project session.
+		reply, err := s.Send("[project: " + currentProject() + "]\n" + viaHCMarker + "\n" + q.text)
 		var b strings.Builder
 		b.WriteString("<<<MUSE-REPLY-BEGIN>>>\n")
 		if err != nil {
@@ -672,22 +669,24 @@ func cmdTerminal(args []string) int {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 1
 	}
-	// Default: a dedicated herdr session, so other agents calling
-	// through hc do not pollute the main chat. --session main opts out.
+	// Default: the project's default agent instance — the same
+	// session the TUI shows, so hc traffic is visible live.
+	// --session <name> runs a separate sub-agent instance (use hc
+	// name muse-<name>); --session main opts into the main chat.
 	var sess session
 	var err error
 	if sessionArg != "" {
 		sess, err = s.ResolveSession(sessionArg, true)
 	} else {
-		sess, err = s.resolveHerdrSession()
+		sess, err = s.resolveTerminalSession()
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "session 解析失敗，改用主對話:", err)
 		sess = session{Title: "main"}
 	}
 	// Explicit --session: remember the title so a mid-run 404 can
-	// recreate it; the default herdr session is already registered
-	// (with persistence) by resolveHerdrSession.
+	// recreate it; the default project session is already registered
+	// (with persistence) by resolveTerminalSession.
 	if sessionArg != "" {
 		s.registerSessionBinding(sess, nil)
 	}
@@ -700,7 +699,7 @@ func usage() {
 	fmt.Println(`muse：個人 Muse 本機端，一個 exe 搞定
 
   muse [專案路徑]     登入檢查 + file MCP + 聊天介面（雙擊就是這個）
-  muse terminal [--session <名稱|main>]  Herdr hc 迴圈（預設 herdr 專用 session）
+  muse terminal [--session <名稱|main>]  Herdr hc 迴圈（預設與 TUI 共用專案 session；--session 名稱 = sub-agent 實例，hc 名稱建議 muse-<名稱>）
   muse serve [路徑]   只跑 file MCP（無介面）
   muse login          開瀏覽器登入，自動存 cookies
   muse status         登入、連線、專案狀態

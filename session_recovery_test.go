@@ -114,9 +114,9 @@ func TestHistoryRecoversStaleSession(t *testing.T) {
 	}
 }
 
-// Startup validation: stored herdr id 404s on the probe, so
-// resolveHerdrSession returns the recreated session immediately.
-func TestResolveHerdrSessionValidatesStored(t *testing.T) {
+// Startup validation: stored (legacy herdr) id 404s on the probe,
+// so resolveTerminalSession returns the recreated session immediately.
+func TestResolveTerminalSessionValidatesStored(t *testing.T) {
 	dir := t.TempDir()
 	withTempConfig(t, dir)
 	setHerdrSession(session{ID: "stale-id", Title: "herdr: proj", IsThread: true})
@@ -128,7 +128,7 @@ func TestResolveHerdrSessionValidatesStored(t *testing.T) {
 		}
 		return nil, nil
 	}
-	sess, err := s.resolveHerdrSession()
+	sess, err := s.resolveTerminalSession()
 	if err != nil || sess.ID != "live-id" || sess.Title != "herdr: proj" {
 		t.Fatalf("resolved: %+v %v", sess, err)
 	}
@@ -147,7 +147,7 @@ func TestValidateKeepsSessionOnTransientError(t *testing.T) {
 	s.historyFn = func(sessionID string, limit int) ([]map[string]any, error) {
 		return nil, &gatewayError{503, "warming up"}
 	}
-	sess, err := s.resolveHerdrSession()
+	sess, err := s.resolveTerminalSession()
 	if err != nil || sess.ID != "maybe-id" {
 		t.Fatalf("transient probe must keep session: %+v %v", sess, err)
 	}

@@ -281,3 +281,32 @@ func dedupeSync(msgs []syncMessage, seen map[string]bool) []syncMessage {
 	}
 	return out
 }
+
+// viaHCMarker tags messages other agents send through the hc
+// terminal into the shared project session, so the TUI can label
+// their origin. It is stripped before display.
+const viaHCMarker = "[via hc]"
+
+// stripMessageMarkers removes the machine prefixes muse.exe adds to
+// outgoing user messages ([project: ...] scope line, [via hc]
+// origin line, in either order) and reports whether the message
+// arrived via hc.
+func stripMessageMarkers(text string) (clean string, viaHC bool) {
+	rest := text
+	for i := 0; i < 2; i++ {
+		line, tail, found := strings.Cut(rest, "\n")
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(trimmed, "[project:") && strings.HasSuffix(trimmed, "]"):
+		case trimmed == viaHCMarker:
+			viaHC = true
+		default:
+			return rest, viaHC
+		}
+		if !found {
+			return "", viaHC
+		}
+		rest = tail
+	}
+	return rest, viaHC
+}

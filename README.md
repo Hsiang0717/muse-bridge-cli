@@ -22,18 +22,23 @@
 
 也可以從命令列：`muse.exe D:\path\to\project` 直接開該專案。切換專案時，聊天 session 也會跟著切到該專案自己的 session。
 
-## Session（不汙染主對話）
+## Session = agent 實例（不汙染主對話）
 
-每個專案有自己的 session（側邊對話），預設自動建立並綁定，專案工作不會進主對話；Herdr terminal 也有專用 session。聊天介面裡：
+一個 session 就是一個 agent 實例（有自己的上下文），不是溝通管道。每個專案有一個預設 agent 實例，**TUI 和 Herdr hc terminal 共用同一個 session**：其他 agent 用 `hc send muse` 送的訊息會直接出現在 TUI 裡，標示「You（hc）」，你不用切換就看得到。專案工作不會進主對話（主對話永遠是獨立的）。
 
-- `/session` 或 `/session list` — 列出 session（`*` 是目前）
-- `/session new 名稱` — 建立新 session 並切換（綁定目前專案）
-- `/session 名稱|id` — 切換到既有 session
+聊天介面裡：
+
+- `/session` 或 `/session list` — 列出 agent 實例（`*` 是目前檢視）
+- `/session new 名稱` — 建立 sub-agent 實例（自己的上下文）並切換檢視；不改變專案預設，hc terminal 照樣對專案 agent 說話
+- `/session 名稱|id` — 切換檢視到既有實例
+- `/session default` — 回到專案預設 agent
 - `/session main` — 回到主對話
 
-狀態列會顯示目前 session。TUI 閒置時每約 6 秒同步目前 session 的新訊息：在 web、手機或 `hc send muse` 送進同一個 session 的訊息，會自動出現在 TUI 裡（重複的會去重）。
+狀態列會顯示目前檢視的實例。TUI 閒置時每約 6 秒同步目前 session 的新訊息：在 web、手機或 `hc send muse` 送進同一個 session 的訊息，會自動出現在 TUI 裡（重複的會去重）。
 
-命令列：`muse terminal --session 名稱` 指定 terminal 的 session（`--session main` 用主對話）；`muse send "訊息" --session 名稱` 送到指定 session。
+命令列：`muse terminal` 預設就是專案 agent（與 TUI 共用）；`muse terminal --session 名稱` 為某個 sub-agent 實例開 hc 終端，hc 名稱建議 `muse-<名稱>`（例如 `hc run --bg --name muse-reviewer muse.exe terminal --session reviewer`，其他 agent 用 `hc send muse-reviewer` 呼叫它）；`--session main` 用主對話。`muse send "訊息" --session 名稱` 送到指定實例。
+
+舊版設定裡分開存的 herdr session 會自動遷移：專案已有 session 就用專案的，否則沿用舊 herdr session 當專案預設；舊欄位保留為 alias，伺服器上的 session 不會被刪除。
 
 ## Herdr
 
@@ -53,7 +58,7 @@ hc read muse --lines 50
 | 指令 | 用途 |
 |---|---|
 | `muse [路徑]` | 登入檢查 + file MCP + 聊天介面（雙擊就是這個） |
-| `muse terminal [--session 名稱\|main]` | Herdr hc 迴圈（預設 herdr 專用 session） |
+| `muse terminal [--session 名稱\|main]` | Herdr hc 迴圈（預設與 TUI 共用專案 session；--session 名稱 = sub-agent 實例） |
 | `muse serve [路徑]` | 只跑 file MCP，無介面 |
 | `muse login` | 開瀏覽器登入，自動存 cookies |
 | `muse status` | 登入、連線、專案狀態 |

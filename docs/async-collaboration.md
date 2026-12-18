@@ -89,3 +89,11 @@
   減少同檔交疊。
 - 雙方都改了「指令清單」這類註冊表：這類檔案最容易撞，
   改之前務必認領。
+
+## Session 模型（agent 實例，不是管道）
+
+- 一個 session = 一個 agent 實例（自己的上下文）。專案預設實例由 TUI 與 hc terminal **共用**：其他 agent `hc send muse` 的訊息直接進使用者正在看的對話，TUI 標示「You（hc）」（terminal 送出時加 `[via hc]` 標記，顯示時剝除）。
+- 需要平行/隔離上下文時開 sub-agent：TUI `/session new <名稱>`，或 `muse terminal --session <名稱>`（hc 名稱 `muse-<名稱>`）。切換 TUI 檢視（`/session <名稱>`）不改變專案預設綁定，hc terminal 不會被檢視切換帶走；`/session default` 回專案 agent。
+- 主對話（session_id 空）永遠獨立，專案工作不進主對話。
+- 遷移：舊設定分開的 `herdr_session_id` 自動統一到專案 session（專案已有就用專案的，否則沿用舊 herdr 的）；舊欄位保留為 legacy alias，不刪伺服器 session。session 失效（404）自動重建並回寫綁定，alias 一併更新。
+- 協作禮儀：派工給 sub-agent 時在訊息裡寫明任務範圍與回報方式；sub-agent 的結論由派工方彙整回專案 session，不要讓多個實例同時改同一批檔案（見上方認領規則）。

@@ -18,14 +18,10 @@ import (
 )
 
 // normalizeForDedupe reduces text to its letter/digit/CJK core so
-// markdown markers, punctuation, whitespace, and the [project: ...]
-// prefix do not defeat echo matching.
+// markdown markers, punctuation, whitespace, and the [project: ...] /
+// [via hc] prefixes do not defeat echo matching.
 func normalizeForDedupe(text string) string {
-	if strings.HasPrefix(text, "[project:") {
-		if i := strings.Index(text, "\n"); i >= 0 {
-			text = text[i+1:]
-		}
-	}
+	text, _ = stripMessageMarkers(text)
 	var b strings.Builder
 	for _, r := range strings.ToLower(text) {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {

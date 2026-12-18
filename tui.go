@@ -408,14 +408,19 @@ func (m *tuiModel) renderSync(msgs []syncMessage) int {
 		m.maxSyncSeq = max(m.maxSyncSeq, msg.Seq)
 		label := "Muse"
 		style := museStyle
+		text := msg.Text
 		if msg.Role == "user" {
 			label = "You"
 			style = userStyle
+			var viaHC bool
+			text, viaHC = stripMessageMarkers(text)
+			if viaHC {
+				label += "（hc）"
+			}
 		}
 		if msg.Source != "" {
 			label += "（" + msg.Source + "）"
 		}
-		text := msg.Text
 		if msg.Role == "assistant" {
 			text = m.renderMarkdown(text)
 		}
@@ -760,8 +765,17 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 	return nil
 }
 
-// sessionSlash handles /session list|new|<name|id>|main. Gateway
-// calls run as tea.Cmd so the UI never blocks.
+// sessionSlash handles /session list|new <name>|<name|id>|default|main.
+//
+// Session model: a session is an agent instance, not a channel. The
+// project's default instance is shared by this TUI and the hc
+// terminal (agent messages appear here live, labelled （hc）).
+// /session new <name> spawns a sub-agent instance with its own
+// context; /session <name> switches this view to that instance;
+// /session default returns to the project agent. Switching the view
+// never rebinds the project default, so the hc terminal keeps
+// talking to the project agent. Gateway calls run as tea.Cmd so the
+// UI never blocks.
 func (m *tuiModel) sessionSlash(parts []string) tea.Cmd {
 	sender := m.sender
 	if len(parts) < 2 || parts[1] == "list" {
@@ -773,25 +787,28 @@ func (m *tuiModel) sessionSlash(parts []string) tea.Cmd {
 	if parts[1] == "new" {
 		name := strings.Join(parts[2:], " ")
 		if name == "" {
-			name = defaultProjectSessionTitle(currentProject())
+			m.lines = append(m.lines, toolStyle.Render(
+				"usage: /session new <名稱>（建立 sub-agent 實例，hc 終端: muse terminal --session <名稱>，hc 名稱建議 muse-<名稱>）"))
+			m.refresh()
+			return nil
 		}
 		return func() tea.Msg {
 			sess, err := sender.StartSession(name)
 			if err != nil {
 				return sessionMsg{action: "switch", err: err}
 			}
-			setProjectSession(currentProject(), sess)
+			sender.registerSessionBinding(sess, nil)
 			return sessionMsg{action: "switch", current: sess}
 		}
+	}
+	if parts[1] == "default" || parts[1] == "project" {
+		return initSessionCmd(sender)
 	}
 	arg := strings.Join(parts[1:], " ")
 	return func() tea.Msg {
 		sess, err := sender.ResolveSession(arg, false)
 		if err != nil {
 			return sessionMsg{action: "switch", err: err}
-		}
-		if sess.ID != "" {
-			setProjectSession(currentProject(), sess)
 		}
 		msgs, err := sender.HistoryMessages(sess.ID, 60)
 		return sessionMsg{action: "switch", current: sess, history: msgs, err: err}
@@ -960,7 +977,7 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				m.lines = append(m.lines, toolStyle.Render(mark+s.label()))
 			}
-			m.lines = append(m.lines, toolStyle.Render("切換: /session <名稱|id> · 主對話: /session main · 新建: /session new <名稱>"))
+			m.lines = append(m.lines, toolStyle.Render("切換檢視: /session <名稱|id> · 回專案 agent: /session default · 主對話: /session main · 新 sub-agent: /session new <名稱>"))
 		case "init", "switch":
 			m.followBottom = true
 			m.newBelow = false
