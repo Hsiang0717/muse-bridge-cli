@@ -83,7 +83,7 @@ func (s *gatewaySender) liveSessionID(id string) string {
 
 // recoverStaleSession replaces a dead session id with a live session
 // of the same title, clearing and re-persisting config bindings.
-// Concurrent callers (TUI send + sync poll) share one recovery.
+// Concurrent callers (TUI send + event sync) share one recovery.
 func (s *gatewaySender) recoverStaleSession(oldID string) (session, error) {
 	s.rec.mu.Lock()
 	if live, ok := s.rec.remap[oldID]; ok {

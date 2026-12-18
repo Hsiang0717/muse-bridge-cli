@@ -450,7 +450,7 @@ func (s *gatewaySender) historyEvents(sessionID string, limit int) ([]map[string
 
 // HistoryMessages returns displayable messages of one session. A
 // stale session id (404) is recovered and the read retried once, so
-// TUI init/switch and the sync poll self-heal.
+// TUI init/switch and event sync self-heal.
 func (s *gatewaySender) HistoryMessages(sessionID string, limit int) ([]syncMessage, error) {
 	sessionID = s.liveSessionID(sessionID)
 	events, err := s.historyEvents(sessionID, limit)
@@ -821,6 +821,8 @@ func main() {
 		os.Exit(cmdRestartTerminal(args[1:]))
 	case "skills":
 		os.Exit(cmdSkills(args[1:]))
+	case "probe-subscribe":
+		os.Exit(cmdProbeSubscribe(args[1:]))
 	case "help", "-h", "--help":
 		usage()
 	default:

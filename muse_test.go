@@ -103,14 +103,6 @@ func TestProjectSwitchAndServeRoot(t *testing.T) {
 	}
 }
 
-func TestPollInterval(t *testing.T) {
-	if pollInterval(0) != 500*time.Millisecond ||
-		pollInterval(30*time.Second) != time.Second ||
-		pollInterval(120*time.Second) != 2*time.Second {
-		t.Fatal("adaptive polling wrong")
-	}
-}
-
 func TestPartialReply(t *testing.T) {
 	events := []map[string]any{
 		{"event_name": "message.assistant", "seq": float64(11),

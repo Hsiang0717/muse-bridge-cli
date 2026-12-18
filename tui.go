@@ -159,6 +159,11 @@ type tuiModel struct {
 	pendingPartial *partialBlock
 	pendingShell   []shellMsg
 	syncErrShown   bool
+	// event-driven sync (tui_events.go): subscribe wake-ups,
+	// coalesced so a burst of events pulls history once.
+	events       *subscribeSource
+	syncInFlight bool
+	syncPending  bool
 
 	// approval picker state
 	pending       []approval
@@ -199,6 +204,7 @@ func initialTUIModel(sender *gatewaySender) tuiModel {
 	ti.CharLimit = 8000
 	m := tuiModel{
 		sender:       sender,
+		events:       &subscribeSource{},
 		input:        ti,
 		seen:         map[string]bool{},
 		renderedFP:   map[string]bool{},
@@ -235,7 +241,7 @@ func (m tuiModel) Init() tea.Cmd {
 	if m.restoreSession != nil {
 		sessCmd = switchSessionCmd(m.sender, *m.restoreSession)
 	}
-	return tea.Batch(textinput.Blink, pollApprovalsCmd(m.sender), tickCmd(),
+	return tea.Batch(textinput.Blink, fetchApprovalsCmd(m.sender), tickCmd(), startEventsCmd(m),
 		sessCmd, hcStatusCmd())
 }
 
@@ -579,7 +585,9 @@ func tickCmd() tea.Cmd {
 	return tea.Tick(2*time.Second, func(time.Time) tea.Msg { return tickMsg{} })
 }
 
-func pollApprovalsCmd(s *gatewaySender) tea.Cmd {
+// fetchApprovalsCmd pulls approvals once (startup / after a
+// decision). Steady-state updates arrive as approvals.* events.
+func fetchApprovalsCmd(s *gatewaySender) tea.Cmd {
 	return func() tea.Msg {
 		pending, err := s.Approvals()
 		return approvalsMsg{pending: pending, err: err}
@@ -1071,7 +1079,7 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tickMsg:
-		cmds := []tea.Cmd{tickCmd(), pollApprovalsCmd(m.sender), auditCmd()}
+		cmds := []tea.Cmd{tickCmd(), auditCmd()}
 		if m.noticeTicks > 0 {
 			m.noticeTicks--
 			if m.noticeTicks == 0 {
@@ -1088,12 +1096,8 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// A cloud deploy may have swapped the exe on disk.
 			m.checkUpdateBanner()
 		}
-		// Idle sync every ~6s: pull messages that arrived from web,
-		// phone, or hc into this view. Skipped while busy; the reply
-		// handler triggers a catch-up sync instead.
-		if m.sessReady && !m.busy && m.syncTick%3 == 0 {
-			cmds = append(cmds, syncCmd(m.sender, m.sess.ID))
-		}
+		// No timed sync poll: sessions.updated events wake an
+		// immediate history pull (see eventWakeMsg).
 		return m, tea.Batch(cmds...)
 	case activityTickMsg:
 		m.activityTick++
@@ -1197,14 +1201,39 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.refresh()
 		return m, nil
+	case eventWakeMsg:
+		if msg.ev.hasPending {
+			// approvals.snapshot / approvals.* carry the pending
+			// list directly; reuse the approvals handler.
+			return m.update(approvalsMsg{pending: msg.ev.pending})
+		}
+		if !m.sessReady {
+			return m, nil
+		}
+		if !msg.reconnected && m.sess.ID != "" && msg.ev.sessionID != "" &&
+			msg.ev.sessionID != m.sess.ID {
+			return m, nil // activity in another session
+		}
+		if m.busy || m.syncInFlight {
+			m.syncPending = true
+			return m, nil
+		}
+		m.syncInFlight = true
+		return m, syncCmd(m.sender, m.sess.ID)
 	case syncMsg:
+		m.syncInFlight = false
 		if msg.sessionID != m.sess.ID || m.busy {
-			return m, nil // stale poll from before a switch/send
+			if m.syncPending && !m.busy && m.sessReady {
+				m.syncPending = false
+				m.syncInFlight = true
+				return m, syncCmd(m.sender, m.sess.ID)
+			}
+			return m, nil // stale sync from before a switch/send
 		}
 		if msg.err != nil {
 			if !m.syncErrShown {
 				m.syncErrShown = true
-				m.lines = append(m.lines, toolStyle.Render("同步失敗（會自動重試）: "+msg.err.Error()))
+				m.setNotice("同步暫時失敗，事件重連後自動補齊")
 				m.refresh()
 			}
 			return m, nil
@@ -1212,6 +1241,11 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.syncErrShown = false
 		if m.renderSync(msg.messages) > 0 {
 			m.refresh()
+		}
+		if m.syncPending {
+			m.syncPending = false
+			m.syncInFlight = true
+			return m, syncCmd(m.sender, m.sess.ID)
 		}
 		return m, nil
 	case approvalsMsg:
@@ -1249,7 +1283,7 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.lines = append(m.lines, toolStyle.Render("已送出核准決定: "+msg.label))
 		}
 		m.refresh()
-		return m, pollApprovalsCmd(m.sender)
+		return m, fetchApprovalsCmd(m.sender)
 	case partialMsg:
 		if msg.gen != m.gen || msg.gen <= m.cancelledGen {
 			return m, nil // interrupted generation

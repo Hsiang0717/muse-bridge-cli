@@ -252,7 +252,7 @@ func syncMessages(events []map[string]any) []syncMessage {
 			role = "assistant"
 			if status, _ := eventPayload(e)["status"].(string); status == "" &&
 				eventSource(e) != "背景" {
-				continue // still being written; a later poll gets it whole
+				continue // still being written; a later sync gets it whole
 			}
 		default:
 			continue

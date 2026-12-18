@@ -207,19 +207,6 @@ func partialReply(events []map[string]any, baseline int64) string {
 	return best
 }
 
-// pollInterval adapts: fast while the reply is likely arriving,
-// slower for long generations.
-func pollInterval(elapsed time.Duration) time.Duration {
-	switch {
-	case elapsed < 15*time.Second:
-		return 500 * time.Millisecond
-	case elapsed < 60*time.Second:
-		return 1 * time.Second
-	default:
-		return 2 * time.Second
-	}
-}
-
 // sendAndWait is sendAndWaitStream without display callbacks.
 func (g *gateway) sendAndWait(nodeID, text string, wait time.Duration) (string, error) {
 	return g.sendAndWaitStream(nodeID, text, wait, nil, nil)
@@ -238,25 +225,29 @@ func (g *gateway) sendAndWaitStream(nodeID, text string, wait time.Duration, onP
 	return g.sendAndWaitStreamIn("", nodeID, text, wait, onPartial, onTool)
 }
 
-// sendAndWaitStreamIn sends into one session ("" = main chat). Live
-// deltas only cover the main chat, so side sessions rely on history
-// polling for partials and the final reply.
+// sendAndWaitStreamIn sends into one session ("" = main chat) and
+// waits event-driven: chat.subscribe deltas drive partials for the
+// main chat, and sessions.updated activity events (verified live
+// 2026-12-18 for thread sessions) wake one history check each.
+// No timed polling; the only timers are the overall deadline and
+// the post-done grace period.
 func (g *gateway) sendAndWaitStreamIn(sessionID, nodeID, text string, wait time.Duration, onPartial func(string), onTool func(string)) (string, error) {
 	baseline, err := g.lastSeqIn(sessionID)
 	if err != nil {
 		return "", fmt.Errorf("baseline history read failed, not sending: %w", err)
 	}
 
-	// Subscribe before sending so early deltas are not missed. If the
-	// subscription fails, history polling still works on its own.
+	// Subscribe before sending so early events are not missed.
 	var deltaCh chan serviceFrame
-	if wait > 0 && sessionID == "" && (onPartial != nil || onTool != nil) {
-		if ch, err := g.openStream("chat.subscribe", map[string]any{
+	if wait > 0 {
+		ch, err := g.openStream("chat.subscribe", map[string]any{
 			"capabilities": []any{"chat_cancel", "delta_stream"},
-		}); err == nil {
-			deltaCh = ch
-			defer g.unregisterStream(ch)
+		})
+		if err != nil {
+			return "", fmt.Errorf("subscribe failed, not sending: %w", err)
 		}
+		deltaCh = ch
+		defer g.unregisterStream(ch)
 	}
 
 	params := map[string]any{
@@ -276,13 +267,9 @@ func (g *gateway) sendAndWaitStreamIn(sessionID, nodeID, text string, wait time.
 		return "", nil
 	}
 
-	start := time.Now()
-	deadline := start.Add(wait)
 	accumulated := ""
 	doneText := ""
-	var doneAt time.Time
 	var ndjsonBuf []byte
-	lastPoll := time.Time{}
 
 	emitPartial := func(t string) {
 		if onPartial != nil && t != "" && t != accumulated {
@@ -290,73 +277,89 @@ func (g *gateway) sendAndWaitStreamIn(sessionID, nodeID, text string, wait time.
 			onPartial(t)
 		}
 	}
-
-	for time.Now().Before(deadline) {
-		// Drain any delta frames without blocking long.
-		if deltaCh != nil {
-		drain:
-			for {
-				select {
-				case sf := <-deltaCh:
-					var data []byte
-					if sf.response != nil {
-						data = sf.response.body
-					} else if sf.chunk != nil {
-						data = sf.chunk.data
-					}
-					ndjsonBuf = append(ndjsonBuf, data...)
-					for {
-						i := bytes.IndexByte(ndjsonBuf, '\n')
-						if i < 0 {
-							break
-						}
-						line := ndjsonBuf[:i]
-						ndjsonBuf = ndjsonBuf[i+1:]
-						switch d := parseDelta(line); d.kind {
-						case "append":
-							emitPartial(mergeDelta(accumulated, d.text))
-						case "done":
-							doneText = d.text
-							doneAt = time.Now()
-							emitPartial(d.text)
-						case "tool":
-							if onTool != nil {
-								onTool(d.text)
-							}
-						}
-					}
-				default:
-					break drain
-				}
+	// checkHistory pulls history once (event-triggered) and
+	// reports the confirmed final reply when it has landed.
+	checkHistory := func() (string, bool) {
+		events, err := g.historyIn(sessionID, 10)
+		if err != nil {
+			return "", false
+		}
+		for _, e := range events {
+			if isReply(e, baseline) {
+				return eventText(e), true
 			}
 		}
+		emitPartial(partialReply(events, baseline))
+		return "", false
+	}
 
-		if time.Since(lastPoll) >= pollInterval(time.Since(start)) {
-			lastPoll = time.Now()
-			if events, err := g.historyIn(sessionID, 10); err == nil {
-				for _, e := range events {
-					if isReply(e, baseline) {
-						return eventText(e), nil
-					}
-				}
-				emitPartial(partialReply(events, baseline))
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	var grace <-chan time.Time
+
+	for {
+		select {
+		case <-deadline.C:
+			if doneText != "" {
+				return doneText, nil
 			}
-		}
-
-		// Live stream said done but history has not caught up after a
-		// grace period: trust the completed transcript.
-		if doneText != "" && time.Since(doneAt) > 3*time.Second {
+			if accumulated != "" {
+				return accumulated, fmt.Errorf("reply may be incomplete after %s", wait)
+			}
+			return "", fmt.Errorf("no assistant reply within %s; check history later", wait)
+		case <-grace:
+			// Live stream said done but history has not caught
+			// up: trust the completed transcript.
+			if reply, ok := checkHistory(); ok {
+				return reply, nil
+			}
 			return doneText, nil
+		case <-g.done:
+			return accumulated, fmt.Errorf("gateway connection closed while waiting for reply")
+		case sf := <-deltaCh:
+			if sf.reset != nil {
+				return accumulated, fmt.Errorf("subscribe stream reset while waiting for reply")
+			}
+			var data []byte
+			if sf.response != nil {
+				data = sf.response.body
+			} else if sf.chunk != nil {
+				data = sf.chunk.data
+			}
+			ndjsonBuf = append(ndjsonBuf, data...)
+			for {
+				i := bytes.IndexByte(ndjsonBuf, '\n')
+				if i < 0 {
+					break
+				}
+				line := ndjsonBuf[:i]
+				ndjsonBuf = ndjsonBuf[i+1:]
+				if ge, ok := parseGatewayEvent(line); ok && ge.name == "sessions.updated" {
+					if sessionID == "" || ge.sessionID == "" || ge.sessionID == sessionID {
+						if reply, ok := checkHistory(); ok {
+							return reply, nil
+						}
+					}
+					continue
+				}
+				switch d := parseDelta(line); d.kind {
+				case "append":
+					emitPartial(mergeDelta(accumulated, d.text))
+				case "done":
+					doneText = d.text
+					emitPartial(d.text)
+					if reply, ok := checkHistory(); ok {
+						return reply, nil
+					}
+					grace = time.After(3 * time.Second)
+				case "tool":
+					if onTool != nil {
+						onTool(d.text)
+					}
+				}
+			}
 		}
-		time.Sleep(100 * time.Millisecond)
 	}
-	if doneText != "" {
-		return doneText, nil
-	}
-	if accumulated != "" {
-		return accumulated, fmt.Errorf("reply may be incomplete after %s", wait)
-	}
-	return "", fmt.Errorf("no assistant reply within %s; check history later", wait)
 }
 
 // mergeDelta folds one delta chunk into the accumulated partial.

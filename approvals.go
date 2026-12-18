@@ -1,8 +1,9 @@
 package main
 
-// Real gateway approvals (sentinel service). Approval requests are
-// not chat events: poll egress.approvals, show the server-defined
-// decision_options as a picker, decide via egress.approval.decide.
+// Real gateway approvals (sentinel service). Pending requests
+// arrive as approvals.* subscribe events (tui_events.go); the
+// picker shows the server-defined decision_options and decides
+// via egress.approval.decide.
 // Semantics: Esc closes the picker without deciding (F2 reopens),
 // options and scopes come from the server, expired requests vanish,
 // a changed request (message_revision) must be re-reviewed.
