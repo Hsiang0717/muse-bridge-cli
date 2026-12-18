@@ -190,6 +190,11 @@ type tuiModel struct {
 	busySince    time.Time
 	activityTick int
 	auditEntries []auditEntry
+	// local-edit diff feed (diff.go): newest diff already shown;
+	// diffInit=false until first audit read so old diffs from
+	// before this TUI started are not replayed.
+	lastDiffAt time.Time
+	diffInit   bool
 
 	// /restart state (restart.go)
 	restartRequested bool
@@ -1118,6 +1123,38 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case auditMsg:
 		m.auditEntries = msg.entries
+		if !m.diffInit {
+			m.diffInit = true
+			for _, d := range msg.diffs {
+				if d.At.After(m.lastDiffAt) {
+					m.lastDiffAt = d.At
+				}
+			}
+			return m, nil
+		}
+		shown := false
+		for _, d := range msg.diffs {
+			if !d.At.After(m.lastDiffAt) {
+				continue
+			}
+			m.lastDiffAt = d.At
+			m.lines = append(m.lines, toolStyle.Render("  ⚙ 修改檔案 "+sanitizeDisplayText(d.Path)))
+			for _, line := range d.Lines {
+				line = sanitizeDisplayText(line)
+				switch {
+				case strings.HasPrefix(line, "+ "):
+					m.lines = append(m.lines, successStyle.Render("  "+line))
+				case strings.HasPrefix(line, "- "):
+					m.lines = append(m.lines, errorStyle.Render("  "+line))
+				default:
+					m.lines = append(m.lines, statusStyle.Render("  "+line))
+				}
+			}
+			shown = true
+		}
+		if shown {
+			m.refresh()
+		}
 		return m, nil
 	case sessionMsg:
 		if msg.err != nil && msg.action != "init" {

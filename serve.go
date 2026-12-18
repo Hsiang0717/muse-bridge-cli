@@ -507,8 +507,8 @@ func toolDefs() []any {
 			"inputSchema": obj(map[string]any{"command": str, "timeout_seconds": num, "project": proj}, "command")},
 		map[string]any{"name": "herdr.hc", "description": "Run Herdr hc with an args array (attach rejected). Sends carry the muse source tag; send results append the target foreground program.",
 			"inputSchema": obj(map[string]any{
-				"args":    map[string]any{"type": "array", "items": str},
-				"stdin":   str, "timeout_seconds": num, "project": proj}, "args")},
+				"args":  map[string]any{"type": "array", "items": str},
+				"stdin": str, "timeout_seconds": num, "project": proj}, "args")},
 	}
 }
 
@@ -641,6 +641,7 @@ func callTool(name string, args map[string]any) (string, error) {
 		if err := os.WriteFile(full, []byte(out), 0o644); err != nil {
 			return "", err
 		}
+		recordDiff(strArg(args, "path"), string(b), out)
 		return "edited " + strArg(args, "path"), nil
 	case "muse.write":
 		full, err := resolveInRoot(root, strArg(args, "path"))
@@ -650,6 +651,7 @@ func callTool(name string, args map[string]any) (string, error) {
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 			return "", err
 		}
+		oldBytes, _ := os.ReadFile(full)
 		if strArg(args, "mode") == "append" {
 			f, err := os.OpenFile(full, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 			if err != nil {
@@ -661,6 +663,11 @@ func callTool(name string, args map[string]any) (string, error) {
 			}
 		} else if err := os.WriteFile(full, []byte(strArg(args, "content")), 0o644); err != nil {
 			return "", err
+		}
+		if strArg(args, "mode") == "append" {
+			recordDiff(strArg(args, "path"), string(oldBytes), string(oldBytes)+strArg(args, "content"))
+		} else {
+			recordDiff(strArg(args, "path"), string(oldBytes), strArg(args, "content"))
 		}
 		return "wrote " + strArg(args, "path"), nil
 	case "muse.exec":

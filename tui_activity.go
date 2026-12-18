@@ -179,11 +179,14 @@ func recentAuditLabel(entries []auditEntry, now time.Time, window time.Duration)
 	return auditToolLabel(last.Tool, last.Target)
 }
 
-type auditMsg struct{ entries []auditEntry }
+type auditMsg struct {
+	entries []auditEntry
+	diffs   []diffEntry
+}
 
 func auditCmd() tea.Cmd {
 	return func() tea.Msg {
-		return auditMsg{entries: readAuditTail(exeDir(), 5)}
+		return auditMsg{entries: readAuditTail(exeDir(), 5), diffs: readDiffTail(exeDir(), 5)}
 	}
 }
 
