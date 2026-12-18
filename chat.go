@@ -295,6 +295,14 @@ func (g *gateway) sendAndWaitStreamIn(sessionID, nodeID, text string, wait time.
 
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
+	// Active-turn poll: side sessions do not receive delta text
+	// events, and sessions.updated can arrive before history commits.
+	// Poll every 1.5s ONLY while this turn is actively waiting (and
+	// skip when live deltas flowed in the last 3s). Stops immediately
+	// when the turn finishes — zero idle polling.
+	activePoll := time.NewTicker(1500 * time.Millisecond)
+	defer activePoll.Stop()
+	var lastDeltaAt time.Time
 	var grace <-chan time.Time
 
 	for {
@@ -307,6 +315,13 @@ func (g *gateway) sendAndWaitStreamIn(sessionID, nodeID, text string, wait time.
 				return accumulated, fmt.Errorf("reply may be incomplete after %s", wait)
 			}
 			return "", fmt.Errorf("no assistant reply within %s; check history later", wait)
+		case <-activePoll.C:
+			if !lastDeltaAt.IsZero() && time.Since(lastDeltaAt) < 3*time.Second {
+				continue
+			}
+			if reply, ok := checkHistory(); ok {
+				return reply, nil
+			}
 		case <-grace:
 			// Live stream said done but history has not caught
 			// up: trust the completed transcript.
@@ -344,6 +359,7 @@ func (g *gateway) sendAndWaitStreamIn(sessionID, nodeID, text string, wait time.
 				}
 				switch d := parseDelta(line); d.kind {
 				case "append":
+					lastDeltaAt = time.Now()
 					emitPartial(mergeDelta(accumulated, d.text))
 				case "done":
 					doneText = d.text

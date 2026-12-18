@@ -128,29 +128,29 @@ func TestAdaptiveReconcileIntervals(t *testing.T) {
 		t.Fatal("should reconcile idle at 60s")
 	}
 
-	// Warm (recent activity within 30s) -> 8s
+	// Warm (recent activity within 25s) -> 3s
 	warm := syncReconcileState{
 		Now: now, SessReady: true,
-		LastSyncAt:     now.Add(-8 * time.Second),
+		LastSyncAt:     now.Add(-syncWarmInterval),
 		LastActivityAt: now.Add(-10 * time.Second),
 	}
 	if got := reconcileInterval(warm); got != syncWarmInterval {
 		t.Fatalf("warm interval = %v, want %v", got, syncWarmInterval)
 	}
 	if !shouldReconcile(warm) {
-		t.Fatal("should reconcile warm at 8s")
+		t.Fatal("should reconcile warm at syncWarmInterval")
 	}
 
-	// PendingPartial (interrupted turn) -> 5s
+	// PendingPartial (interrupted turn) -> 3s
 	active := syncReconcileState{
 		Now: now, SessReady: true, PendingPartial: true,
-		LastSyncAt: now.Add(-5 * time.Second),
+		LastSyncAt: now.Add(-syncActiveInterval),
 	}
 	if got := reconcileInterval(active); got != syncActiveInterval {
 		t.Fatalf("active interval = %v, want %v", got, syncActiveInterval)
 	}
 	if !shouldReconcile(active) {
-		t.Fatal("should reconcile pendingPartial at 5s")
+		t.Fatal("should reconcile pendingPartial at syncActiveInterval")
 	}
 
 	// Error exponential backoff: 5s, 10s, 20s, 40s, 60s (capped)

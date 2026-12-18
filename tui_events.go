@@ -86,11 +86,11 @@ func parseGatewayEvent(line []byte) (gatewayEvent, bool) {
 
 // State-aware adaptive reconciliation constants.
 const (
-	syncWarmWindow       = 30 * time.Second
-	syncWarmInterval     = 8 * time.Second
-	syncActiveInterval   = 5 * time.Second
+	syncWarmWindow       = 25 * time.Second
+	syncWarmInterval     = 3 * time.Second
+	syncActiveInterval   = 3 * time.Second
 	syncIdleInterval     = 60 * time.Second
-	syncFollowUpDelay    = 2 * time.Second
+	syncFollowUpDelay    = 1500 * time.Millisecond
 	syncErrorBaseBackoff = 5 * time.Second
 	syncErrorMaxBackoff  = 60 * time.Second
 	streamIdleTimeout    = 90 * time.Second
