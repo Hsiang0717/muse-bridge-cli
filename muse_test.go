@@ -61,16 +61,8 @@ func TestParseApprovals(t *testing.T) {
 func TestProjectSwitchAndServeRoot(t *testing.T) {
 	dir1 := t.TempDir()
 	dir2 := t.TempDir()
-	// Isolate config in a temp exe dir via cfgVal reset.
-	cfgMu.Lock()
-	old := cfgVal
-	cfgVal = &config{NodeID: "test", Current: dir1}
-	cfgMu.Unlock()
-	defer func() {
-		cfgMu.Lock()
-		cfgVal = old
-		cfgMu.Unlock()
-	}()
+	withTempConfig(t, dir1)
+	withServeRoot(t, dir1)
 
 	path, err := setProject(dir2)
 	if err != nil {

@@ -109,13 +109,9 @@ func TestLoadAndExpandCustomCommands(t *testing.T) {
 }
 
 func TestHandleAdminRootAuthAndSwitch(t *testing.T) {
-	prevTok := serveToken
-	prevRoot := getServeRoot()
-	serveToken = "test-secret-token-123456"
-	defer func() {
-		serveToken = prevTok
-		setServeRoot(prevRoot)
-	}()
+	const tok = "test-secret-token-123456"
+	withServeToken(t, tok)
+	withServeRoot(t, getServeRoot())
 
 	newRoot := t.TempDir()
 	body := []byte(`{"root":"` + filepath.ToSlash(newRoot) + `"}`)
@@ -130,7 +126,7 @@ func TestHandleAdminRootAuthAndSwitch(t *testing.T) {
 
 	// Authorized request updates root.
 	req = httptest.NewRequest(http.MethodPost, "/admin/root", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+serveToken)
+	req.Header.Set("Authorization", "Bearer "+tok)
 	w = httptest.NewRecorder()
 	handleAdminRoot(w, req)
 	if w.Code != http.StatusOK {

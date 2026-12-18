@@ -2,8 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -40,16 +38,6 @@ func mockRecoverySender() *gatewaySender {
 		return session{ID: "fresh-id", Title: title, IsThread: true}, nil
 	}
 	return s
-}
-
-func withTempConfig(t *testing.T, dir string) {
-	t.Helper()
-	old := cfgVal
-	cfgVal = &config{NodeID: "test", Current: dir}
-	t.Cleanup(func() {
-		cfgVal = old
-		os.Remove(filepath.Join(exeDir(), "muse-config.json"))
-	})
 }
 
 // Terminal/TUI/CLI send path: first attempt 404s, session recreated

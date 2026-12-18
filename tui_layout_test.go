@@ -18,15 +18,7 @@ import (
 func layoutModel(t *testing.T, w, h int) tuiModel {
 	t.Helper()
 	long := "/very/long/path/to/專案資料夾/with/a/really/long/name/這是一個很長的專案路徑用來測試版面溢出問題/subdir"
-	cfgMu.Lock()
-	old := cfgVal
-	cfgVal = &config{NodeID: "test", Current: long}
-	cfgMu.Unlock()
-	t.Cleanup(func() {
-		cfgMu.Lock()
-		cfgVal = old
-		cfgMu.Unlock()
-	})
+	withTempConfig(t, long)
 	m := initialTUIModel(nil)
 	m.sess = session{ID: "abc123", Title: "muse: 這是一個非常長的 session 名稱用來測試溢出 Herdr 專案"}
 	m.sessReady = true

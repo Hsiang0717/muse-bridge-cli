@@ -1,8 +1,6 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -102,12 +100,7 @@ func TestSyncSourceLabel(t *testing.T) {
 
 func TestProjectSessionPersistence(t *testing.T) {
 	dir := t.TempDir()
-	// Point config at a temp exe dir via working copy of globals.
-	oldVal := cfgVal
-	cfgVal = &config{NodeID: "test", Current: dir}
-	defer func() { cfgVal = oldVal }()
-	// saveConfigLocked writes next to the test binary; just verify
-	// in-memory binding + lookup roundtrip.
+	withTempConfig(t, dir)
 	setProjectSession(dir, session{ID: "sid-1", Title: "muse: x", IsThread: true})
 	id, title, ok := projectSession(dir)
 	if !ok || id != "sid-1" || title != "muse: x" {
@@ -117,8 +110,6 @@ func TestProjectSessionPersistence(t *testing.T) {
 	if id, _, ok := herdrSession(); !ok || id != "sid-2" {
 		t.Fatalf("herdr session: %q %v", id, ok)
 	}
-	// Clean the config file the save wrote beside the test binary.
-	os.Remove(filepath.Join(exeDir(), "muse-config.json"))
 	if !strings.HasPrefix(defaultProjectSessionTitle("/a/b/proj"), "muse: proj") {
 		t.Fatal("default title")
 	}

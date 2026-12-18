@@ -225,6 +225,29 @@ func getServeRoot() string {
 	return serveRoot
 }
 
+func getServeToken() string {
+	serveRootMu.RLock()
+	defer serveRootMu.RUnlock()
+	return serveToken
+}
+
+func setServeToken(tok string) {
+	serveRootMu.Lock()
+	serveToken = tok
+	serveRootMu.Unlock()
+}
+
+// requireBearerAuth enforces constant-time Bearer token authentication
+// shared by the MCP and local admin endpoints.
+func requireBearerAuth(w http.ResponseWriter, r *http.Request) bool {
+	auth := r.Header.Get("Authorization")
+	if subtle.ConstantTimeCompare([]byte(auth), []byte("Bearer "+getServeToken())) != 1 {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return false
+	}
+	return true
+}
+
 // fileMCPInfo summarizes the running file MCP for the wizard/status.
 type fileMCPInfo struct {
 	Root      string
@@ -250,7 +273,7 @@ func startFileMCP(rootDir string) (*fileMCPInfo, error) {
 		return nil, err
 	}
 	info.TokenPath = tokPath
-	serveToken = tok
+	setServeToken(tok)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/mcp", handleMCP)
@@ -304,9 +327,7 @@ func handleMCP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
 		return
 	}
-	auth := r.Header.Get("Authorization")
-	if subtle.ConstantTimeCompare([]byte(auth), []byte("Bearer "+serveToken)) != 1 {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	if !requireBearerAuth(w, r) {
 		return
 	}
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 32<<20))
@@ -370,9 +391,7 @@ func handleAdminRoot(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
 		return
 	}
-	auth := r.Header.Get("Authorization")
-	if subtle.ConstantTimeCompare([]byte(auth), []byte("Bearer "+serveToken)) != 1 {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	if !requireBearerAuth(w, r) {
 		return
 	}
 	var req struct {
@@ -402,9 +421,7 @@ func handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "GET only", http.StatusMethodNotAllowed)
 		return
 	}
-	auth := r.Header.Get("Authorization")
-	if subtle.ConstantTimeCompare([]byte(auth), []byte("Bearer "+serveToken)) != 1 {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	if !requireBearerAuth(w, r) {
 		return
 	}
 	st := getFileMCPState()
@@ -423,9 +440,7 @@ func handleAdminShutdown(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
 		return
 	}
-	auth := r.Header.Get("Authorization")
-	if subtle.ConstantTimeCompare([]byte(auth), []byte("Bearer "+serveToken)) != 1 {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	if !requireBearerAuth(w, r) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

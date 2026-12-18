@@ -185,16 +185,7 @@ func TestPlaceholderFor(t *testing.T) {
 
 func testModel(t *testing.T) tuiModel {
 	t.Helper()
-	dir := t.TempDir()
-	cfgMu.Lock()
-	old := cfgVal
-	cfgVal = &config{NodeID: "test", Current: dir}
-	cfgMu.Unlock()
-	t.Cleanup(func() {
-		cfgMu.Lock()
-		cfgVal = old
-		cfgMu.Unlock()
-	})
+	withTempConfig(t, t.TempDir())
 	m := initialTUIModel(nil)
 	m2, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	return m2.(tuiModel)

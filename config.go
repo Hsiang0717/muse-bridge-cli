@@ -71,9 +71,28 @@ var (
 	cfgMu      sync.Mutex
 	cfgVal     *config
 	cfgModTime time.Time
+
+	cfgPathMu          sync.RWMutex
+	configPathOverride string
 )
 
-func configPath() string { return filepath.Join(exeDir(), "muse-config.json") }
+func configPath() string {
+	cfgPathMu.RLock()
+	override := configPathOverride
+	cfgPathMu.RUnlock()
+	if override != "" {
+		return override
+	}
+	return filepath.Join(exeDir(), "muse-config.json")
+}
+
+func setConfigPathOverride(path string) (prev string) {
+	cfgPathMu.Lock()
+	prev = configPathOverride
+	configPathOverride = path
+	cfgPathMu.Unlock()
+	return prev
+}
 
 func loadConfig() config {
 	cfgMu.Lock()

@@ -11,25 +11,20 @@ import (
 )
 
 func TestAdminStatusAndShutdown(t *testing.T) {
-	prevTok := serveToken
-	prevRoot := getServeRoot()
-	prevState := getFileMCPState()
-	serveToken = "daemon-test-token-123456"
+	const tok = "daemon-test-token-123456"
+	withServeToken(t, tok)
 	root := t.TempDir()
-	setServeRoot(root)
-	setFileMCPState(fileMCPState{Attempted: true, Running: true, Root: root, URL: "https://example.ts.net"})
+	withServeRoot(t, root)
+	withFileMCPState(t, fileMCPState{Attempted: true, Running: true, Root: root, URL: "https://example.ts.net"})
 	serveStateMu.Lock()
 	stopCh := make(chan struct{})
 	serveStopCh = stopCh
 	serveStateMu.Unlock()
-	defer func() {
-		serveToken = prevTok
-		setServeRoot(prevRoot)
-		setFileMCPState(prevState)
+	t.Cleanup(func() {
 		serveStateMu.Lock()
 		serveStopCh = nil
 		serveStateMu.Unlock()
-	}()
+	})
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/admin/status", handleAdminStatus)
@@ -44,7 +39,7 @@ func TestAdminStatusAndShutdown(t *testing.T) {
 	}
 
 	// Authorized status probe returns daemon details.
-	ok := probeFileMCPDetail(srv.URL, serveToken)
+	ok := probeFileMCPDetail(srv.URL, tok)
 	if !ok.Reachable || ok.Legacy || !ok.Status.OK || ok.Status.Root != root || ok.Status.URL != "https://example.ts.net" {
 		t.Fatalf("unexpected status probe: %+v", ok)
 	}
@@ -55,7 +50,7 @@ func TestAdminStatusAndShutdown(t *testing.T) {
 	}
 
 	// Authorized shutdown succeeds and closes fileMCPStopChan.
-	if !requestDaemonShutdown(srv.URL, serveToken) {
+	if !requestDaemonShutdown(srv.URL, tok) {
 		t.Fatal("authorized shutdown should return true")
 	}
 	select {
@@ -68,20 +63,14 @@ func TestAdminStatusAndShutdown(t *testing.T) {
 func TestEnsureFileMCPDaemonReusesExisting(t *testing.T) {
 	dir := t.TempDir()
 	withTempConfig(t, dir)
-	prevTok := serveToken
-	prevRoot := getServeRoot()
-	prevState := getFileMCPState()
-	defer func() {
-		serveToken = prevTok
-		setServeRoot(prevRoot)
-		setFileMCPState(prevState)
-	}()
+	withServeRoot(t, getServeRoot())
+	withFileMCPState(t, getFileMCPState())
 
 	_, tok, err := ensureServeToken()
 	if err != nil {
 		t.Fatal(err)
 	}
-	serveToken = tok
+	withServeToken(t, tok)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/admin/status", handleAdminStatus)
@@ -114,20 +103,14 @@ func TestEnsureFileMCPDaemonReusesExisting(t *testing.T) {
 func TestEnsureFileMCPDaemonSpawnsWhenDown(t *testing.T) {
 	dir := t.TempDir()
 	withTempConfig(t, dir)
-	prevTok := serveToken
-	prevRoot := getServeRoot()
-	prevState := getFileMCPState()
-	defer func() {
-		serveToken = prevTok
-		setServeRoot(prevRoot)
-		setFileMCPState(prevState)
-	}()
+	withServeRoot(t, getServeRoot())
+	withFileMCPState(t, getFileMCPState())
 
 	_, tok, err := ensureServeToken()
 	if err != nil {
 		t.Fatal(err)
 	}
-	serveToken = tok
+	withServeToken(t, tok)
 
 	var online atomic.Bool
 	mux := http.NewServeMux()
@@ -170,9 +153,8 @@ func TestEnsureFileMCPDaemonSpawnsWhenDown(t *testing.T) {
 func TestRestartFileMCPDaemonGracefulCycle(t *testing.T) {
 	dir := t.TempDir()
 	withTempConfig(t, dir)
-	prevTok := serveToken
-	serveToken = "restart-test-token-123456"
-	defer func() { serveToken = prevTok }()
+	const tok = "restart-test-token-123456"
+	withServeToken(t, tok)
 
 	var online atomic.Bool
 	online.Store(true)
@@ -204,7 +186,7 @@ func TestRestartFileMCPDaemonGracefulCycle(t *testing.T) {
 
 	spawned := false
 	hcRun := func(args ...string) (string, error) { return "", nil }
-	err := restartFileMCPDaemonWith(srv.URL, serveToken, "muse.exe", hcRun, func(exe, root string) error {
+	err := restartFileMCPDaemonWith(srv.URL, tok, "muse.exe", hcRun, func(exe, root string) error {
 		spawned = true
 		go func() {
 			time.Sleep(80 * time.Millisecond)
