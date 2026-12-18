@@ -1,0 +1,41 @@
+version: '3'
+
+# Agent-first verification harness for muse.
+# On Windows, delegates to scripts/verify.ps1 (prefers native `go`, falls back
+# to Docker `golang:1.26` running scripts/verify.sh with persistent caches).
+# On Linux/macOS (including cloud VM), executes scripts/verify.sh directly.
+tasks:
+  verify:fast:
+    desc: "Fast inner-loop check: go vet + fail-fast short tests"
+    cmds:
+      - platforms: [windows]
+        cmd: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/verify.ps1 -Mode fast
+      - platforms: [linux, darwin]
+        cmd: sh scripts/verify.sh fast
+
+  verify:scope:
+    desc: "Targeted test verification: task verify:scope -- <TestRegex>"
+    preconditions:
+      - sh: 'test -n "{{.CLI_ARGS}}"'
+        msg: "Pass a test regex after -- (e.g. task verify:scope -- TestParseDelta)"
+    cmds:
+      - platforms: [windows]
+        cmd: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/verify.ps1 -Mode scope -Target "{{.CLI_ARGS}}"
+      - platforms: [linux, darwin]
+        cmd: sh scripts/verify.sh scope "{{.CLI_ARGS}}"
+
+  verify:full:
+    desc: "Pre-commit / closure gate: linux+windows vet, race tests, windows build check"
+    cmds:
+      - platforms: [windows]
+        cmd: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/verify.ps1 -Mode full
+      - platforms: [linux, darwin]
+        cmd: sh scripts/verify.sh full
+
+  verify:smoke:
+    desc: "Ground-truth runtime smoke probe: build temp binary and verify CLI contract"
+    cmds:
+      - platforms: [windows]
+        cmd: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/verify.ps1 -Mode smoke
+      - platforms: [linux, darwin]
+        cmd: sh scripts/verify.sh smoke
