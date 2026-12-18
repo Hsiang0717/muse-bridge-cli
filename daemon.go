@@ -109,12 +109,6 @@ func spawnFileMCPDaemon(exePath, rootDir string) error {
 	if rootDir != "" {
 		args = append(args, rootDir)
 	}
-	if _, err := exec.LookPath("hc"); err == nil {
-		hcArgs := append([]string{"run", "--bg", "--name", mcpDaemonHCName, exePath}, args...)
-		if _, err := runHC(hcArgs...); err == nil {
-			return nil
-		}
-	}
 	return spawnDetached(exePath, args...)
 }
 
@@ -239,18 +233,7 @@ func restartFileMCPDaemonWith(baseURL, token, exePath string, run hcRunner, spaw
 	}
 
 	if spawn == nil {
-		if run != nil {
-			spawn = func(exe, root string) error {
-				args := []string{"run", "--bg", "--name", mcpDaemonHCName, exe, "serve"}
-				if root != "" {
-					args = append(args, root)
-				}
-				_, err := run(args...)
-				return err
-			}
-		} else {
-			spawn = spawnFileMCPDaemon
-		}
+		spawn = spawnFileMCPDaemon
 	}
 	if err := spawn(exePath, currentProject()); err != nil {
 		auditUpdate(fmt.Sprintf("restart-mcp start failed: %v", err))

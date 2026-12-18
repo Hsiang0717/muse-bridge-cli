@@ -282,8 +282,24 @@ type hcRunner func(args ...string) (string, error)
 func runHC(args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "hc", args...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, "hc", args...)
+	// Strip HC_TERMINAL_ID so restarted top-level terminals (e.g.
+	// `muse`) do not appear nested under the caller agent in Herdr.
+	cmd.Env = envWithout(os.Environ(), "HC_TERMINAL_ID")
+	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+func envWithout(env []string, key string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		if len(kv) >= len(prefix) && strings.EqualFold(kv[:len(prefix)], prefix) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
 }
 
 // restartTerminal kills the hc terminal `name` (if any), starts a

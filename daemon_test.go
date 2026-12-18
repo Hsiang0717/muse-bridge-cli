@@ -239,3 +239,11 @@ func TestRestartFileMCPDaemonLegacyPortBusy(t *testing.T) {
 		t.Fatalf("expected errLegacyPortBusy, got %v", err)
 	}
 }
+
+func TestEnvWithoutStripsCaseInsensitively(t *testing.T) {
+	in := []string{"PATH=/usr/bin", "HC_TERMINAL_ID=t87", "hc_terminal_id=t92", "HOME=/root"}
+	got := envWithout(in, "HC_TERMINAL_ID")
+	if len(got) != 2 || got[0] != "PATH=/usr/bin" || got[1] != "HOME=/root" {
+		t.Fatalf("envWithout = %v", got)
+	}
+}
