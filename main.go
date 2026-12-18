@@ -246,12 +246,10 @@ func cmdStatus() int {
 	}
 	defer gw.close()
 	fmt.Println("gateway: connected (Noise XX)")
-	if sess, err := gw.callJSON("sessions.list", nil, 30*time.Second); err == nil {
-		if list, ok := sess["sessions"].([]any); ok {
-			fmt.Println("sessions:", len(list))
-		}
+	if list, err := gw.listSessions(); err == nil {
+		fmt.Println("sessions:", len(list))
 	}
-	if unread, err := gw.callJSON("chat.unread_count", nil, 30*time.Second); err == nil {
+	if unread, err := gw.unreadCount(); err == nil {
 		fmt.Println("unread:", unread)
 	}
 	if pending, err := gw.fetchApprovals(); err == nil {

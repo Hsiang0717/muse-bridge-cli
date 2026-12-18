@@ -240,9 +240,7 @@ func (g *gateway) sendAndWaitStreamIn(sessionID, nodeID, text string, wait time.
 	// Subscribe before sending so early events are not missed.
 	var deltaCh chan serviceFrame
 	if wait > 0 {
-		ch, err := g.openStream("chat.subscribe", map[string]any{
-			"capabilities": []any{"chat_cancel", "delta_stream"},
-		})
+		ch, err := g.openChatSubscribe()
 		if err != nil {
 			return "", fmt.Errorf("subscribe failed, not sending: %w", err)
 		}

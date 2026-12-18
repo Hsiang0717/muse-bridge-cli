@@ -13,8 +13,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
-	"strings"
 	"sync"
 	"time"
 
@@ -30,58 +28,6 @@ func startEventsCmd(m tuiModel) tea.Cmd {
 		}
 		return nil
 	}
-}
-
-// gatewayEvent is one parsed chat.subscribe record the TUI acts on.
-type gatewayEvent struct {
-	name       string
-	sessionID  string
-	change     string
-	pending    []approval
-	hasPending bool
-}
-
-// parseGatewayEvent extracts the fields the TUI needs from one
-// ndjson subscribe record. ok=false for records we ignore.
-func parseGatewayEvent(line []byte) (gatewayEvent, bool) {
-	var ev map[string]any
-	if err := json.Unmarshal(bytes.TrimSpace(line), &ev); err != nil {
-		return gatewayEvent{}, false
-	}
-	name := ""
-	for _, k := range []string{"event", "type", "event_name"} {
-		if v, ok := ev[k].(string); ok && v != "" {
-			name = v
-			break
-		}
-	}
-	p := eventPayload(ev)
-	ge := gatewayEvent{name: name}
-	ge.sessionID, _ = p["session_id"].(string)
-	ge.change, _ = p["change"].(string)
-	switch {
-	case name == "sessions.updated":
-		return ge, true
-	case strings.HasPrefix(name, "approvals."):
-		ge.pending = parseApprovals(p, time.Now().UnixMilli())
-		ge.hasPending = true
-		return ge, true
-	case strings.HasPrefix(name, "chat."):
-		// Wake on message/completion events (main chat and threads),
-		// skipping high-frequency typing/delta chatter.
-		switch name {
-		case "chat.delta", "chat.typing", "chat.cancel":
-			return gatewayEvent{}, false
-		}
-		return ge, true
-	case name == "task.status":
-		st, _ := p["status"].(string)
-		switch strings.ToLower(st) {
-		case "done", "completed", "finished", "failed", "error", "cancelled", "canceled":
-			return ge, true
-		}
-	}
-	return gatewayEvent{}, false
 }
 
 // State-aware adaptive reconciliation constants.
@@ -177,9 +123,7 @@ func (e *subscribeSource) loop(s *gatewaySender) {
 		gw, _, err := s.get()
 		if err == nil {
 			var ch chan serviceFrame
-			ch, err = gw.openStream("chat.subscribe", map[string]any{
-				"capabilities": []any{"chat_cancel", "delta_stream"},
-			})
+			ch, err = gw.openChatSubscribe()
 			if err == nil {
 				if connectedOnce {
 					e.deliver(eventWakeMsg{reconnected: true})

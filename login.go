@@ -133,7 +133,7 @@ type cdpCookie struct {
 // fallback (all cookies, filtered here).
 func (c *cdpClient) getCookies() ([]cdpCookie, error) {
 	result, err := c.call("Network.getCookies", map[string]any{
-		"urls": []string{"https://muse.ai/"},
+		"urls": []string{museWebURL},
 	})
 	if err != nil {
 		result, err = c.call("Storage.getCookies", nil)
@@ -149,8 +149,7 @@ func (c *cdpClient) getCookies() ([]cdpCookie, error) {
 	}
 	var out []cdpCookie
 	for _, cookie := range parsed.Cookies {
-		domain := strings.ToLower(cookie.Domain)
-		if domain == "muse.ai" || domain == ".muse.ai" {
+		if isMuseCookieHost(cookie.Domain) {
 			out = append(out, cookie)
 		}
 	}
@@ -241,7 +240,7 @@ func pollCookies(port int, deadline time.Time, validate func(cookieHeader string
 			for _, t := range targets {
 				if t.Type == "page" && t.WebSocketDebuggerURL != "" {
 					wsURL = t.WebSocketDebuggerURL
-					if strings.Contains(t.URL, "muse.ai") {
+					if strings.Contains(t.URL, museCookieDomain) {
 						break
 					}
 				}
@@ -323,7 +322,7 @@ func browserLogin(browserFlag string, timeout time.Duration) error {
 		"--remote-debugging-address=127.0.0.1",
 		"--no-first-run",
 		"--no-default-browser-check",
-		"https://muse.ai/",
+		museWebURL,
 	)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("launch browser: %w", err)

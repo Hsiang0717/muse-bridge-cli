@@ -54,8 +54,7 @@ func parseCookies(text string) (string, error) {
 		cols := strings.Split(line, "\t")
 		if len(cols) >= 7 {
 			jarRows = true
-			host := strings.ToLower(cols[0])
-			if host == "muse.ai" || host == ".muse.ai" {
+			if isMuseCookieHost(cols[0]) {
 				parts = append(parts, cols[5]+"="+cols[6])
 			}
 		}
@@ -129,8 +128,8 @@ func chromeHTTPClient() *http.Client {
 
 func hatchHeaders(req *http.Request, cookies, accessToken string) {
 	req.Header.Set("User-Agent", browserUA)
-	req.Header.Set("Referer", "https://muse.ai/")
-	req.Header.Set("Origin", "https://muse.ai")
+	req.Header.Set("Referer", museWebURL)
+	req.Header.Set("Origin", museWebOrigin)
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	req.Header.Set("Sec-Fetch-Mode", "cors")
 	req.Header.Set("Sec-Fetch-Dest", "empty")
@@ -177,7 +176,7 @@ func tokenField(data []byte, key string) (string, error) {
 
 func fetchAccessToken(client *http.Client, cookies string) (string, error) {
 	status, data, err := doJSON(client, http.MethodPost,
-		"https://muse.ai/api/auth/check", cookies, "", nil)
+		apiAuthCheckURL, cookies, "", nil)
 	if err != nil {
 		return "", err
 	}
@@ -189,11 +188,11 @@ func fetchAccessToken(client *http.Client, cookies string) (string, error) {
 
 func fetchHatchToken(client *http.Client, cookies, accessToken, vmID string) (string, error) {
 	body, _ := json.Marshal(map[string]string{
-		"vmAddress": "wss://" + vmID + ".metaaivm.com/",
+		"vmAddress": "wss://" + vmID + museVMHostSuffix + "/",
 		"vmName":    vmID,
 	})
 	status, data, err := doJSON(client, http.MethodPost,
-		"https://muse.ai/api/hatch/token", cookies, accessToken, body)
+		apiHatchTokenURL, cookies, accessToken, body)
 	if err != nil {
 		return "", err
 	}
@@ -210,7 +209,7 @@ type sessionInfo struct {
 
 func fetchSessionInfo(client *http.Client, cookies string) (sessionInfo, error) {
 	status, data, err := doJSON(client, http.MethodGet,
-		"https://muse.ai/api/session", cookies, "", nil)
+		apiSessionURL, cookies, "", nil)
 	if err != nil {
 		return sessionInfo{}, err
 	}
@@ -232,5 +231,5 @@ func fetchSessionInfo(client *http.Client, cookies string) (sessionInfo, error) 
 func wakeVM(client *http.Client, cookies, accessToken, vmID string) {
 	body, _ := json.Marshal(map[string]any{"vm_id": vmID, "retry_count": 0})
 	_, _, _ = doJSON(client, http.MethodPost,
-		"https://muse.ai/api/hatch/vm/wake", cookies, accessToken, body)
+		apiVMWakeURL, cookies, accessToken, body)
 }

@@ -19,6 +19,7 @@
 | 檔案 | 職責 |
 |---|---|
 | `auth.go` / `login.go` | Chrome 指紋 HTTP client、cookie 讀寫、瀏覽器登入流程 |
+| `api_endpoints.go` | 官方逆向 Web/Gateway 端點常數、路由總表（`routes`）、`chat.subscribe` 事件解析單一真相層 |
 | `ws.go` / `noise.go` / `proto.go` / `gateway.go` | WebSocket、Noise XX 加密通道、frame 序列化與多工串流 RPC |
 | `chat.go` / `approvals.go` / `probe.go` | 聊天串流 delta 解析、歷史輪詢、核准請求解析與決定 |
 | `sessions.go` / `session_recovery.go` | Session 模型（agent 實例，TUI 與 `hc` 共用專案預設實例）、歷史事件轉 `syncMessage`、404 失效重建與舊→新 ID 映射 |

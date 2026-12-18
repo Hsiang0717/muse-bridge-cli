@@ -18,28 +18,11 @@ import (
 	"time"
 )
 
-const gatewayHost = "hatch.metaaivm.com"
-const hatchAppID = "hatch-web"
-
 type route struct {
 	method  string
 	verb    string
 	path    string
 	service int
-}
-
-// Only the routes this core uses, from the web client's route table.
-var routes = map[string]route{
-	"chat.history":           {"chat.history", "GET", "/chat/history", serviceDaemon},
-	"chat.stream":            {"chat.stream", "POST", "/chat/stream", serviceDaemon},
-	"sessions.list":          {"sessions.list", "GET", "/api/session/list", serviceDaemon},
-	"session.start":          {"session.start", "POST", "/session/start", serviceDaemon},
-	"session.rename":         {"session.rename", "POST", "/session/rename", serviceDaemon},
-	"identity":               {"identity", "GET", "/identity", serviceDaemon},
-	"chat.unread_count":      {"chat.unread_count", "GET", "/chat/unread-count", serviceDaemon},
-	"chat.subscribe":         {"chat.subscribe", "POST", "/chat/subscribe", serviceDaemon},
-	"egress.approvals":       {"egress.approvals", "GET", "/approvals", serviceSentinel},
-	"egress.approval.decide": {"egress.approval.decide", "POST", "/approvals/{approval_id}/decide", serviceSentinel},
 }
 
 // gateway multiplexes streams over one Noise tunnel. Exactly one
@@ -89,7 +72,7 @@ func connectGateway(cookies, vmID string) (*gateway, error) {
 	if err != nil {
 		return nil, err
 	}
-	wsURL := "wss://" + gatewayHost + "/v1/noise?vm_id=" + url.QueryEscape(vmID) +
+	wsURL := "wss://" + gatewayHost + gatewayNoisePath + "?vm_id=" + url.QueryEscape(vmID) +
 		"&auth_token=" + url.QueryEscape(hatchToken) + "&app_id=" + hatchAppID
 
 	// A sleeping VM answers 502/503/504 on upgrade; wake once and retry.
