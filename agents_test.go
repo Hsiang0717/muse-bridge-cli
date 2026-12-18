@@ -306,7 +306,7 @@ func TestRenderSyncAgentsIndicator(t *testing.T) {
 	proj := t.TempDir()
 	writeAgentsFile(t, filepath.Join(proj, "AGENTS.md"), "secret rule")
 	block := agentsBlock(discoverAgentsFiles(proj, "", nil))
-	m := &tuiModel{seen: map[string]bool{}}
+	m := &tuiModel{tuiSyncState: tuiSyncState{seen: map[string]bool{}}}
 	m.renderSync([]syncMessage{
 		{Seq: 1, ID: "u1", Role: "user", Text: "[project: C:\\proj]\n" + block + "\nhello"},
 		{Seq: 2, ID: "a1", Role: "assistant", Text: block + "\nanswer"},

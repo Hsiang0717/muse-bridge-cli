@@ -40,175 +40,6 @@ var (
 
 var progCell atomic.Pointer[tea.Program]
 
-type partialMsg struct {
-	gen  int
-	text string
-}
-type toolMsg struct {
-	gen   int
-	label string
-}
-type replyMsg struct {
-	gen  int
-	text string
-	err  error
-}
-type hcStatusMsg struct{ status hcStatus }
-type fileListMsg struct {
-	root  string
-	files []projectFile
-}
-type approvalsMsg struct {
-	pending []approval
-	err     error
-}
-type approvalDecidedMsg struct {
-	label string
-	err   error
-}
-type tickMsg struct{}
-
-// sessionMsg carries async /session results.
-type sessionMsg struct {
-	action  string // "list", "switch", "init"
-	list    []session
-	current session
-	history []syncMessage
-	err     error
-}
-
-// syncMsg carries idle history sync results.
-type syncMsg struct {
-	sessionID string
-	messages  []syncMessage
-	err       error
-}
-
-type tuiModel struct {
-	sender *gatewaySender
-
-	input  textinput.Model
-	view   viewport.Model
-	lines  []string
-	stream string
-	tools  []string
-	busy   bool
-	width  int
-	// scroll state: followBottom sticks to bottom on new content;
-	// newBelow shows the ↓ indicator while scrolled up.
-	followBottom bool
-	newBelow     bool
-	lastContent  string
-	lastTotal    int
-	// contentLines is the rendered conversation split into lines,
-	// the coordinate space for mouse text selection.
-	contentLines []string
-	sel          textSelection
-	notice       string // transient footer notice (e.g. 已複製)
-	noticeTicks  int
-	updateBanner string // newer exe on disk (update.go); never auto-restart TUI
-	height       int
-	ready        bool
-
-	history []string
-	histIdx int
-
-	// mainstream-CLI compose features (tui_features.go)
-	queue       []string // messages queued while busy
-	multiLines  []string // committed lines of a multiline draft
-	histSearch  bool     // Ctrl+R reverse history search active
-	histQuery   string
-	histMatch   int
-	histSaved   string // draft saved when search started
-	lastReply   string // for /copy
-	bellOnReply bool
-	shellMode   bool // bash mode: prompt !, input is a local command
-
-	// Agent Skills discovered for the current project (skills.go)
-	skills        []agentSkill
-	skillsProject string
-	skillsLoaded  bool
-
-	knownSessions []session // cached for /session submenu
-
-	// completion menu + shortcut overlay + visible status
-	comp            completionState
-	panel           panelState // command menu/panel overlay (tui_panel.go)
-	compDismissed   string     // input value when Esc closed the menu
-	showShortcuts   bool
-	shortcutsOffset int
-	hc              hcStatus
-	files           []projectFile
-	filesRoot       string
-	filesLoading    bool
-	placeholderTick int
-	gen             int // send generation, for Esc interrupt
-	cancelledGen    int
-
-	// current session (side chat); ID "" = main chat
-	sess      session
-	sessReady bool
-	seen      map[string]bool
-	syncTick  int
-	// Dedupe state (tui_dedupe.go): own-send/own-reply echoes,
-	// content fingerprints of rendered sync messages, sync seq
-	// watermark, interrupted partial block, deferred shell output.
-	echoes         []echoEntry
-	renderedFP     map[string]bool
-	maxSyncSeq     int64
-	pendingPartial *partialBlock
-	pendingShell   []shellMsg
-	syncErrShown   bool
-	// event-driven sync + state-aware adaptive reconcile (tui_events.go):
-	// subscribe wake-ups are the fast path; adaptive safety-net sync
-	// catches missed events, transient errors, and DB-commit races.
-	events         *subscribeSource
-	syncInFlight   bool
-	syncPending    bool
-	syncFromEvent  bool
-	syncErrCount   int
-	lastSyncAt     time.Time
-	lastActivityAt time.Time
-	syncFollowUpAt time.Time
-
-	// approval picker state
-	pending       []approval
-	pickerOpen    bool
-	pickerIdx     int
-	pickerDetail  bool
-	deciding      bool
-	approvalErr   string
-	lastPollError bool
-
-	// Herdr OSC 7501 status (herdr_status.go)
-	herdrState string // last reported state
-	herdrErr   bool   // last reply errored
-
-	// interactive choice options (tui_options.go): latest
-	// unanswered App option prompt, plus answered/dismissed
-	// widget IDs so a prompt can never be sent twice.
-	activeOptions    *optionPrompt
-	answeredWidgets  map[string]bool
-	dismissedWidgets map[string]bool
-	lastUserSeq      int64
-
-	// live activity display (tui_activity.go)
-	busySince    time.Time
-	activityTick int
-	auditEntries []auditEntry
-	// local-edit diff feed (diff.go): newest diff already shown;
-	// diffInit=false until first audit read so old diffs from
-	// before this TUI started are not replayed.
-	lastDiffAt   time.Time
-	diffInit     bool
-	diffExpanded bool
-	recentDiffs  []diffEntry
-
-	// /restart state (restart.go)
-	restartRequested bool
-	restoreSession   *session
-}
-
 func initialTUIModel(sender *gatewaySender) tuiModel {
 	ti := textinput.New()
 	ti.Prompt = ""
@@ -216,12 +47,16 @@ func initialTUIModel(sender *gatewaySender) tuiModel {
 	ti.Focus()
 	ti.CharLimit = 8000
 	m := tuiModel{
-		sender:       sender,
-		events:       &subscribeSource{},
-		input:        ti,
-		seen:         map[string]bool{},
-		renderedFP:   map[string]bool{},
-		followBottom: true,
+		sender: sender,
+		input:  ti,
+		tuiScrollState: tuiScrollState{
+			followBottom: true,
+		},
+		tuiSyncState: tuiSyncState{
+			events:     &subscribeSource{},
+			seen:       map[string]bool{},
+			renderedFP: map[string]bool{},
+		},
 	}
 	m.lines = welcomeLines(m.sess, false, m.hc)
 	m.updateBanner = updateBannerText(buildVersion, diskVersion(exeDir()))
@@ -1288,21 +1123,8 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			m.clearSelection()
-			m.activeOptions = nil
-			m.answeredWidgets = map[string]bool{}
-			m.dismissedWidgets = map[string]bool{}
-			m.lastUserSeq = 0
-			m.seen = map[string]bool{}
-			m.echoes = nil
-			m.renderedFP = map[string]bool{}
-			m.maxSyncSeq = 0
-			m.pendingPartial = nil
-			m.pendingShell = nil
-			m.syncErrCount = 0
-			m.syncErrShown = false
-			m.syncFromEvent = false
-			m.syncFollowUpAt = time.Time{}
-			m.lastSyncAt = time.Now()
+			m.resetOptions()
+			m.resetSessionSync(time.Now())
 			m.lines = welcomeLines(m.sess, true, m.hc)
 			m.updatePlaceholder()
 			// Show the tail of history; mark everything seen.

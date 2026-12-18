@@ -60,7 +60,7 @@ func TestHCSentFingerprintLabel(t *testing.T) {
 		t.Fatal("unrelated message mislabelled as hc")
 	}
 
-	m := &tuiModel{seen: map[string]bool{}}
+	m := &tuiModel{tuiSyncState: tuiSyncState{seen: map[string]bool{}}}
 	m.renderSync([]syncMessage{
 		{Seq: 1, ID: "a", Role: "user", Text: "請 review 這個 PR"},
 		{Seq: 2, ID: "b", Role: "user", Text: "我在手機上打的"},

@@ -37,7 +37,7 @@ func TestDesiredTUIHerdrState(t *testing.T) {
 	}{
 		{"startup", tuiModel{}, "idle", ""},
 		{"busy", tuiModel{busy: true}, "working", ""},
-		{"approval", tuiModel{busy: true, pending: []approval{{}}}, "blocked", "permission"},
+		{"approval", tuiModel{busy: true, tuiApprovalState: tuiApprovalState{pending: []approval{{}}}}, "blocked", "permission"},
 		{"after working", tuiModel{herdrState: "working"}, "done", ""},
 		{"after blocked", tuiModel{herdrState: "blocked"}, "done", ""},
 		{"done persists", tuiModel{herdrState: "done"}, "done", ""},

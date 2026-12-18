@@ -97,7 +97,7 @@ func TestSessionNewSubAgentDoesNotRebindDefault(t *testing.T) {
 	s.historyFn = func(sessionID string, limit int) ([]map[string]any, error) {
 		return nil, nil
 	}
-	m := &tuiModel{sender: s, seen: map[string]bool{}}
+	m := &tuiModel{sender: s, tuiSyncState: tuiSyncState{seen: map[string]bool{}}}
 	cmd := m.sessionSlash([]string{"/session", "new", "reviewer"})
 	if cmd == nil {
 		t.Fatal("/session new must return a cmd")
@@ -110,7 +110,7 @@ func TestSessionNewSubAgentDoesNotRebindDefault(t *testing.T) {
 		t.Fatalf("project default must not be rebound by /session new: %q", id)
 	}
 	// /session new without a name: usage, no creation.
-	m2 := &tuiModel{sender: s, seen: map[string]bool{}}
+	m2 := &tuiModel{sender: s, tuiSyncState: tuiSyncState{seen: map[string]bool{}}}
 	if cmd := m2.sessionSlash([]string{"/session", "new"}); cmd != nil {
 		t.Fatal("/session new without name must not create")
 	}
@@ -143,7 +143,7 @@ func TestViaHCLabelRendering(t *testing.T) {
 		t.Fatalf("marker only counts as prefix line: %q %v", clean, via)
 	}
 
-	m := &tuiModel{seen: map[string]bool{}}
+	m := &tuiModel{tuiSyncState: tuiSyncState{seen: map[string]bool{}}}
 	m.renderSync([]syncMessage{
 		{Seq: 1, ID: "a", Role: "user", Text: "[project: C:\\proj]\n[via hc]\nagent 來的"},
 		{Seq: 2, ID: "b", Role: "user", Text: "[project: C:\\proj]\n我打的"},
