@@ -13,6 +13,7 @@
   <a href="#系統架構">系統架構</a> ·
   <a href="#延遲與長任務趨勢對照">趨勢對照</a> ·
   <a href="#mcp-工具清單">MCP 工具</a> ·
+  <a href="#tui-指令與快捷鍵">TUI 指令</a> ·
   <a href="#快速開始">快速開始</a>
 </p>
 
@@ -109,6 +110,35 @@ xychart-beta
 | `herdr.hc` | 選用 Herdr（`hc`）整合介面（非核心依賴） |
 
 本機觀測與管理端點（Bearer 認證）：`/admin/status`、`/admin/jobs`、`/admin/root`、`/admin/shutdown`。
+
+---
+
+## TUI 指令與快捷鍵
+
+### 內建斜線指令（`/`）
+
+| 指令 | 說明 |
+|---|---|
+| `/project [路徑\|名稱]` | 列出或切換專案（File MCP 根目錄與專案 Session 即時跟隨） |
+| `/session [list\|new <名稱>\|<名稱>\|default\|main]` | 管理 Agent 實例：列出、切換檢視、開隔離 sub-agent、回專案預設或主對話 |
+| `/status` | 查看目前專案、Session、File MCP daemon 與選用 `hc` 狀態 |
+| `/diff [expand\|collapse]` | 檢視近期本機 `muse.edit` / `muse.write` 修改 diff（預設摺疊） |
+| `/agents [reload]` | 查看已載入的 `MUSE.md` / `AGENTS.md` / `CLAUDE.md` 清單，或強制下一則重新注入 |
+| `/skills [名稱]` · `/skill <名稱> [參數]` | 列出或呼叫 Agent Skills（`SKILL.md`，亦可直接用 `/<skill名稱>` 呼叫） |
+| `/attach <路徑>` | 附加檔案路徑隨訊息送出（亦可直接打 `@` 開模糊檔案選單） |
+| `/search <關鍵字>` · `/history` | 搜尋目前畫面內容或查看輸入歷史 |
+| `/export [路徑]` · `/copy` | 匯出對話為 Markdown 檔，或複製上一則回覆到剪貼簿 |
+| `/theme [dark\|light]` · `/bell [on\|off]` | 切換深色 / 淺色主題，或開關回覆完成鈴聲 |
+| `/clear` · `/restart` · `/help` · `/quit` | 清除畫面、就地重啟 TUI（更新後保留草稿與 Session 套用新版）、開啟說明或離開 |
+
+亦可於 `<專案>/.muse/commands/<名稱>.md` 或 `~/.muse/commands/<名稱>.md` 新增自訂指令模板（`$ARGUMENTS` 會自動代入參數）。
+
+### 常用快捷鍵
+
+- **選單與補完**：`/` 或 `Ctrl+P`（指令面板，支援 `→`/`←` 進出子選單）、`@`（專案檔案模糊搜尋）
+- **多行與佇列**：`Ctrl+J` / `Alt+Enter`（換行）、`Enter`（送出，回覆中自動排隊；空輸入框按 `Esc` 收回最新排隊訊息）
+- **進階模式**：空輸入框按 `!`（本機 shell 模式直接執行指令）、`Ctrl+R`（反向歷史搜尋）、`Ctrl+G`（開啟外部編輯器 `$EDITOR`）、`F2`（重開待核准視窗）、`?`（快捷鍵總覽）
+- **捲動與複製**：滑鼠滾輪 / 右側卷軸 / `PgUp`/`PgDn` 捲動；拖曳反白放開自動複製（系統剪貼簿 + OSC 52，`Ctrl+Shift+C` 一律複製）
 
 ---
 

@@ -13,6 +13,7 @@
   <a href="#architecture">Architecture</a> ·
   <a href="#performance--latency-trends">Latency Trends</a> ·
   <a href="#mcp-tool-suite">MCP Tools</a> ·
+  <a href="#tui-commands--shortcuts">TUI Commands</a> ·
   <a href="#quick-start">Quick Start</a>
 </p>
 
@@ -109,6 +110,35 @@ Exposed on `127.0.0.1:8765/mcp` (Bearer-authenticated; pair with `tailscale serv
 | `herdr.hc` | Optional Herdr (`hc`) bridge when running inside a Herdr workspace |
 
 Local observability endpoints (Bearer-authenticated): `/admin/status`, `/admin/jobs`, `/admin/root`, `/admin/shutdown`.
+
+---
+
+## TUI Commands & Shortcuts
+
+### Slash Commands (`/`)
+
+| Command | Description |
+|---|---|
+| `/project [path\|name]` | List or switch active project (File MCP root & project session follow immediately) |
+| `/session [list\|new <name>\|<name>\|default\|main]` | Manage agent instances: switch views, spawn isolated sub-agents, or return to project default / main chat |
+| `/status` | Inspect current project, session, File MCP daemon, and optional Herdr `hc` status |
+| `/diff [expand\|collapse]` | View recent local `muse.edit` / `muse.write` unified diffs (collapsed by default) |
+| `/agents [reload]` | Inspect loaded `MUSE.md` / `AGENTS.md` / `CLAUDE.md` files or force re-injection |
+| `/skills [name]` · `/skill <name> [args]` | List or invoke Agent Skills (`SKILL.md`, also callable directly via `/<skill-name>`) |
+| `/attach <path>` | Attach a project file path to the next message (or type `@` for fuzzy file picker) |
+| `/search <keyword>` · `/history` | Search the current viewport or inspect input history |
+| `/export [path]` · `/copy` | Export conversation to Markdown or copy the last reply to clipboard |
+| `/theme [dark\|light]` · `/bell [on\|off]` | Switch TUI color theme or toggle reply completion bell |
+| `/clear` · `/restart` · `/help` · `/quit` | Clear screen, hot-restart TUI (preserving draft & session after `muse update`), show help, or quit |
+
+Custom slash commands can also be added as Markdown templates under `<project>/.muse/commands/<name>.md` or `~/.muse/commands/<name>.md` (`$ARGUMENTS` expands inline).
+
+### Key Shortcuts
+
+- **Command & File Menus**: `/` or `Ctrl+P` (command palette + submenus with `→`/`←`), `@` (fuzzy file picker)
+- **Multiline & Queue**: `Ctrl+J` / `Alt+Enter` (newline), `Enter` (send, or queue while agent is busy; `Esc` pops queued message)
+- **Power Tools**: `!` on empty input (run local shell command inline), `Ctrl+R` (reverse history search), `Ctrl+G` (open `$EDITOR`), `F2` (reopen pending approval picker), `?` (shortcut overlay)
+- **Navigation & Copy**: Mouse wheel / scrollbar / `PgUp`/`PgDn` to scroll; drag-select auto-copies via system clipboard + OSC 52 (`Ctrl+Shift+C` always copies)
 
 ---
 
