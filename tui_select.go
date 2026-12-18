@@ -265,9 +265,11 @@ func (m *tuiModel) copySelection() bool {
 	return true
 }
 
+// setNotice shows a one-line result/error in the footer instead
+// of appending it to the conversation.
 func (m *tuiModel) setNotice(s string) {
-	m.notice = s
-	m.noticeTicks = 2 // ~4s at the 2s tick
+	m.notice = sanitizeDisplayText(strings.TrimSpace(s))
+	m.noticeTicks = 4 // ~8s at the 2s tick; long enough to read
 }
 
 func (m *tuiModel) clearSelection() {

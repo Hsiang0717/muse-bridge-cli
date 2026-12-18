@@ -121,7 +121,7 @@ func TestSubmenuKeyboardStateMachine(t *testing.T) {
 	if got := m.comp.Items[m.comp.Idx].Insert; !strings.HasPrefix(got, "/theme") {
 		t.Fatalf("parent selection = %q, want /theme", got)
 	}
-	// Re-enter with → (bare /theme Enter toggles, by design),
+	// Re-enter with → (bare /theme opens the menu),
 	// move down, Enter executes the action.
 	m = pressKey(m, tea.KeyRight)
 	if m.comp.Kind != compArg {

@@ -133,7 +133,8 @@ type tuiModel struct {
 
 	// completion menu + shortcut overlay + visible status
 	comp            completionState
-	compDismissed   string // input value when Esc closed the menu
+	panel           panelState // command menu/panel overlay (tui_panel.go)
+	compDismissed   string     // input value when Esc closed the menu
 	showShortcuts   bool
 	shortcutsOffset int
 	hc              hcStatus
@@ -338,7 +339,7 @@ func (m *tuiModel) updatePlaceholder() {
 // refreshCompletion recomputes the menu from the current input.
 // Returns a command when the project file list needs loading.
 func (m *tuiModel) refreshCompletion() tea.Cmd {
-	if m.shellMode || m.showShortcuts || (m.pickerOpen && len(m.pending) > 0) {
+	if m.shellMode || m.showShortcuts || m.panel.Open || (m.pickerOpen && len(m.pending) > 0) {
 		m.comp = completionState{}
 		m.layout()
 		return nil
@@ -659,36 +660,28 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 	parts := strings.Fields(text)
 	switch parts[0] {
 	case "/help":
-		m.lines = append(m.lines, toolStyle.Render("指令（輸入 / 開選單，↑↓ 選擇，Tab/Enter 補完）："))
+		lines := []string{"指令（輸入 / 開選單，↑↓ 選擇，Tab 填入，Enter 確認）:", ""}
 		for _, c := range allSlashCommands(m.skills) {
 			label := "/" + c.Name
 			if c.Args != "" {
 				label += " " + c.Args
 			}
-			m.lines = append(m.lines, toolStyle.Render("  "+label+"  —  "+c.Desc))
+			lines = append(lines, "  "+label+"  —  "+c.Desc)
 		}
-		m.lines = append(m.lines, toolStyle.Render(
-			"快捷鍵：? 說明 · Ctrl+P 指令面板 · Ctrl+J 多行換行 · Ctrl+R 歷史搜尋 · Ctrl+G 外部編輯器 · ! 本機指令模式 · @ 附加檔案 · ↑↓ 輸入歷史 · 滑鼠拖曳選字（放開自動複製）· Ctrl+C 複製選取/離開 · 滑鼠滾輪/PgUp/PgDn 捲動 · End 回到底部 · Esc 清除選取/收回佇列/中斷 · F2 重開核准"))
+		lines = append(lines, "")
+		lines = append(lines, shortcutLines()...)
+		m.openPanel("/help 指令與快捷鍵", lines, nil, 0)
 	case "/project":
 		if len(parts) < 2 {
-			projects, current := listProjects()
-			m.lines = append(m.lines, toolStyle.Render("目前專案: "+current))
-			for _, p := range projects {
-				mark := "  "
-				if p.Path == current {
-					mark = "* "
-				}
-				m.lines = append(m.lines, toolStyle.Render(mark+p.Name+"\t"+p.Path))
-			}
-			m.lines = append(m.lines, toolStyle.Render("切換: /project <路徑|名稱>"))
-			break
+			// Switching is a menu, not chat text.
+			return m.openArgMenu("/project ", "沒有專案可切換（/project <路徑> 加入）")
 		}
 		path, err := setProject(strings.Join(parts[1:], " "))
 		if err != nil {
-			m.lines = append(m.lines, toolStyle.Render("切換失敗: "+err.Error()))
+			m.setNotice("切換專案失敗: " + err.Error())
 		} else {
 			m.files, m.filesRoot = nil, ""
-			m.lines = append(m.lines, toolStyle.Render("已切換專案: "+path+"（file MCP 根目錄已跟隨）"))
+			m.setNotice("已切換專案: " + path + "（file MCP 根目錄已跟隨）")
 			m.refresh()
 			return tea.Batch(initSessionCmd(m.sender), hcStatusCmd())
 		}
@@ -698,103 +691,107 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 		m.clearSelection()
 		m.pendingPartial = nil
 		m.lines = welcomeLines(m.sess, m.sessReady, m.hc)
+		m.setNotice("已清除畫面")
 	case "/status":
 		projects, current := listProjects()
-		m.lines = append(m.lines,
-			toolStyle.Render(fmt.Sprintf("專案: %s（%s，共 %d 個）",
-				projectDisplayName(current), current, len(projects))),
-			toolStyle.Render("Session: "+m.sess.label()),
-			toolStyle.Render(fileMCPStatusText(true)),
-			toolStyle.Render("Herdr/"+m.hc.text(true)),
-			toolStyle.Render(fmt.Sprintf("待核准: %d · 其他 agent: hc send muse \"...\"", len(m.pending))),
-		)
+		m.openPanel("/status 狀態", []string{
+			fmt.Sprintf("專案: %s（%s，共 %d 個）", projectDisplayName(current), current, len(projects)),
+			"Session: " + m.sess.label(),
+			fileMCPStatusText(true),
+			"Herdr/" + m.hc.text(true),
+			fmt.Sprintf("待核准: %d · 其他 agent: hc send muse \"...\"", len(m.pending)),
+		}, nil, 0)
 	case "/attach":
 		if len(parts) < 2 {
-			m.lines = append(m.lines, toolStyle.Render("usage: /attach <path>"))
-			break
+			return m.openArgMenu("/attach ", "專案裡沒有可附加的檔案")
 		}
-		m.lines = append(m.lines, toolStyle.Render(attachInfo(parts[1])+
-			"（路徑會隨訊息送出，Muse 經 file MCP 讀取）"))
+		m.setNotice(attachInfo(parts[1]) + "（路徑會隨訊息送出）")
 	case "/history":
 		if len(m.history) == 0 {
-			m.lines = append(m.lines, toolStyle.Render("no input history yet"))
+			m.setNotice("還沒有輸入歷史")
+			break
 		}
+		items := make([]panelItem, len(m.history))
 		for i, h := range m.history {
-			m.lines = append(m.lines, toolStyle.Render(fmt.Sprintf("  %d  %s", i+1, h)))
+			items[i] = panelItem{Label: firstLine(h), Insert: h}
 		}
+		m.openPanel("/history 輸入歷史（Enter 填入）", nil, items, len(items)-1)
 	case "/search":
 		if len(parts) < 2 {
-			m.lines = append(m.lines, toolStyle.Render("usage: /search <keyword>"))
+			m.input.SetValue("/search ")
+			m.input.CursorEnd()
+			m.setNotice("輸入關鍵字後 Enter 搜尋目前畫面")
 			break
 		}
 		kw := strings.Join(parts[1:], " ")
-		found := 0
+		var items []panelItem
 		for _, l := range m.lines {
 			clean := sanitizeDisplayText(stripANSI(l))
 			if strings.Contains(clean, kw) {
-				m.lines = append(m.lines, toolStyle.Render("  match: "+clean))
-				found++
+				items = append(items, panelItem{Label: clean})
 			}
 		}
-		if found == 0 {
-			m.lines = append(m.lines, toolStyle.Render("no matches for: "+sanitizeDisplayText(kw)))
+		if len(items) == 0 {
+			m.setNotice("找不到: " + sanitizeDisplayText(kw))
+		} else {
+			m.openPanel("/search "+sanitizeDisplayText(kw), nil, items, 0)
 		}
 	case "/export":
 		arg := strings.TrimSpace(strings.TrimPrefix(text, "/export"))
 		path, err := exportTranscript(m.lines, currentProject(), m.sess.label(), arg)
 		if err != nil {
-			m.lines = append(m.lines, toolStyle.Render("匯出失敗: "+err.Error()))
+			m.setNotice("匯出失敗: " + err.Error())
 		} else {
-			m.lines = append(m.lines, toolStyle.Render("已匯出對話: "+path))
+			m.setNotice("已匯出對話: " + path)
 		}
 	case "/copy":
 		if m.lastReply == "" {
-			m.lines = append(m.lines, toolStyle.Render("還沒有可複製的回覆"))
+			m.setNotice("還沒有可複製的回覆")
 		} else if err := clipboardWrite(sanitizeDisplayText(m.lastReply)); err != nil {
-			m.lines = append(m.lines, toolStyle.Render("複製失敗: "+err.Error()))
+			m.setNotice("複製失敗: " + err.Error())
 		} else {
-			m.lines = append(m.lines, toolStyle.Render("已複製上一則回覆到剪貼簿"))
+			m.setNotice("已複製上一則回覆到剪貼簿")
 		}
 	case "/theme":
-		name := "dark"
-		if len(parts) > 1 {
-			name = parts[1]
-		} else if glamourStyle == "dark" {
-			name = "light"
+		if len(parts) < 2 {
+			return m.openArgMenu("/theme ", "主題選單無法開啟")
 		}
-		if applyTheme(name) {
-			m.lines = append(m.lines, toolStyle.Render("主題: "+name+"（新訊息生效）"))
+		if applyTheme(parts[1]) {
+			m.setNotice("主題: " + parts[1] + "（新訊息生效）")
 		} else {
-			m.lines = append(m.lines, toolStyle.Render("usage: /theme dark|light"))
+			m.setNotice("用法: /theme dark|light")
 		}
 	case "/bell":
-		if len(parts) > 1 {
-			switch parts[1] {
-			case "on":
-				m.bellOnReply = true
-			case "off":
-				m.bellOnReply = false
-			default:
-				m.lines = append(m.lines, toolStyle.Render("usage: /bell [on|off]"))
-				break
-			}
-		} else {
-			m.bellOnReply = !m.bellOnReply
+		if len(parts) < 2 {
+			return m.openArgMenu("/bell ", "鈴聲選單無法開啟")
+		}
+		switch parts[1] {
+		case "on":
+			m.bellOnReply = true
+		case "off":
+			m.bellOnReply = false
+		default:
+			m.setNotice("用法: /bell [on|off]")
+			m.refresh()
+			return nil
 		}
 		state := "關"
 		if m.bellOnReply {
 			state = "開"
 		}
-		m.lines = append(m.lines, toolStyle.Render("回覆完成鈴聲: "+state))
+		m.setNotice("回覆完成鈴聲: " + state)
 	case "/agents":
 		home, _ := os.UserHomeDir()
-		if len(parts) > 1 && parts[1] == "reload" {
+		switch {
+		case len(parts) > 1 && parts[1] == "reload":
 			clearAgentsInjected(m.sess.ID)
-			m.lines = append(m.lines, toolStyle.Render(
-				"AGENTS.md 將在下一則訊息重新注入"))
-		}
-		for _, l := range agentsStatusLines(currentProject(), home) {
-			m.lines = append(m.lines, toolStyle.Render(l))
+			m.setNotice("AGENTS.md 將在下一則訊息重新注入")
+		case len(parts) > 1 && parts[1] == "view":
+			m.openPanel("/agents 常駐指令", agentsStatusLines(currentProject(), home), nil, 0)
+		case len(parts) > 1:
+			m.setNotice("用法: /agents [view|reload]")
+		default:
+			return m.openArgMenu("/agents ", "常駐指令選單無法開啟")
 		}
 	case "/skills":
 		m.reloadSkills()
@@ -802,42 +799,27 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 			if sk, ok := findSkill(m.skills, parts[1]); ok {
 				return m.invokeSkill(sk, strings.Join(parts[2:], " "))
 			}
-			m.lines = append(m.lines, toolStyle.Render(
-				"找不到 skill: "+parts[1]+"（/skills 看清單）"))
+			m.setNotice("找不到 skill: " + parts[1] + "（/skills 看清單）")
 			break
 		}
 		if len(m.skills) == 0 {
 			home, _ := os.UserHomeDir()
-			m.lines = append(m.lines, toolStyle.Render("沒有找到 Agent Skills。放置位置（任一即可）:"))
+			lines := []string{"沒有找到 Agent Skills。放置位置（任一即可）:", ""}
 			for _, r := range skillRoots(currentProject(), home) {
-				m.lines = append(m.lines, toolStyle.Render(
-					"  "+filepath.Join(r.Dir, "<名稱>", "SKILL.md")))
+				lines = append(lines, "  "+filepath.Join(r.Dir, "<名稱>", "SKILL.md"))
 			}
+			m.openPanel("/skills Agent Skills", lines, nil, 0)
 			break
 		}
-		builtin := builtinSlashNames()
-		m.lines = append(m.lines, toolStyle.Render(
-			fmt.Sprintf("Agent Skills（%d 個，/<名稱> 或 /skill <名稱> [參數] 呼叫）:", len(m.skills))))
-		for _, sk := range m.skills {
-			invoke := "/" + sk.Name
-			if builtin[sk.Name] {
-				invoke = "/skill " + sk.Name + "（與內建指令同名）"
-			}
-			m.lines = append(m.lines,
-				toolStyle.Render("  "+invoke+"  —  "+sk.Desc),
-				statusStyle.Render("    "+sk.Source+" · "+sk.Path))
-		}
+		return m.openArgMenu("/skills ", "沒有找到 Agent Skills")
 	case "/skill":
 		m.reloadSkills()
 		if len(parts) < 2 {
-			m.lines = append(m.lines, toolStyle.Render(
-				"usage: /skill <名稱> [參數]（/skills 看清單）"))
-			break
+			return m.openArgMenu("/skill ", "沒有找到 Agent Skills")
 		}
 		sk, ok := findSkill(m.skills, parts[1])
 		if !ok {
-			m.lines = append(m.lines, toolStyle.Render(
-				"找不到 skill: "+parts[1]+"（/skills 看清單）"))
+			m.setNotice("找不到 skill: " + parts[1] + "（/skills 看清單）")
 			break
 		}
 		return m.invokeSkill(sk, strings.Join(parts[2:], " "))
@@ -857,14 +839,14 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 				if m.busy {
 					m.expireActiveOptions()
 					m.queue = append(m.queue, expanded)
-					m.lines = append(m.lines, toolStyle.Render("已排入佇列（/"+cc.Name+"）"))
+					m.setNotice("已排入佇列（/" + cc.Name + "）")
 					m.refresh()
 					return nil
 				}
 				return m.submitText(expanded)
 			}
 		}
-		m.lines = append(m.lines, toolStyle.Render("unknown command: "+parts[0]+" (try /help)"))
+		m.setNotice("未知指令: " + parts[0] + "（/help 看說明）")
 	}
 	m.refresh()
 	return nil
@@ -892,8 +874,9 @@ func (m *tuiModel) sessionSlash(parts []string) tea.Cmd {
 	if parts[1] == "new" {
 		name := strings.Join(parts[2:], " ")
 		if name == "" {
-			m.lines = append(m.lines, toolStyle.Render(
-				"usage: /session new <名稱>（建立 sub-agent 實例，hc 終端: muse terminal --session <名稱>，hc 名稱建議 muse-<名稱>）"))
+			m.input.SetValue("/session new ")
+			m.input.CursorEnd()
+			m.setNotice("輸入 sub-agent 名稱後 Enter 建立")
 			m.refresh()
 			return nil
 		}
@@ -1082,25 +1065,37 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case sessionMsg:
 		if msg.err != nil && msg.action != "init" {
-			m.lines = append(m.lines, toolStyle.Render("session 操作失敗: "+msg.err.Error()))
+			m.setNotice("session 操作失敗: " + msg.err.Error())
 			m.refresh()
 			return m, nil
 		}
 		switch msg.action {
 		case "list":
 			m.knownSessions = msg.list
-			m.lines = append(m.lines, toolStyle.Render("sessions（* 目前）:"))
-			for _, s := range msg.list {
-				if s.Archived {
+			items := []panelItem{
+				{Label: "default", Desc: "回專案 agent（與 hc 共用）", Action: "/session default"},
+				{Label: "main", Desc: "主對話", Action: "/session main"},
+				{Label: "new …", Desc: "開 sub-agent 實例（接著打名稱）", Insert: "/session new "},
+			}
+			preselect := 0
+			for _, sess := range msg.list {
+				if sess.Archived || sess.ID == "" {
 					continue
 				}
-				mark := "  "
-				if s.ID == m.sess.ID {
-					mark = "* "
+				cur := sess.ID == m.sess.ID
+				if cur {
+					preselect = len(items)
 				}
-				m.lines = append(m.lines, toolStyle.Render(mark+s.label()))
+				desc := sess.ID
+				if cur {
+					desc += "（目前）"
+				}
+				items = append(items, panelItem{
+					Label: sess.label(), Desc: desc,
+					Action: "/session " + sess.ID, Current: cur,
+				})
 			}
-			m.lines = append(m.lines, toolStyle.Render("切換檢視: /session <名稱|id> · 回專案 agent: /session default · 主對話: /session main · 新 sub-agent: /session new <名稱>"))
+			m.openPanel("/session 切換 agent 實例", nil, items, preselect)
 		case "init", "switch":
 			m.followBottom = true
 			m.newBelow = false
@@ -1115,6 +1110,7 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.sess = msg.current
 			m.sessReady = true
+			m.setNotice("已切換 session: " + msg.current.label())
 			if msg.current.ID != "" {
 				found := false
 				for i, ks := range m.knownSessions {
@@ -1360,6 +1356,9 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, tea.Quit
 			}
 			return m, nil
+		}
+		if handled, cmd := m.handlePanelKey(msg); handled {
+			return m, cmd
 		}
 		// Shortcut overlay swallows keys except close/quit.
 		if m.showShortcuts {
@@ -1845,7 +1844,9 @@ func (m tuiModel) View() string {
 		applySelectionHighlight(m.view.View(), m.sel, m.view.YOffset, m.view.Width),
 		m.view.Width, m.view.Height,
 		m.view.TotalLineCount(), m.view.YOffset)
-	if m.showShortcuts {
+	if m.panel.Open {
+		body = m.panelView()
+	} else if m.showShortcuts {
 		lines := shortcutLines()
 		h := max(m.view.Height, 1)
 		off := min(max(m.shortcutsOffset, 0), max(len(lines)-h, 0))

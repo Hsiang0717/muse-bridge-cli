@@ -237,10 +237,18 @@ func TestTUISlashMenuStateMachine(t *testing.T) {
 		t.Fatalf("filter failed: %+v", m.comp)
 	}
 	m = pressKey(m, tea.KeyTab)
-	if m.input.Value() != "/project " || m.comp.Open {
-		t.Fatalf("tab complete failed: %q open=%v", m.input.Value(), m.comp.Open)
+	if m.input.Value() != "/project " || !m.comp.Open || m.comp.Kind != compArg {
+		t.Fatalf("tab should open project submenu: %q %+v", m.input.Value(), m.comp)
 	}
-	// Esc closes the menu but keeps the input; typing reopens.
+	// Esc returns to the parent menu, then closes keeping input.
+	m = pressKey(m, tea.KeyEsc)
+	if m.input.Value() != "/project" || m.comp.Kind != compSlash {
+		t.Fatalf("esc back to parent: %q %+v", m.input.Value(), m.comp)
+	}
+	m = pressKey(m, tea.KeyEsc)
+	if m.comp.Open || m.input.Value() != "/project" {
+		t.Fatalf("esc should close menu, keep input: %q open=%v", m.input.Value(), m.comp.Open)
+	}
 	m = pressKey(m, tea.KeyEsc) // clears input (menu already closed)
 	m = typeText(m, "/se")
 	if !m.comp.Open {

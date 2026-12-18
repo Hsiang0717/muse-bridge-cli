@@ -14,7 +14,7 @@
 
 聊天介面裡：
 
-- `/project` — 列出專案（`*` 是目前專案）
+- `/project` — 開專案切換選單（目前專案預選）
 - `/project D:\path\to\project` — 加入並切換到該資料夾
 - `/project 名稱` — 切換到已加入的專案
 
@@ -93,7 +93,7 @@ TUI 與 terminal 模式會輸出 OSC 7501 狀態（idle/working/done/blocked/err
 - 畫面上方常駐顯示目前專案、Session、file MCP 狀態與 Herdr `hc` 狀態（例如 `hc: muse@t8j live`；沒找到 muse terminal 或沒裝 `hc` 也會明說）。啟動時有歡迎區塊，寫明其他 agent 如何用 `hc send muse "..."` 呼叫 Muse。
 - 輸入框 placeholder 會輪換提示（`/ 查看指令`、`@檔案 附加`、`/project 切換專案` 等）；回覆中、待核准、連接中會改顯示對應狀態。
 - 輸入 `/` 開指令選單（`Ctrl+P` 指令面板同一個選單）：附中文說明；打字即時篩選，`↑↓`/`Ctrl+P`/`Ctrl+N` 選擇（到底循環），`PgUp`/`PgDn` 跳頁，`Home`/`End` 首尾，`Tab` 填入編輯，`Enter` 確認，`Esc` 關閉選單（保留輸入）。
-- 子選單：`/project`、`/session`、`/theme`、`/skills`、`/skill`、`/agents`、`/bell`、`/attach` 選了指令後再選項目（專案/session/主題/skill/檔案清單，預選目前值）；`→` 進子選單，`←`/`Shift+Tab`/`Esc` 回上一層（不直接全關），子選單 `Enter` 直接執行、`Tab` 只填入。裸指令 `Enter` 仍是預設動作（`/theme` 切換、`/project` 列出等）。
+- 子選單：`/project`、`/session`、`/theme`、`/skills`、`/skill`、`/agents`、`/bell`、`/attach` 選了指令後再選項目（專案/session/主題/skill/檔案清單，預選目前值）；`→` 進子選單，`←`/`Shift+Tab`/`Esc` 回上一層（不直接全關），子選單 `Enter` 直接執行、`Tab` 只填入。裸指令 `Enter` 直接開子選單（`/project`、`/session`、`/theme`、`/bell`、`/agents`、`/skills`、`/attach`）；清單與說明（`/help`、`/status`、`/history`、`/search`、`/agents view`）用覆蓋面板呈現，結果與錯誤只顯示在狀態列，不洗對話視窗。
 - 輸入 `@` 開檔案選單：模糊搜尋目前專案檔案（略過 `.git`、`node_modules` 等），`Tab`/`Enter` 補完路徑，`→` 進資料夾、`←` 回上一層；路徑含空格會自動加引號。核准 picker 用 `←/→/↑/↓/Tab` 移動（循環）、數字鍵直選、`PgUp`/`PgDn` 細節、`Esc` 先關細節再關選單。
 - 選項按鈕（App 的 `create_options`）：最新一則未回答的選項會釘在輸入框上方，`↑↓`/`Ctrl+P`/`Ctrl+N` 選擇、`Enter` 或滑鼠點選送出該選項原文（與 App 點按鈕相同）、`Esc` 忽略；直接打字回覆永遠可用，送出任何訊息後選項即失效。已回答/過期的選項只留 `[選項：…]` 摘要行。內部標記（widget token、AGENTS.md 注入區塊、hc/terminal 協議標記等）一律經顯示淨化管線轉成摘要，不會以原始碼出現在畫面、匯出或複製內容裡。
 - 底部常駐快捷鍵提示；輸入框空白時按 `?` 開快捷鍵說明，`Esc`/`?` 關閉。`PgUp`/`PgDn` 捲動對話，`Esc` 在回覆中是中斷顯示（回覆若在背景完成，會經同步出現在 session 裡）。

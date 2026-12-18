@@ -280,8 +280,7 @@ func (m *tuiModel) invokeSkill(sk agentSkill, args string) tea.Cmd {
 	if m.busy {
 		m.expireActiveOptions()
 		m.queue = append(m.queue, msg)
-		m.lines = append(m.lines, toolStyle.Render(
-			fmt.Sprintf("（已排入佇列 #%d）skill %s", len(m.queue), display)))
+		m.setNotice(fmt.Sprintf("已排入佇列 #%d：skill %s", len(m.queue), display))
 		m.refresh()
 		return nil
 	}

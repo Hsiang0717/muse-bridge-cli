@@ -114,8 +114,10 @@ func TestSessionNewSubAgentDoesNotRebindDefault(t *testing.T) {
 	if cmd := m2.sessionSlash([]string{"/session", "new"}); cmd != nil {
 		t.Fatal("/session new without name must not create")
 	}
-	if len(m2.lines) == 0 || !strings.Contains(m2.lines[len(m2.lines)-1], "usage: /session new") {
-		t.Fatalf("usage line expected: %v", m2.lines)
+	if len(m2.lines) != 0 || m2.input.Value() != "/session new " ||
+		!strings.Contains(m2.notice, "輸入 sub-agent 名稱") {
+		t.Fatalf("usage must be notice+input, not chat text: lines=%v input=%q notice=%q",
+			m2.lines, m2.input.Value(), m2.notice)
 	}
 	// /session default resolves back to the project agent.
 	cmd = m.sessionSlash([]string{"/session", "default"})

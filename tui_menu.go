@@ -114,7 +114,26 @@ func detectArgMenu(input string, cursor int, files []projectFile, skills []agent
 	preselect := 0
 	switch cmd {
 	case "project":
-		for i, p := range ctx.projects {
+		projects := ctx.projects
+		foundCurrent := false
+		for _, p := range projects {
+			if p.Path == ctx.currentProj {
+				foundCurrent = true
+			}
+		}
+		if ctx.currentProj != "" && !foundCurrent {
+			// Current project may not be registered yet; it must
+			// still appear (marked current) instead of an empty menu.
+			name := ctx.currentProj
+			if i := len(name) - 1; i >= 0 {
+				for i >= 0 && name[i] != '\\' && name[i] != '/' {
+					i--
+				}
+				name = name[i+1:]
+			}
+			projects = append([]project{{Name: name, Path: ctx.currentProj}}, projects...)
+		}
+		for i, p := range projects {
 			desc := p.Path
 			if p.Path == ctx.currentProj {
 				desc += "（目前）"
@@ -176,7 +195,7 @@ func detectArgMenu(input string, cursor int, files []projectFile, skills []agent
 		}
 	case "agents":
 		items = append(items,
-			completionItem{Label: "查看", Desc: "顯示 AGENTS.md 常駐指令狀態", Insert: "/agents", Action: "/agents"},
+			completionItem{Label: "查看", Desc: "顯示 AGENTS.md 常駐指令狀態", Insert: "/agents view", Action: "/agents view"},
 			completionItem{Label: "reload", Desc: "下一則訊息重新注入常駐指令", Insert: "/agents reload", Action: "/agents reload"},
 		)
 	case "skills", "skill":
