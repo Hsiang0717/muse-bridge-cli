@@ -1,0 +1,1663 @@
+package main
+
+// TUI chat on the real gateway core (Bubble Tea). Streaming partial
+// replies, tool/activity lines when live events expose them, slash
+// commands wired to real state, and the real approval picker:
+// server-defined options, ←/→ choose, Enter send, PgUp/PgDn details,
+// Esc closes without deciding, F2 reopens. No mock backend.
+
+import (
+	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/charmbracelet/bubbles/textinput"
+	"github.com/charmbracelet/bubbles/viewport"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/glamour"
+	"github.com/charmbracelet/lipgloss"
+)
+
+var (
+	titleStyle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("63"))
+	userStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("42"))
+	museStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("63"))
+	toolStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
+	statusStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
+	boxStyle    = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).
+			BorderForeground(lipgloss.Color("214")).Padding(0, 1)
+	selectedStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("42"))
+	// Bash-mode prompt glyph (orange, Claude Code style).
+	shellPromptStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("208"))
+)
+
+var progCell atomic.Pointer[tea.Program]
+
+type partialMsg struct {
+	gen  int
+	text string
+}
+type toolMsg struct {
+	gen   int
+	label string
+}
+type replyMsg struct {
+	gen  int
+	text string
+	err  error
+}
+type hcStatusMsg struct{ status hcStatus }
+type fileListMsg struct {
+	root  string
+	files []projectFile
+}
+type approvalsMsg struct {
+	pending []approval
+	err     error
+}
+type approvalDecidedMsg struct {
+	label string
+	err   error
+}
+type tickMsg struct{}
+
+// sessionMsg carries async /session results.
+type sessionMsg struct {
+	action  string // "list", "switch", "init"
+	list    []session
+	current session
+	history []syncMessage
+	err     error
+}
+
+// syncMsg carries idle history sync results.
+type syncMsg struct {
+	sessionID string
+	messages  []syncMessage
+	err       error
+}
+
+type tuiModel struct {
+	sender *gatewaySender
+
+	input  textinput.Model
+	view   viewport.Model
+	lines  []string
+	stream string
+	tools  []string
+	busy   bool
+	width  int
+	// scroll state: followBottom sticks to bottom on new content;
+	// newBelow shows the ↓ indicator while scrolled up.
+	followBottom bool
+	newBelow     bool
+	lastContent  string
+	lastTotal    int
+	// contentLines is the rendered conversation split into lines,
+	// the coordinate space for mouse text selection.
+	contentLines []string
+	sel          textSelection
+	notice       string // transient footer notice (e.g. 已複製)
+	noticeTicks  int
+	height       int
+	ready        bool
+
+	history []string
+	histIdx int
+
+	// mainstream-CLI compose features (tui_features.go)
+	queue       []string // messages queued while busy
+	multiLines  []string // committed lines of a multiline draft
+	histSearch  bool     // Ctrl+R reverse history search active
+	histQuery   string
+	histMatch   int
+	histSaved   string // draft saved when search started
+	lastReply   string // for /copy
+	bellOnReply bool
+	shellMode   bool // bash mode: prompt !, input is a local command
+
+	// Agent Skills discovered for the current project (skills.go)
+	skills        []agentSkill
+	skillsProject string
+	skillsLoaded  bool
+
+	// completion menu + shortcut overlay + visible status
+	comp            completionState
+	compDismissed   string // input value when Esc closed the menu
+	showShortcuts   bool
+	shortcutsOffset int
+	hc              hcStatus
+	files           []projectFile
+	filesRoot       string
+	filesLoading    bool
+	placeholderTick int
+	gen             int // send generation, for Esc interrupt
+	cancelledGen    int
+
+	// current session (side chat); ID "" = main chat
+	sess      session
+	sessReady bool
+	seen      map[string]bool
+	syncTick  int
+	// Dedupe state (tui_dedupe.go): own-send/own-reply echoes,
+	// content fingerprints of rendered sync messages, sync seq
+	// watermark, interrupted partial block, deferred shell output.
+	echoes         []echoEntry
+	renderedFP     map[string]bool
+	maxSyncSeq     int64
+	pendingPartial *partialBlock
+	pendingShell   []shellMsg
+	syncErrShown   bool
+
+	// approval picker state
+	pending       []approval
+	pickerOpen    bool
+	pickerIdx     int
+	pickerDetail  bool
+	deciding      bool
+	approvalErr   string
+	lastPollError bool
+}
+
+func initialTUIModel(sender *gatewaySender) tuiModel {
+	ti := textinput.New()
+	ti.Prompt = ""
+	ti.Placeholder = placeholderFor(false, 0, false, 0)
+	ti.Focus()
+	ti.CharLimit = 8000
+	m := tuiModel{
+		sender:       sender,
+		input:        ti,
+		seen:         map[string]bool{},
+		renderedFP:   map[string]bool{},
+		followBottom: true,
+	}
+	m.lines = welcomeLines(m.sess, false, m.hc)
+	return m
+}
+
+func (m tuiModel) Init() tea.Cmd {
+	return tea.Batch(textinput.Blink, pollApprovalsCmd(m.sender), tickCmd(),
+		initSessionCmd(m.sender), hcStatusCmd())
+}
+
+func hcStatusCmd() tea.Cmd {
+	return func() tea.Msg { return hcStatusMsg{status: detectHCStatus()} }
+}
+
+func fileListCmd(root string) tea.Cmd {
+	return func() tea.Msg {
+		return fileListMsg{root: root, files: listProjectFiles(root, 5000)}
+	}
+}
+
+// draftVisibleLines caps how many committed multiline-draft lines
+// show above the input; the rest collapse into a count line.
+const draftVisibleLines = 3
+
+// hasDraft reports whether committed multiline-draft lines have
+// any visible content. An accidental Ctrl+J on an empty input must
+// not reserve a blank draft row above the input.
+func (m *tuiModel) hasDraft() bool {
+	for _, l := range m.multiLines {
+		if strings.TrimSpace(l) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *tuiModel) draftRowCount() int {
+	if !m.hasDraft() {
+		return 0
+	}
+	return min(len(m.multiLines), draftVisibleLines)
+}
+
+// layout sizes the viewport around header, completion menu, draft
+// lines, input, and footer so the total height always equals the
+// terminal height, even on very short terminals.
+func (m *tuiModel) layout() {
+	if !m.ready {
+		return
+	}
+	menu := 0
+	if m.comp.Open {
+		menu = m.compVisibleCount() + 1 // items + hint line
+	}
+	// header 2 + divider + input + footer = 5, plus menu + draft.
+	h := m.height - 5 - menu - m.draftRowCount()
+	if h < 1 {
+		h = 1
+	}
+	m.view.Width = max(m.width-scrollbarCols, 10)
+	m.view.Height = h
+	m.input.Width = max(m.width-4, 10)
+}
+
+func (m *tuiModel) compVisibleCount() int {
+	n := len(m.comp.Items)
+	if n == 0 {
+		n = 1 // "no matches / loading" line
+	}
+	if n > 8 {
+		n = 8
+	}
+	// Keep at least one viewport line: header/footer/input take 5,
+	// the menu hint takes 1, draft lines take their rows.
+	if maxMenu := m.height - 5 - m.draftRowCount() - 1 - 1; n > maxMenu {
+		n = max(maxMenu, 1)
+	}
+	return n
+}
+
+// renderMarkdown renders assistant markdown wrapped to the
+// viewport width (glamour defaults to 80, which truncates on
+// narrow terminals and wastes wide ones).
+func (m *tuiModel) renderMarkdown(text string) string {
+	width := m.view.Width
+	if width <= 0 {
+		width = max(m.width-scrollbarCols, 20)
+	}
+	r, err := glamour.NewTermRenderer(
+		glamour.WithStylePath(glamourStyle),
+		glamour.WithWordWrap(max(width-2, 20)),
+	)
+	if err != nil {
+		return text
+	}
+	out, err := r.Render(text)
+	if err != nil {
+		return text
+	}
+	return strings.TrimRight(out, "\n")
+}
+
+func (m *tuiModel) updatePlaceholder() {
+	ph := placeholderFor(m.busy, len(m.pending), m.sessReady, m.placeholderTick)
+	if m.shellMode {
+		ph = "輸入本機指令，Enter 執行 · Esc 離開本機指令模式"
+	}
+	ph = strings.Split(ph, "\n")[0]
+	if m.width > 0 {
+		ph = truncateLine(ph, max(m.width-4, 10))
+	}
+	m.input.Placeholder = ph
+}
+
+// refreshCompletion recomputes the menu from the current input.
+// Returns a command when the project file list needs loading.
+func (m *tuiModel) refreshCompletion() tea.Cmd {
+	if m.shellMode || m.showShortcuts || (m.pickerOpen && len(m.pending) > 0) {
+		m.comp = completionState{}
+		m.layout()
+		return nil
+	}
+	value := m.input.Value()
+	if value == m.compDismissed {
+		m.comp = completionState{}
+		m.layout()
+		return nil
+	}
+	m.compDismissed = ""
+	prevKind, prevQuery, prevIdx := m.comp.Kind, m.comp.Query, m.comp.Idx
+	m.ensureSkills()
+	st := detectCompletionWithSkills(value, m.input.Position(), m.files, m.skills)
+	if st.Open && st.Kind == prevKind && st.Query == prevQuery && prevIdx < len(st.Items) {
+		st.Idx = prevIdx
+	}
+	m.comp = st
+	m.layout()
+	if st.Open && st.Kind == compFile && m.filesRoot != currentProject() && !m.filesLoading {
+		m.filesLoading = true
+		return fileListCmd(currentProject())
+	}
+	return nil
+}
+
+// applySelectedCompletion inserts the selected menu item.
+func (m *tuiModel) applySelectedCompletion() {
+	if !m.comp.Open || len(m.comp.Items) == 0 {
+		return
+	}
+	item := m.comp.Items[m.comp.Idx]
+	value, cursor := applyCompletion(m.input.Value(), m.comp, item)
+	m.input.SetValue(value)
+	m.input.SetCursor(cursor)
+	m.compDismissed = ""
+	m.refreshCompletion()
+}
+
+// refreshWelcomeHC updates the welcome block's hc line in place
+// once detection finishes, so the startup block is not stale.
+func (m *tuiModel) refreshWelcomeHC() {
+	for i := 0; i < len(m.lines) && i < 12; i++ {
+		if strings.Contains(m.lines[i], "Herdr/hc:") {
+			m.lines[i] = statusStyle.Render("  Herdr/" + m.hc.text(true))
+			return
+		}
+	}
+}
+
+// initSessionCmd resolves the project's own session (creating it on
+// first use) and loads its recent history, so project work stays out
+// of the main chat by default.
+func initSessionCmd(s *gatewaySender) tea.Cmd {
+	return func() tea.Msg {
+		sess, err := s.resolveProjectSession()
+		if err != nil {
+			return sessionMsg{action: "init", err: err}
+		}
+		msgs, err := s.HistoryMessages(sess.ID, 60)
+		return sessionMsg{action: "init", current: sess, history: msgs, err: err}
+	}
+}
+
+func switchSessionCmd(s *gatewaySender, sess session) tea.Cmd {
+	return func() tea.Msg {
+		// Title on record so a stale id can be recreated by name;
+		// HistoryMessages recovers + retries on 404, and the
+		// old->live remap keeps later send/sync on the new id.
+		s.registerSessionBinding(sess, nil)
+		msgs, err := s.HistoryMessages(sess.ID, 60)
+		return sessionMsg{action: "switch", current: sess, history: msgs, err: err}
+	}
+}
+
+func syncCmd(s *gatewaySender, sessionID string) tea.Cmd {
+	return func() tea.Msg {
+		msgs, err := s.HistoryMessages(sessionID, 30)
+		return syncMsg{sessionID: sessionID, messages: msgs, err: err}
+	}
+}
+
+// renderSync appends unseen synced messages exactly once. Layers:
+// message_id (dedupeSync), interrupted-partial replacement, own
+// send/reply echo consumption by normalized content, and a content
+// fingerprint + seq watermark for unstable IDs. A genuinely new
+// message (higher seq) with identical text still renders.
+func (m *tuiModel) renderSync(msgs []syncMessage) int {
+	if m.renderedFP == nil {
+		m.renderedFP = map[string]bool{}
+	}
+	added := 0
+	for _, msg := range dedupeSync(msgs, m.seen) {
+		fp := contentFingerprint(msg.Role, msg.Text)
+		if m.replacePartial(msg) {
+			m.renderedFP[fp] = true
+			m.maxSyncSeq = max(m.maxSyncSeq, msg.Seq)
+			added++
+			continue
+		}
+		if m.consumeEcho(msg.Role, msg.Text) {
+			m.renderedFP[fp] = true
+			m.maxSyncSeq = max(m.maxSyncSeq, msg.Seq)
+			continue
+		}
+		if m.renderedFP[fp] && msg.Seq <= m.maxSyncSeq {
+			continue
+		}
+		m.renderedFP[fp] = true
+		m.maxSyncSeq = max(m.maxSyncSeq, msg.Seq)
+		label := "Muse"
+		style := museStyle
+		if msg.Role == "user" {
+			label = "You"
+			style = userStyle
+		}
+		if msg.Source != "" {
+			label += "（" + msg.Source + "）"
+		}
+		text := msg.Text
+		if msg.Role == "assistant" {
+			text = m.renderMarkdown(text)
+		}
+		m.lines = append(m.lines, style.Render(label), text, "")
+		added++
+	}
+	return added
+}
+
+// appendShellBlock appends one !shell result as its own block at
+// the end of the conversation. Output is sanitized (CR stripped,
+// tabs expanded) so it cannot break line-width accounting.
+func (m *tuiModel) appendShellBlock(msg shellMsg) {
+	m.lines = append(m.lines, toolStyle.Render("! "+msg.cmd))
+	if out := sanitizeBlockText(msg.out); out != "" {
+		m.lines = append(m.lines, out)
+	}
+	if msg.err != nil {
+		m.lines = append(m.lines, toolStyle.Render("exit: "+msg.err.Error()))
+	}
+	m.lines = append(m.lines, "")
+}
+
+// sanitizeBlockText strips CR and expands tabs to spaces. A raw tab
+// is counted as width 0 by lipgloss but expanded by the terminal,
+// which wraps the line and corrupts the Bubble Tea frame (stale
+// placeholder/header lines left on screen).
+func sanitizeBlockText(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	return expandTabs(s)
+}
+
+func expandTabs(s string) string {
+	if !strings.Contains(s, "\t") {
+		return s
+	}
+	var b strings.Builder
+	col := 0
+	for _, r := range s {
+		switch r {
+		case '\t':
+			n := 4 - col%4
+			b.WriteString(strings.Repeat(" ", n))
+			col += n
+		case '\n':
+			b.WriteRune(r)
+			col = 0
+		default:
+			b.WriteRune(r)
+			col++
+		}
+	}
+	return b.String()
+}
+
+func tickCmd() tea.Cmd {
+	return tea.Tick(2*time.Second, func(time.Time) tea.Msg { return tickMsg{} })
+}
+
+func pollApprovalsCmd(s *gatewaySender) tea.Cmd {
+	return func() tea.Msg {
+		pending, err := s.Approvals()
+		return approvalsMsg{pending: pending, err: err}
+	}
+}
+
+func attachInfo(path string) string {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "attach failed: " + err.Error()
+	}
+	if f, err := os.Open(path); err == nil {
+		defer f.Close()
+		if cfg, format, err := image.DecodeConfig(f); err == nil {
+			return fmt.Sprintf("attached image: %s (%s %dx%d, %d bytes)",
+				filepath.Base(path), format, cfg.Width, cfg.Height, info.Size())
+		}
+	}
+	return fmt.Sprintf("attached: %s (%d bytes)", filepath.Base(path), info.Size())
+}
+
+// expandMentions notes @path attachments. Bytes are not uploaded yet;
+// the path is included in the message so Muse can read it via file MCP.
+// @"path with spaces" is supported for completed paths with spaces.
+func expandMentions(text string) []string {
+	var notes []string
+	rest := text
+	for {
+		i := strings.Index(rest, "@\"")
+		if i < 0 {
+			break
+		}
+		rest = rest[i+2:]
+		j := strings.Index(rest, "\"")
+		if j < 0 {
+			break
+		}
+		if path := rest[:j]; path != "" {
+			notes = append(notes, attachInfo(path))
+		}
+		rest = rest[j+1:]
+	}
+	for _, field := range strings.Fields(text) {
+		if strings.HasPrefix(field, "@") && len(field) > 1 && !strings.HasPrefix(field, "@\"") {
+			notes = append(notes, attachInfo(strings.Trim(field[1:], "，。、；：")))
+		}
+	}
+	return notes
+}
+
+// submitText sends one message to Muse (shared by Enter and the
+// busy queue drain). Caller guarantees not busy.
+func (m *tuiModel) submitText(text string) tea.Cmd {
+	return m.submitTextDisplay(text, text)
+}
+
+// submitTextDisplay sends sendText but shows display in the
+// conversation (skill invocations: show /name args, send the body).
+func (m *tuiModel) submitTextDisplay(display, text string) tea.Cmd {
+	notes := expandMentions(display)
+	m.followBottom = true
+	m.newBelow = false
+	m.lines = append(m.lines, userStyle.Render("You"), display)
+	for _, n := range notes {
+		m.lines = append(m.lines, toolStyle.Render("  📎 "+n))
+	}
+	m.lines = append(m.lines, "")
+	m.busy = true
+	m.gen++
+	gen := m.gen
+	m.stream = ""
+	m.tools = nil
+	m.updatePlaceholder()
+	m.refresh()
+	prog := progCell.Load()
+	sender := m.sender
+	sessionID := m.sess.ID
+	m.rememberEcho("user", text)
+	full := "[project: " + currentProject() + "]\n" + text
+	go func() {
+		reply, err := sender.SendStreamIn(sessionID, full,
+			func(partial string) {
+				if prog != nil {
+					prog.Send(partialMsg{gen: gen, text: partial})
+				}
+			},
+			func(label string) {
+				if prog != nil {
+					prog.Send(toolMsg{gen: gen, label: label})
+				}
+			})
+		if prog != nil {
+			prog.Send(replyMsg{gen: gen, text: reply, err: err})
+		}
+	}()
+	return nil
+}
+
+func (m *tuiModel) slash(text string) tea.Cmd {
+	m.followBottom = true
+	m.newBelow = false
+	parts := strings.Fields(text)
+	switch parts[0] {
+	case "/help":
+		m.lines = append(m.lines, toolStyle.Render("指令（輸入 / 開選單，↑↓ 選擇，Tab/Enter 補完）："))
+		for _, c := range allSlashCommands(m.skills) {
+			label := "/" + c.Name
+			if c.Args != "" {
+				label += " " + c.Args
+			}
+			m.lines = append(m.lines, toolStyle.Render("  "+label+"  —  "+c.Desc))
+		}
+		m.lines = append(m.lines, toolStyle.Render(
+			"快捷鍵：? 說明 · Ctrl+P 指令面板 · Ctrl+J 多行換行 · Ctrl+R 歷史搜尋 · Ctrl+G 外部編輯器 · ! 本機指令模式 · @ 附加檔案 · ↑↓ 輸入歷史 · 滑鼠拖曳選字（放開自動複製）· Ctrl+C 複製選取/離開 · 滑鼠滾輪/PgUp/PgDn 捲動 · End 回到底部 · Esc 清除選取/收回佇列/中斷 · F2 重開核准"))
+	case "/project":
+		if len(parts) < 2 {
+			projects, current := listProjects()
+			m.lines = append(m.lines, toolStyle.Render("目前專案: "+current))
+			for _, p := range projects {
+				mark := "  "
+				if p.Path == current {
+					mark = "* "
+				}
+				m.lines = append(m.lines, toolStyle.Render(mark+p.Name+"\t"+p.Path))
+			}
+			m.lines = append(m.lines, toolStyle.Render("切換: /project <路徑|名稱>"))
+			break
+		}
+		path, err := setProject(strings.Join(parts[1:], " "))
+		if err != nil {
+			m.lines = append(m.lines, toolStyle.Render("切換失敗: "+err.Error()))
+		} else {
+			m.files, m.filesRoot = nil, ""
+			m.lines = append(m.lines, toolStyle.Render("已切換專案: "+path+"（file MCP 根目錄已跟隨）"))
+			m.refresh()
+			return tea.Batch(initSessionCmd(m.sender), hcStatusCmd())
+		}
+	case "/session":
+		return m.sessionSlash(parts)
+	case "/clear":
+		m.clearSelection()
+		m.pendingPartial = nil
+		m.lines = welcomeLines(m.sess, m.sessReady, m.hc)
+	case "/status":
+		projects, current := listProjects()
+		m.lines = append(m.lines,
+			toolStyle.Render(fmt.Sprintf("專案: %s（%s，共 %d 個）",
+				projectDisplayName(current), current, len(projects))),
+			toolStyle.Render("Session: "+m.sess.label()),
+			toolStyle.Render(fileMCPStatusText(true)),
+			toolStyle.Render("Herdr/"+m.hc.text(true)),
+			toolStyle.Render(fmt.Sprintf("待核准: %d · 其他 agent: hc send muse \"...\"", len(m.pending))),
+		)
+	case "/attach":
+		if len(parts) < 2 {
+			m.lines = append(m.lines, toolStyle.Render("usage: /attach <path>"))
+			break
+		}
+		m.lines = append(m.lines, toolStyle.Render(attachInfo(parts[1])+
+			"（路徑會隨訊息送出，Muse 經 file MCP 讀取）"))
+	case "/history":
+		if len(m.history) == 0 {
+			m.lines = append(m.lines, toolStyle.Render("no input history yet"))
+		}
+		for i, h := range m.history {
+			m.lines = append(m.lines, toolStyle.Render(fmt.Sprintf("  %d  %s", i+1, h)))
+		}
+	case "/search":
+		if len(parts) < 2 {
+			m.lines = append(m.lines, toolStyle.Render("usage: /search <keyword>"))
+			break
+		}
+		kw := strings.Join(parts[1:], " ")
+		found := 0
+		for _, l := range m.lines {
+			if strings.Contains(l, kw) {
+				m.lines = append(m.lines, toolStyle.Render("  match: ")+l)
+				found++
+			}
+		}
+		if found == 0 {
+			m.lines = append(m.lines, toolStyle.Render("no matches for: "+kw))
+		}
+	case "/export":
+		arg := strings.TrimSpace(strings.TrimPrefix(text, "/export"))
+		path, err := exportTranscript(m.lines, currentProject(), m.sess.label(), arg)
+		if err != nil {
+			m.lines = append(m.lines, toolStyle.Render("匯出失敗: "+err.Error()))
+		} else {
+			m.lines = append(m.lines, toolStyle.Render("已匯出對話: "+path))
+		}
+	case "/copy":
+		if m.lastReply == "" {
+			m.lines = append(m.lines, toolStyle.Render("還沒有可複製的回覆"))
+		} else if err := clipboardWrite(m.lastReply); err != nil {
+			m.lines = append(m.lines, toolStyle.Render("複製失敗: "+err.Error()))
+		} else {
+			m.lines = append(m.lines, toolStyle.Render("已複製上一則回覆到剪貼簿"))
+		}
+	case "/theme":
+		name := "dark"
+		if len(parts) > 1 {
+			name = parts[1]
+		} else if glamourStyle == "dark" {
+			name = "light"
+		}
+		if applyTheme(name) {
+			m.lines = append(m.lines, toolStyle.Render("主題: "+name+"（新訊息生效）"))
+		} else {
+			m.lines = append(m.lines, toolStyle.Render("usage: /theme dark|light"))
+		}
+	case "/bell":
+		m.bellOnReply = !m.bellOnReply
+		state := "關"
+		if m.bellOnReply {
+			state = "開"
+		}
+		m.lines = append(m.lines, toolStyle.Render("回覆完成鈴聲: "+state))
+	case "/skills":
+		m.reloadSkills()
+		if len(m.skills) == 0 {
+			home, _ := os.UserHomeDir()
+			m.lines = append(m.lines, toolStyle.Render("沒有找到 Agent Skills。放置位置（任一即可）:"))
+			for _, r := range skillRoots(currentProject(), home) {
+				m.lines = append(m.lines, toolStyle.Render(
+					"  "+filepath.Join(r.Dir, "<名稱>", "SKILL.md")))
+			}
+			break
+		}
+		builtin := builtinSlashNames()
+		m.lines = append(m.lines, toolStyle.Render(
+			fmt.Sprintf("Agent Skills（%d 個，/<名稱> 或 /skill <名稱> [參數] 呼叫）:", len(m.skills))))
+		for _, sk := range m.skills {
+			invoke := "/" + sk.Name
+			if builtin[sk.Name] {
+				invoke = "/skill " + sk.Name + "（與內建指令同名）"
+			}
+			m.lines = append(m.lines,
+				toolStyle.Render("  "+invoke+"  —  "+sk.Desc),
+				statusStyle.Render("    "+sk.Source+" · "+sk.Path))
+		}
+	case "/skill":
+		m.reloadSkills()
+		if len(parts) < 2 {
+			m.lines = append(m.lines, toolStyle.Render(
+				"usage: /skill <名稱> [參數]（/skills 看清單）"))
+			break
+		}
+		sk, ok := findSkill(m.skills, parts[1])
+		if !ok {
+			m.lines = append(m.lines, toolStyle.Render(
+				"找不到 skill: "+parts[1]+"（/skills 看清單）"))
+			break
+		}
+		return m.invokeSkill(sk, strings.Join(parts[2:], " "))
+	case "/quit", "/exit":
+		return tea.Quit
+	default:
+		// /<skill-name> [args] for non-conflicting skills.
+		m.ensureSkills()
+		name := strings.TrimPrefix(parts[0], "/")
+		if sk, ok := findSkill(m.skills, name); ok && !builtinSlashNames()[sk.Name] {
+			return m.invokeSkill(sk, strings.Join(parts[1:], " "))
+		}
+		for _, cc := range loadCustomCommands(currentProject()) {
+			if strings.EqualFold(cc.Name, name) {
+				args := strings.TrimSpace(strings.TrimPrefix(text, parts[0]))
+				expanded := expandCustomCommand(cc, args)
+				if m.busy {
+					m.queue = append(m.queue, expanded)
+					m.lines = append(m.lines, toolStyle.Render("已排入佇列（/"+cc.Name+"）"))
+					m.refresh()
+					return nil
+				}
+				return m.submitText(expanded)
+			}
+		}
+		m.lines = append(m.lines, toolStyle.Render("unknown command: "+parts[0]+" (try /help)"))
+	}
+	m.refresh()
+	return nil
+}
+
+// sessionSlash handles /session list|new|<name|id>|main. Gateway
+// calls run as tea.Cmd so the UI never blocks.
+func (m *tuiModel) sessionSlash(parts []string) tea.Cmd {
+	sender := m.sender
+	if len(parts) < 2 || parts[1] == "list" {
+		return func() tea.Msg {
+			list, err := sender.ListSessions()
+			return sessionMsg{action: "list", list: list, err: err}
+		}
+	}
+	if parts[1] == "new" {
+		name := strings.Join(parts[2:], " ")
+		if name == "" {
+			name = defaultProjectSessionTitle(currentProject())
+		}
+		return func() tea.Msg {
+			sess, err := sender.StartSession(name)
+			if err != nil {
+				return sessionMsg{action: "switch", err: err}
+			}
+			setProjectSession(currentProject(), sess)
+			return sessionMsg{action: "switch", current: sess}
+		}
+	}
+	arg := strings.Join(parts[1:], " ")
+	return func() tea.Msg {
+		sess, err := sender.ResolveSession(arg, false)
+		if err != nil {
+			return sessionMsg{action: "switch", err: err}
+		}
+		if sess.ID != "" {
+			setProjectSession(currentProject(), sess)
+		}
+		msgs, err := sender.HistoryMessages(sess.ID, 60)
+		return sessionMsg{action: "switch", current: sess, history: msgs, err: err}
+	}
+}
+
+func (m *tuiModel) refresh() {
+	content := strings.Join(m.lines, "\n")
+	if m.busy || m.stream != "" || len(m.tools) > 0 {
+		content += "\n" + museStyle.Render("Muse") + "\n"
+		for _, t := range m.tools {
+			content += toolStyle.Render("  ⚙ "+t) + "\n"
+		}
+		content += m.stream
+	}
+	if m.pickerOpen && len(m.pending) > 0 {
+		content += "\n" + m.approvalBox()
+	}
+	// Wrap every line to the viewport width so long CJK text,
+	// welcome paths, and tool lines wrap instead of being cut off
+	// at the right edge. contentLines is the wrapped coordinate
+	// space, keeping mouse selection aligned with what's shown.
+	if m.view.Width > 0 {
+		var wrapped []string
+		for _, l := range strings.Split(content, "\n") {
+			wrapped = append(wrapped, wrapLine(l, m.view.Width)...)
+		}
+		content = strings.Join(wrapped, "\n")
+	}
+	m.contentLines = strings.Split(content, "\n")
+	changed := content != m.lastContent
+	wasNear := m.followBottom ||
+		isNearBottom(m.view.YOffset, m.view.TotalLineCount(), m.view.Height)
+	oldOffset := m.view.YOffset
+	m.view.SetContent(content)
+	total := m.view.TotalLineCount()
+	switch {
+	case changed && wasNear:
+		m.view.GotoBottom()
+		m.followBottom = true
+		m.newBelow = false
+	case changed:
+		// Scrolled up: keep position, flag new content below.
+		m.view.SetYOffset(oldOffset)
+		if total > m.lastTotal || m.stream != "" {
+			m.newBelow = true
+		}
+		m.syncFollowState()
+	case m.followBottom:
+		m.view.GotoBottom()
+	default:
+		m.view.SetYOffset(oldOffset)
+		m.syncFollowState()
+	}
+	m.lastContent = content
+	m.lastTotal = total
+}
+
+// approvalBox renders the real picker: server options, ←/→ + Enter.
+// Inner width is capped to the viewport so the border never
+// overflows; long titles/details/options wrap inside the box.
+func (m *tuiModel) approvalBox() string {
+	a := m.pending[0]
+	inner := max(m.view.Width-4, 20) // border 2 + padding 2
+	var lines []string
+	lines = append(lines, wrapLine(toolStyle.Render("核准請求: "+a.Title), inner)...)
+	if m.pickerDetail && a.Detail != "" {
+		for _, dl := range strings.Split(a.Detail, "\n") {
+			lines = append(lines, wrapLine(dl, inner)...)
+		}
+	}
+	// Options flow onto multiple lines when they don't fit one row.
+	row := ""
+	for i, opt := range a.Options {
+		var seg string
+		if i == m.pickerIdx {
+			seg = selectedStyle.Render("› " + opt.Label)
+		} else {
+			seg = statusStyle.Render("  " + opt.Label)
+		}
+		if row != "" && lipgloss.Width(row)+2+lipgloss.Width(seg) > inner {
+			lines = append(lines, row)
+			row = ""
+		}
+		if row != "" {
+			row += "  "
+		}
+		row += seg
+	}
+	if row != "" {
+		lines = append(lines, wrapLine(row, inner)...)
+	}
+	lines = append(lines, wrapLine(statusStyle.Render(
+		"←/→ 選 · Enter 送出 · PgUp/PgDn 細節 · Esc 關閉（不決定）· F2 重開"), inner)...)
+	var b strings.Builder
+	b.WriteString(strings.Join(lines, "\n"))
+	if len(m.pending) > 1 {
+		b.WriteString("\n" + statusStyle.Render(fmt.Sprintf("還有 %d 個待核准", len(m.pending)-1)))
+	}
+	return boxStyle.Width(inner).Render(b.String())
+}
+
+func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = max(msg.Width, 20), max(msg.Height, 8)
+		if !m.ready {
+			m.view = viewport.New(max(m.width-scrollbarCols, 10), max(m.height-5, 3))
+			m.ready = true
+		}
+		m.layout()
+		m.refresh()
+		return m, nil
+	case hcStatusMsg:
+		m.hc = msg.status
+		m.refreshWelcomeHC()
+		m.refresh()
+		return m, nil
+	case fileListMsg:
+		m.filesLoading = false
+		if msg.root == currentProject() {
+			m.files, m.filesRoot = msg.files, msg.root
+			m.refreshCompletion()
+			m.refresh()
+		}
+		return m, nil
+	case tickMsg:
+		cmds := []tea.Cmd{tickCmd(), pollApprovalsCmd(m.sender)}
+		if m.noticeTicks > 0 {
+			m.noticeTicks--
+			if m.noticeTicks == 0 {
+				m.notice = ""
+			}
+		}
+		m.syncTick++
+		m.placeholderTick++
+		m.updatePlaceholder()
+		// hc presence can change (terminal started/killed): recheck
+		// every ~10s so the header never lies for long.
+		if m.syncTick%5 == 0 {
+			cmds = append(cmds, hcStatusCmd())
+		}
+		// Idle sync every ~6s: pull messages that arrived from web,
+		// phone, or hc into this view. Skipped while busy; the reply
+		// handler triggers a catch-up sync instead.
+		if m.sessReady && !m.busy && m.syncTick%3 == 0 {
+			cmds = append(cmds, syncCmd(m.sender, m.sess.ID))
+		}
+		return m, tea.Batch(cmds...)
+	case sessionMsg:
+		if msg.err != nil && msg.action != "init" {
+			m.lines = append(m.lines, toolStyle.Render("session 操作失敗: "+msg.err.Error()))
+			m.refresh()
+			return m, nil
+		}
+		switch msg.action {
+		case "list":
+			m.lines = append(m.lines, toolStyle.Render("sessions（* 目前）:"))
+			for _, s := range msg.list {
+				if s.Archived {
+					continue
+				}
+				mark := "  "
+				if s.ID == m.sess.ID {
+					mark = "* "
+				}
+				m.lines = append(m.lines, toolStyle.Render(mark+s.label()))
+			}
+			m.lines = append(m.lines, toolStyle.Render("切換: /session <名稱|id> · 主對話: /session main · 新建: /session new <名稱>"))
+		case "init", "switch":
+			m.followBottom = true
+			m.newBelow = false
+			if msg.err != nil {
+				// Fall back to main chat rather than blocking the TUI.
+				m.sess = session{Title: "main"}
+				m.sessReady = true
+				m.lines = append(m.lines, toolStyle.Render(
+					"專案 session 連接失敗，暫用主對話: "+msg.err.Error()))
+				m.refresh()
+				return m, syncCmd(m.sender, "")
+			}
+			m.sess = msg.current
+			m.sessReady = true
+			m.clearSelection()
+			m.seen = map[string]bool{}
+			m.echoes = nil
+			m.renderedFP = map[string]bool{}
+			m.maxSyncSeq = 0
+			m.pendingPartial = nil
+			m.pendingShell = nil
+			m.lines = welcomeLines(m.sess, true, m.hc)
+			m.updatePlaceholder()
+			// Show the tail of history; mark everything seen.
+			msgs := msg.history
+			if len(msgs) > 20 {
+				for _, old := range msgs[:len(msgs)-20] {
+					m.seen[old.ID] = true
+					m.renderedFP[contentFingerprint(old.Role, old.Text)] = true
+					m.maxSyncSeq = max(m.maxSyncSeq, old.Seq)
+				}
+				msgs = msgs[len(msgs)-20:]
+			}
+			m.renderSync(msgs)
+			if len(msg.history) == 0 {
+				m.lines = append(m.lines, statusStyle.Render("  （這個 session 還沒有訊息）"), "")
+			}
+		}
+		m.refresh()
+		return m, nil
+	case syncMsg:
+		if msg.sessionID != m.sess.ID || m.busy {
+			return m, nil // stale poll from before a switch/send
+		}
+		if msg.err != nil {
+			if !m.syncErrShown {
+				m.syncErrShown = true
+				m.lines = append(m.lines, toolStyle.Render("同步失敗（會自動重試）: "+msg.err.Error()))
+				m.refresh()
+			}
+			return m, nil
+		}
+		m.syncErrShown = false
+		if m.renderSync(msg.messages) > 0 {
+			m.refresh()
+		}
+		return m, nil
+	case approvalsMsg:
+		if msg.err != nil {
+			if !m.lastPollError {
+				m.approvalErr = msg.err.Error()
+			}
+			m.lastPollError = true
+			return m, nil
+		}
+		m.lastPollError = false
+		changed := len(msg.pending) != len(m.pending) ||
+			(len(msg.pending) > 0 && len(m.pending) > 0 && msg.pending[0].ID != m.pending[0].ID)
+		m.pending = msg.pending
+		if len(m.pending) == 0 {
+			m.pickerOpen = false
+		} else if changed && !m.deciding {
+			// New or changed request: (re)open and require fresh choice.
+			m.pickerOpen = true
+			m.followBottom = true
+			m.newBelow = false
+			m.pickerIdx = 0
+			m.pickerDetail = false
+			m.comp = completionState{}
+			m.layout()
+		}
+		m.updatePlaceholder()
+		m.refresh()
+		return m, nil
+	case approvalDecidedMsg:
+		m.deciding = false
+		if msg.err != nil {
+			m.lines = append(m.lines, toolStyle.Render("核准送出失敗: "+msg.err.Error()))
+		} else {
+			m.lines = append(m.lines, toolStyle.Render("已送出核准決定: "+msg.label))
+		}
+		m.refresh()
+		return m, pollApprovalsCmd(m.sender)
+	case partialMsg:
+		if msg.gen != m.gen || msg.gen <= m.cancelledGen {
+			return m, nil // interrupted generation
+		}
+		m.stream = msg.text
+		m.refresh()
+		return m, nil
+	case toolMsg:
+		if msg.gen != m.gen || msg.gen <= m.cancelledGen {
+			return m, nil
+		}
+		m.tools = append(m.tools, msg.label)
+		m.refresh()
+		return m, nil
+	case replyMsg:
+		if msg.gen != m.gen || msg.gen <= m.cancelledGen {
+			// Esc-interrupted: the reply may still land in history
+			// and will show via sync; do not render it twice here.
+			return m, syncCmd(m.sender, m.sess.ID)
+		}
+		rendered := ""
+		if msg.text != "" {
+			rendered = m.renderMarkdown(msg.text)
+		}
+		m.lines = append(m.lines, museStyle.Render("Muse"))
+		for _, t := range m.tools {
+			m.lines = append(m.lines, toolStyle.Render("  ⚙ "+t))
+		}
+		if rendered != "" {
+			m.lines = append(m.lines, rendered)
+		}
+		if msg.err != nil {
+			m.lines = append(m.lines, toolStyle.Render("error: "+msg.err.Error()))
+		}
+		m.lines = append(m.lines, "")
+		m.stream, m.tools, m.busy = "", nil, false
+		m.rememberEcho("assistant", msg.text)
+		if msg.text != "" {
+			m.lastReply = msg.text
+		}
+		for _, sh := range m.pendingShell {
+			m.appendShellBlock(sh)
+		}
+		m.pendingShell = nil
+		m.updatePlaceholder()
+		m.refresh()
+		cmds := []tea.Cmd{syncCmd(m.sender, m.sess.ID)}
+		if m.bellOnReply {
+			cmds = append(cmds, bellCmd())
+		}
+		// Drain the busy queue: next message sends automatically.
+		if len(m.queue) > 0 {
+			next := m.queue[0]
+			m.queue = m.queue[1:]
+			if c := m.submitText(next); c != nil {
+				cmds = append(cmds, c)
+			}
+		}
+		return m, tea.Batch(cmds...)
+	case shellMsg:
+		if m.busy {
+			// Do not interleave into the streaming reply block
+			// (refresh renders stream after lines); append as its
+			// own block once the reply lands.
+			m.pendingShell = append(m.pendingShell, msg)
+			return m, nil
+		}
+		m.appendShellBlock(msg)
+		m.refresh()
+		return m, nil
+	case editorMsg:
+		if msg.err != nil {
+			m.lines = append(m.lines, toolStyle.Render("編輯器失敗: "+msg.err.Error()))
+		} else {
+			parts := strings.Split(msg.text, "\n")
+			m.multiLines = parts[:len(parts)-1]
+			m.input.SetValue(parts[len(parts)-1])
+			m.input.CursorEnd()
+			m.notice = "已從編輯器載入草稿"
+			m.noticeTicks = 6
+		}
+		m.refresh()
+		return m, m.refreshCompletion()
+	case tea.MouseMsg:
+		return m, m.handleMouse(msg)
+	case tea.KeyMsg:
+		if m.pickerOpen && len(m.pending) > 0 {
+			a := m.pending[0]
+			switch msg.String() {
+			case "left", "h":
+				if m.pickerIdx > 0 {
+					m.pickerIdx--
+				}
+				m.refresh()
+				return m, nil
+			case "right", "l":
+				if m.pickerIdx < len(a.Options)-1 {
+					m.pickerIdx++
+				}
+				m.refresh()
+				return m, nil
+			case "pgup", "pgdown":
+				m.pickerDetail = !m.pickerDetail
+				m.refresh()
+				return m, nil
+			case "esc":
+				m.pickerOpen = false // close only, does NOT decide
+				m.refresh()
+				return m, nil
+			case "enter":
+				if m.deciding || len(a.Options) == 0 {
+					return m, nil
+				}
+				opt := a.Options[m.pickerIdx]
+				m.deciding = true
+				m.pickerOpen = false
+				sender := m.sender
+				return m, func() tea.Msg {
+					err := sender.Decide(a, opt)
+					return approvalDecidedMsg{label: opt.Label, err: err}
+				}
+			case "ctrl+c":
+				return m, tea.Quit
+			}
+			return m, nil
+		}
+		// Shortcut overlay swallows keys except close/quit.
+		if m.showShortcuts {
+			maxOff := max(len(shortcutLines())-max(m.view.Height, 1), 0)
+			switch msg.String() {
+			case "esc", "?", "q":
+				m.showShortcuts = false
+				m.shortcutsOffset = 0
+				m.layout()
+				m.refresh()
+			case "down", "j":
+				m.shortcutsOffset = min(m.shortcutsOffset+1, maxOff)
+			case "up", "k":
+				m.shortcutsOffset = max(m.shortcutsOffset-1, 0)
+			case "pgdown":
+				m.shortcutsOffset = min(m.shortcutsOffset+max(m.view.Height, 1), maxOff)
+			case "pgup":
+				m.shortcutsOffset = max(m.shortcutsOffset-max(m.view.Height, 1), 0)
+			case "ctrl+c":
+				return m, tea.Quit
+			}
+			return m, nil
+		}
+		// Ctrl+R reverse history search mode.
+		if m.histSearch {
+			switch msg.String() {
+			case "esc", "ctrl+c":
+				m.histSearch = false
+				m.applyHistoryValue(m.histSaved)
+				return m, m.refreshCompletion()
+			case "enter":
+				m.histSearch = false
+				if m.histMatch >= 0 {
+					m.applyHistoryValue(m.history[m.histMatch])
+				}
+				return m, m.refreshCompletion()
+			case "ctrl+r":
+				if idx := searchHistory(m.history, m.histQuery, m.histMatch-1); idx >= 0 {
+					m.histMatch = idx
+				}
+				return m, nil
+			case "backspace":
+				if r := []rune(m.histQuery); len(r) > 0 {
+					m.histQuery = string(r[:len(r)-1])
+				}
+				m.histMatch = searchHistory(m.history, m.histQuery, len(m.history)-1)
+				return m, nil
+			default:
+				if len(msg.Runes) > 0 {
+					m.histQuery += string(msg.Runes)
+					m.histMatch = searchHistory(m.history, m.histQuery, len(m.history)-1)
+				}
+				return m, nil
+			}
+		}
+		switch msg.String() {
+		case "ctrl+r":
+			m.histSearch = true
+			m.histSaved = m.input.Value()
+			m.histQuery = ""
+			m.histMatch = searchHistory(m.history, "", len(m.history)-1)
+			m.comp = completionState{}
+			m.layout()
+			return m, nil
+		case "ctrl+g":
+			draft := strings.Join(append(append([]string{}, m.multiLines...), m.input.Value()), "\n")
+			return m, openEditorCmd(draft)
+		case "ctrl+p":
+			// Command palette: slash menu over all commands.
+			m.setShellMode(false)
+			m.input.SetValue("/")
+			m.input.CursorEnd()
+			return m, m.refreshCompletion()
+		case "ctrl+j", "alt+enter":
+			// Multiline compose: commit current line, keep typing.
+			m.multiLines = append(m.multiLines, m.input.Value())
+			m.input.Reset()
+			m.comp = completionState{}
+			m.layout()
+			m.notice = fmt.Sprintf("多行輸入中（%d 行，Enter 送出）", len(m.multiLines))
+			m.noticeTicks = 6
+			return m, nil
+		}
+		// Completion menu navigation takes precedence over history.
+		if m.comp.Open {
+			switch msg.String() {
+			case "up", "ctrl+p":
+				if m.comp.Idx > 0 {
+					m.comp.Idx--
+				}
+				return m, nil
+			case "down", "ctrl+n":
+				if m.comp.Idx < len(m.comp.Items)-1 {
+					m.comp.Idx++
+				}
+				return m, nil
+			case "tab":
+				m.applySelectedCompletion()
+				return m, m.refreshCompletion()
+			case "home":
+				m.comp.Idx = 0
+				return m, nil
+			case "end":
+				if len(m.comp.Items) > 0 {
+					m.comp.Idx = len(m.comp.Items) - 1
+				}
+				return m, nil
+			case "esc":
+				m.compDismissed = m.input.Value()
+				m.comp = completionState{}
+				m.layout()
+				return m, nil
+			case "enter":
+				// Exact no-arg command executes; anything else
+				// completes first (mainstream CLI behavior).
+				value := strings.TrimSpace(m.input.Value())
+				// Commands that are meaningful bare execute on Enter;
+				// /attach and /search need an argument, so Enter
+				// completes them instead.
+				exactNoArg := false
+				for _, c := range slashCommands {
+					if value == "/"+c.Name && c.Name != "attach" &&
+						c.Name != "search" && c.Name != "skill" {
+						exactNoArg = true
+					}
+				}
+				for _, cc := range loadCustomCommands(currentProject()) {
+					if value == "/"+cc.Name {
+						exactNoArg = true
+					}
+				}
+				// Bare /<skill-name> executes the skill.
+				m.ensureSkills()
+				if sk, ok := findSkill(m.skills, strings.TrimPrefix(value, "/")); ok &&
+					value == "/"+sk.Name && !builtinSlashNames()[sk.Name] {
+					exactNoArg = true
+				}
+				if m.comp.Kind == compSlash && !exactNoArg {
+					m.applySelectedCompletion()
+					return m, m.refreshCompletion()
+				}
+				if m.comp.Kind == compFile {
+					m.applySelectedCompletion()
+					return m, m.refreshCompletion()
+				}
+				// fall through to normal Enter handling
+			}
+		}
+		switch msg.String() {
+		case "ctrl+c":
+			// With a selection, Ctrl+C copies (terminal
+			// convention); without one it quits as before.
+			if m.sel.active && m.copySelection() {
+				return m, nil
+			}
+			return m, tea.Quit
+		case "ctrl+shift+c":
+			m.copySelection()
+			return m, nil
+		case "shift+up", "shift+down", "shift+left", "shift+right":
+			m.extendSelectionKeyboard(msg.String())
+			return m, nil
+		case "f2":
+			if len(m.pending) > 0 {
+				m.pickerOpen = true
+				m.comp = completionState{}
+				m.layout()
+				m.refresh()
+			}
+			return m, nil
+		case "!":
+			// Bash mode: ! on an empty input switches the prompt
+			// glyph to !; the ! itself is not part of the command.
+			if !m.shellMode && m.input.Value() == "" && len(m.multiLines) == 0 {
+				m.setShellMode(true)
+				return m, nil
+			}
+		case "backspace":
+			// Backspace on an empty bash command exits bash mode
+			// (deleting the !), back to the > prompt.
+			if m.shellMode && m.input.Value() == "" && len(m.multiLines) == 0 {
+				m.setShellMode(false)
+				return m, nil
+			}
+		case "?":
+			if !m.shellMode && strings.TrimSpace(m.input.Value()) == "" {
+				m.showShortcuts = true
+				m.comp = completionState{}
+				m.layout()
+				return m, nil
+			}
+		case "pgup":
+			m.view.HalfViewUp()
+			m.syncFollowState()
+			return m, nil
+		case "pgdown":
+			m.view.HalfViewDown()
+			m.syncFollowState()
+			return m, nil
+		case "ctrl+home":
+			m.gotoTop()
+			return m, nil
+		case "ctrl+end":
+			m.gotoBottom()
+			return m, nil
+		case "home":
+			if strings.TrimSpace(m.input.Value()) == "" {
+				m.gotoTop()
+				return m, nil
+			}
+			// otherwise let the input move its cursor
+		case "end":
+			if m.newBelow || !m.view.AtBottom() ||
+				strings.TrimSpace(m.input.Value()) == "" {
+				m.gotoBottom()
+				return m, nil
+			}
+			// at bottom with text: let the input move its cursor
+		case "esc":
+			if m.sel.active {
+				m.clearSelection()
+				return m, nil
+			}
+			if m.shellMode {
+				// Esc exits bash mode; the typed command stays
+				// as a normal chat draft.
+				m.setShellMode(false)
+				return m, nil
+			}
+			if m.busy {
+				// Interrupt display of this generation. The request
+				// may still complete server-side; sync will surface
+				// it in history rather than rendering it twice.
+				m.cancelledGen = m.gen
+				m.busy = false
+				m.followBottom = true
+				m.newBelow = false
+				if m.stream != "" {
+					start := len(m.lines)
+					m.lines = append(m.lines, museStyle.Render("Muse"), m.stream,
+						toolStyle.Render("（已中斷顯示；回覆完成後會取代這段）"), "")
+					m.pendingPartial = &partialBlock{
+						start: start, count: 4,
+						norm: normalizeForDedupe(m.stream),
+					}
+				} else {
+					m.lines = append(m.lines, toolStyle.Render("（已中斷等待回覆）"), "")
+				}
+				m.stream, m.tools = "", nil
+				m.updatePlaceholder()
+				m.refresh()
+				return m, nil
+			}
+			if strings.TrimSpace(m.input.Value()) == "" && len(m.multiLines) == 0 && len(m.queue) > 0 {
+				// Retract newest queued message back to composer.
+				parts := strings.Split(m.queue[len(m.queue)-1], "\n")
+				m.multiLines = parts[:len(parts)-1]
+				m.input.SetValue(parts[len(parts)-1])
+				m.queue = m.queue[:len(m.queue)-1]
+				m.input.CursorEnd()
+				m.refresh()
+				return m, m.refreshCompletion()
+			}
+			m.input.Reset()
+			m.multiLines = nil
+			m.compDismissed = ""
+			m.comp = completionState{}
+			m.layout()
+			return m, nil
+		case "up":
+			if len(m.history) > 0 && m.histIdx > 0 {
+				m.histIdx--
+				m.applyHistoryValue(m.history[m.histIdx])
+				return m, m.refreshCompletion()
+			}
+			return m, nil
+		case "down":
+			if m.histIdx < len(m.history) {
+				m.histIdx++
+				if m.histIdx == len(m.history) {
+					m.input.Reset()
+					m.setShellMode(false)
+				} else {
+					m.applyHistoryValue(m.history[m.histIdx])
+				}
+				return m, m.refreshCompletion()
+			}
+			return m, nil
+		case "enter":
+			text := strings.TrimSpace(strings.Join(
+				append(append([]string{}, m.multiLines...), m.input.Value()), "\n"))
+			if text == "" {
+				return m, nil
+			}
+			m.input.Reset()
+			m.multiLines = nil
+			m.comp = completionState{}
+			m.compDismissed = ""
+			m.layout()
+			if m.shellMode {
+				// Execute locally, then back to normal mode
+				// with an empty input. History keeps the !
+				// prefix so recall re-enters bash mode.
+				m.setShellMode(false)
+				m.history = append(m.history, "!"+text)
+				m.histIdx = len(m.history)
+				return m, shellCmd(text, currentProject())
+			}
+			m.history = append(m.history, text)
+			m.histIdx = len(m.history)
+			if strings.HasPrefix(text, "/") && !strings.Contains(text, "\n") {
+				cmd := m.slash(text)
+				return m, cmd
+			}
+			if strings.HasPrefix(text, "!") && !strings.Contains(text, "\n") {
+				return m, shellCmd(strings.TrimSpace(text[1:]), currentProject())
+			}
+			if m.busy {
+				// Queue like mainstream CLIs: sends automatically
+				// when the current reply finishes.
+				m.queue = append(m.queue, text)
+				m.lines = append(m.lines, toolStyle.Render(
+					fmt.Sprintf("（已排入佇列 #%d）%s", len(m.queue), firstLine(text))))
+				m.refresh()
+				return m, nil
+			}
+			return m, m.submitText(text)
+		}
+	}
+	var cmd tea.Cmd
+	m.input, cmd = m.input.Update(msg)
+	if _, isKey := msg.(tea.KeyMsg); isKey {
+		// Pasted/typed leading ! converts to bash mode.
+		m.syncShellFromValue()
+		if c := m.refreshCompletion(); c != nil {
+			return m, tea.Batch(cmd, c)
+		}
+	}
+	return m, cmd
+}
+
+// completionMenu renders the slash/@ menu above the input.
+func (m tuiModel) completionMenu() string {
+	if !m.comp.Open {
+		return ""
+	}
+	var b strings.Builder
+	if len(m.comp.Items) == 0 {
+		if m.comp.Kind == compFile && m.filesLoading {
+			b.WriteString(statusStyle.Render("  載入專案檔案清單…"))
+		} else if m.comp.Kind == compFile {
+			b.WriteString(statusStyle.Render("  沒有符合的檔案"))
+		} else {
+			b.WriteString(statusStyle.Render("  沒有符合的指令"))
+		}
+		b.WriteString("\n" + statusStyle.Render("  Esc 關閉"))
+		return b.String()
+	}
+	visible := m.compVisibleCount()
+	start := m.compVisibleStart()
+	for i := start; i < start+visible && i < len(m.comp.Items); i++ {
+		item := m.comp.Items[i]
+		line := "  " + item.Label
+		if item.Desc != "" {
+			line += "  —  " + item.Desc
+		}
+		if i == m.comp.Idx {
+			line = selectedStyle.Render("› " + strings.TrimPrefix(line, "  "))
+		} else {
+			line = statusStyle.Render(line)
+		}
+		b.WriteString(truncateLine(line, m.width) + "\n")
+	}
+	b.WriteString(truncateLine(statusStyle.Render(fmt.Sprintf(
+		"  ↑↓ 選擇 · Tab/Enter 補完 · Esc 關閉（%d/%d）", m.comp.Idx+1, len(m.comp.Items))), m.width))
+	return b.String()
+}
+
+func (m tuiModel) View() string {
+	if !m.ready {
+		return "loading..."
+	}
+	header := headerLines(m.sess, m.sessReady, m.hc, m.width)
+	body := renderWithScrollbar(
+		applySelectionHighlight(m.view.View(), m.sel, m.view.YOffset, m.view.Width),
+		m.view.Width, m.view.Height,
+		m.view.TotalLineCount(), m.view.YOffset)
+	if m.showShortcuts {
+		lines := shortcutLines()
+		h := max(m.view.Height, 1)
+		off := min(max(m.shortcutsOffset, 0), max(len(lines)-h, 0))
+		end := min(off+h, len(lines))
+		shown := make([]string, 0, h)
+		for _, l := range lines[off:end] {
+			shown = append(shown, truncateLine(l, m.width))
+		}
+		for len(shown) < h {
+			shown = append(shown, "")
+		}
+		body = strings.Join(shown, "\n")
+	}
+	status := "ready"
+	switch {
+	case m.pickerOpen:
+		status = "核准請求待決定（Esc 關閉、F2 重開）"
+	case len(m.pending) > 0:
+		status = fmt.Sprintf("%d 個核准請求待處理，按 F2 開啟", len(m.pending))
+	case m.busy:
+		status = "Muse 回覆中…"
+	case !m.sessReady:
+		status = "連接 session 中…"
+	}
+	if m.histSearch {
+		match := "（無符合）"
+		if m.histMatch >= 0 && m.histMatch < len(m.history) {
+			match = firstLine(m.history[m.histMatch])
+		}
+		status = fmt.Sprintf("歷史搜尋: %s → %s（Enter 選取 · Ctrl+R 更舊 · Esc 取消）", m.histQuery, match)
+	}
+	if q := queueNotice(m.queue); q != "" {
+		status = q + " · " + status
+	}
+	if len(m.multiLines) > 0 {
+		status = fmt.Sprintf("多行草稿 %d 行 · ", len(m.multiLines)) + status
+	}
+	if m.notice != "" {
+		status = m.notice + " · " + status
+	}
+	if m.newBelow {
+		status = "↓ 新訊息（End 或點此回到底部） · " + status
+	}
+	if m.shellMode {
+		status = shellPromptStyle.Render("本機指令模式（!）· Esc 離開") + " · " + status
+	}
+	parts := []string{header[0], header[1], body}
+	if menu := m.completionMenu(); menu != "" {
+		parts = append(parts, menu)
+	}
+	parts = append(parts, strings.Repeat("─", max(m.width, 1)))
+	// Committed multiline-draft lines show above the input, capped
+	// at draftVisibleLines rows (layout() reserves exactly these).
+	if n := len(m.multiLines); n > 0 && m.hasDraft() {
+		shown := m.multiLines
+		hidden := 0
+		if n > draftVisibleLines {
+			hidden = n - (draftVisibleLines - 1)
+			shown = m.multiLines[n-(draftVisibleLines-1):]
+		}
+		if hidden > 0 {
+			parts = append(parts, truncateLine(statusStyle.Render(
+				fmt.Sprintf("  …（多行草稿前 %d 行）", hidden)), m.width))
+		}
+		for _, dl := range shown {
+			parts = append(parts, truncateLine(statusStyle.Render("  "+dl), m.width))
+		}
+	}
+	inputLine := strings.Split(m.input.View(), "\n")[0]
+	parts = append(parts,
+		truncateLine(m.promptGlyph()+inputLine, m.width),
+		truncateLine(statusStyle.Render("  "+status+" · ? 快捷鍵 · / 指令 · @ 檔案 · 拖曳選字 · Esc 中斷 · Ctrl+C 複製/離開"), m.width),
+	)
+	return fitFrame(parts, m.width, m.height)
+}
+
+func runTUI() int {
+	sender := &gatewaySender{}
+	if err := sender.ensure(); err != nil {
+		fmt.Println("連線失敗:", err)
+		pauseIfInteractive()
+		return 1
+	}
+	model := initialTUIModel(sender)
+	p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	// The model is copied by Bubble Tea; hand it the program pointer
+	// through a shared cell set before Run.
+	progCell.Store(p)
+	if _, err := p.Run(); err != nil {
+		fmt.Println("error:", err)
+		return 1
+	}
+	return 0
+}

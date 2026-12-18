@@ -1,0 +1,125 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestParseSessionsMainNormalized(t *testing.T) {
+	d := map[string]any{"sessions": []any{
+		map[string]any{"session_id": "main-uuid", "title": "Main chat", "is_thread": false, "updated_at_ms": float64(100)},
+		map[string]any{"session_id": "abc-123", "title": "muse: proj", "is_thread": true, "updated_at_ms": float64(300)},
+		map[string]any{"session_id": "def-456", "title": "old", "is_thread": true, "archived": true, "updated_at_ms": float64(200)},
+	}}
+	list := parseSessions(d)
+	if len(list) != 3 || list[0].ID != "" {
+		t.Fatalf("main must be first with empty id: %+v", list)
+	}
+	if list[1].ID != "abc-123" {
+		t.Fatalf("threads sorted by updated desc: %+v", list)
+	}
+}
+
+func TestFindSession(t *testing.T) {
+	list := []session{
+		{ID: "", Title: "main"},
+		{ID: "abc-123", Title: "muse: proj", IsThread: true},
+		{ID: "def-456", Title: "herdr: proj", IsThread: true},
+	}
+	if s, ok := findSession(list, "main"); !ok || s.ID != "" {
+		t.Fatalf("main: %+v %v", s, ok)
+	}
+	if s, ok := findSession(list, "MUSE: PROJ"); !ok || s.ID != "abc-123" {
+		t.Fatalf("exact title ci: %+v %v", s, ok)
+	}
+	if s, ok := findSession(list, "herdr"); !ok || s.ID != "def-456" {
+		t.Fatalf("substring: %+v %v", s, ok)
+	}
+	if s, ok := findSession(list, "abc"); !ok || s.ID != "abc-123" {
+		t.Fatalf("id prefix: %+v %v", s, ok)
+	}
+	if _, ok := findSession(list, "proj"); ok {
+		t.Fatal("ambiguous substring must not match")
+	}
+	if _, ok := findSession(list, "nope"); ok {
+		t.Fatal("unknown must not match")
+	}
+}
+
+func histEvent(seq int64, name, text, status string) map[string]any {
+	return map[string]any{
+		"seq": float64(seq), "event_name": name,
+		"payload": map[string]any{
+			"message_id":   "m" + string(rune('0'+seq)),
+			"display_text": text, "status": status,
+		},
+	}
+}
+
+func TestSyncMessagesAndDedupe(t *testing.T) {
+	events := []map[string]any{
+		histEvent(2, "message.assistant", "回覆", "complete"),
+		histEvent(1, "message.user", "問題", ""),
+		histEvent(3, "message.assistant", "寫一半", ""), // in progress: skipped
+		histEvent(4, "delta.presentation", "x", ""),
+	}
+	msgs := syncMessages(events)
+	if len(msgs) != 2 || msgs[0].Role != "user" || msgs[1].Role != "assistant" {
+		t.Fatalf("sync extract: %+v", msgs)
+	}
+	seen := map[string]bool{}
+	if got := dedupeSync(msgs, seen); len(got) != 2 {
+		t.Fatalf("first dedupe: %d", len(got))
+	}
+	if got := dedupeSync(msgs, seen); len(got) != 0 {
+		t.Fatalf("second dedupe must be empty: %d", len(got))
+	}
+	// A message from another surface arrives later.
+	msgs2 := syncMessages(append(events, histEvent(5, "message.user", "web 來的", "")))
+	got := dedupeSync(msgs2, seen)
+	if len(got) != 1 || got[0].Text != "web 來的" {
+		t.Fatalf("incremental sync: %+v", got)
+	}
+}
+
+func TestSyncSourceLabel(t *testing.T) {
+	e := histEvent(1, "message.user", "hi", "")
+	e["payload"].(map[string]any)["metadata"] = map[string]any{"source": "web"}
+	msgs := syncMessages([]map[string]any{e})
+	if len(msgs) != 1 || msgs[0].Source != "web" {
+		t.Fatalf("source: %+v", msgs)
+	}
+	// Proactive push: self-referential reply_to.
+	p := histEvent(2, "message.assistant", "背景通知", "")
+	p["reply_to_message_id"] = "m2"
+	msgs = syncMessages([]map[string]any{p})
+	if len(msgs) != 1 || msgs[0].Source != "背景" {
+		t.Fatalf("proactive: %+v", msgs)
+	}
+}
+
+func TestProjectSessionPersistence(t *testing.T) {
+	dir := t.TempDir()
+	// Point config at a temp exe dir via working copy of globals.
+	oldVal := cfgVal
+	cfgVal = &config{NodeID: "test", Current: dir}
+	defer func() { cfgVal = oldVal }()
+	// saveConfigLocked writes next to the test binary; just verify
+	// in-memory binding + lookup roundtrip.
+	setProjectSession(dir, session{ID: "sid-1", Title: "muse: x", IsThread: true})
+	id, title, ok := projectSession(dir)
+	if !ok || id != "sid-1" || title != "muse: x" {
+		t.Fatalf("project session: %q %q %v", id, title, ok)
+	}
+	setHerdrSession(session{ID: "sid-2", Title: "herdr: x", IsThread: true})
+	if id, _, ok := herdrSession(); !ok || id != "sid-2" {
+		t.Fatalf("herdr session: %q %v", id, ok)
+	}
+	// Clean the config file the save wrote beside the test binary.
+	os.Remove(filepath.Join(exeDir(), "muse-config.json"))
+	if !strings.HasPrefix(defaultProjectSessionTitle("/a/b/proj"), "muse: proj") {
+		t.Fatal("default title")
+	}
+}

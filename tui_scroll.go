@@ -1,0 +1,234 @@
+package main
+
+// Mouse wheel scrolling, visible scrollbar, and auto-follow logic
+// for the conversation viewport. Pure math helpers live here so the
+// thumb/auto-follow behavior is unit-testable without a TTY.
+//
+// Text selection is native (tui_select.go): drag selects, release
+// copies by default, Ctrl+C copies a selection. The terminal's own
+// Shift+drag selection also still works.
+
+import (
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+)
+
+const (
+	wheelLines      = 3 // lines per wheel notch
+	wheelShiftLines = 9 // Shift+wheel: faster (when terminal reports it)
+	nearBottomLines = 2 // within this many lines of bottom = following
+	scrollbarCols   = 2 // reserved columns: space + scrollbar glyph
+)
+
+// wheelDelta is how many lines one wheel notch scrolls.
+func wheelDelta(shift bool) int {
+	if shift {
+		return wheelShiftLines
+	}
+	return wheelLines
+}
+
+func maxYOffsetFor(total, height int) int {
+	if height <= 0 {
+		return 0
+	}
+	return max(total-height, 0)
+}
+
+// isNearBottom reports whether offset is at/near the bottom, i.e.
+// new content should keep the view stuck to the bottom.
+func isNearBottom(offset, total, height int) bool {
+	return maxYOffsetFor(total, height)-offset <= nearBottomLines
+}
+
+// scrollbarThumb returns the thumb start row and size (in track
+// rows) for a viewport of height rows showing total lines at
+// offset. Content that fits gets a full-height thumb.
+func scrollbarThumb(total, height, offset int) (start, size int) {
+	if height <= 0 {
+		return 0, 0
+	}
+	if total <= height {
+		return 0, height
+	}
+	// Thumb size proportional to the visible fraction.
+	size = (height*height + total/2) / total
+	if size < 1 {
+		size = 1
+	}
+	if size > height {
+		size = height
+	}
+	maxOff := maxYOffsetFor(total, height)
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > maxOff {
+		offset = maxOff
+	}
+	if maxOff == 0 {
+		return 0, size
+	}
+	start = ((height-size)*offset + maxOff/2) / maxOff
+	if start > height-size {
+		start = height - size
+	}
+	return start, size
+}
+
+// renderWithScrollbar appends a scrollbar column to body: █ thumb,
+// │ track. Body lines are padded/truncated to width first so the
+// scrollbar stays aligned on the right edge.
+func renderWithScrollbar(body string, width, height, total, offset int) string {
+	if height <= 0 {
+		return body
+	}
+	lines := strings.Split(body, "\n")
+	for len(lines) < height {
+		lines = append(lines, "")
+	}
+	lines = lines[:height]
+	start, size := scrollbarThumb(total, height, offset)
+	out := make([]string, height)
+	for i, line := range lines {
+		line = truncateLine(line, width)
+		if pad := width - lipgloss.Width(line); pad > 0 {
+			line += strings.Repeat(" ", pad)
+		}
+		glyph := statusStyle.Render("│")
+		if i >= start && i < start+size {
+			glyph = titleStyle.Render("█")
+		}
+		out[i] = line + " " + glyph
+	}
+	return strings.Join(out, "\n")
+}
+
+// syncFollowState recomputes follow/newBelow after a manual scroll.
+func (m *tuiModel) syncFollowState() {
+	m.followBottom = isNearBottom(m.view.YOffset, m.view.TotalLineCount(), m.view.Height)
+	if m.view.AtBottom() {
+		m.newBelow = false
+	}
+}
+
+// scrollLines scrolls by delta (negative = up) and updates follow.
+func (m *tuiModel) scrollLines(delta int) {
+	if delta < 0 {
+		m.view.LineUp(-delta)
+	} else if delta > 0 {
+		m.view.LineDown(delta)
+	}
+	m.syncFollowState()
+}
+
+func (m *tuiModel) gotoBottom() {
+	m.view.GotoBottom()
+	m.followBottom = true
+	m.newBelow = false
+}
+
+func (m *tuiModel) gotoTop() {
+	m.view.GotoTop()
+	m.syncFollowState()
+}
+
+// compVisibleStart is the first menu item index shown, shared by
+// rendering and mouse hit-testing.
+func (m tuiModel) compVisibleStart() int {
+	visible := m.compVisibleCount()
+	start := 0
+	if m.comp.Idx >= visible {
+		start = m.comp.Idx - visible + 1
+	}
+	if start+visible > len(m.comp.Items) {
+		start = max(len(m.comp.Items)-visible, 0)
+	}
+	return start
+}
+
+// menuRowRange returns the [start, end) terminal rows of the
+// completion menu, or (-1, -1) when closed. Header is 2 rows, then
+// the conversation viewport, then the menu.
+func (m tuiModel) menuRowRange() (int, int) {
+	if !m.comp.Open {
+		return -1, -1
+	}
+	start := 2 + m.view.Height
+	return start, start + m.compVisibleCount() + 1 // items + hint
+}
+
+// handleMouse implements wheel scrolling (conversation or menu
+// selection), mouse text selection drag, scrollbar click/drag
+// jump, new-message indicator click, menu item click, and input
+// focus click.
+func (m *tuiModel) handleMouse(msg tea.MouseMsg) tea.Cmd {
+	if m.handleSelectionMouse(msg) {
+		return nil
+	}
+	menuStart, menuEnd := m.menuRowRange()
+	overMenu := menuStart >= 0 && msg.Y >= menuStart && msg.Y < menuEnd
+	inputRow := m.height - 2
+	footerRow := m.height - 1
+
+	switch msg.Button {
+	case tea.MouseButtonWheelUp, tea.MouseButtonWheelDown:
+		if msg.Action != tea.MouseActionPress || m.showShortcuts {
+			return nil
+		}
+		dir := 1
+		if msg.Button == tea.MouseButtonWheelUp {
+			dir = -1
+		}
+		if overMenu && len(m.comp.Items) > 0 {
+			step := 1
+			if msg.Shift {
+				step = 3
+			}
+			m.comp.Idx += dir * step
+			if m.comp.Idx < 0 {
+				m.comp.Idx = 0
+			}
+			if m.comp.Idx > len(m.comp.Items)-1 {
+				m.comp.Idx = len(m.comp.Items) - 1
+			}
+			return nil
+		}
+		m.scrollLines(dir * wheelDelta(msg.Shift))
+		return nil
+	case tea.MouseButtonLeft:
+		if msg.Action != tea.MouseActionPress && msg.Action != tea.MouseActionMotion {
+			return nil
+		}
+		// Scrollbar click/drag: jump proportionally.
+		if msg.X >= m.width-1 && msg.Y >= 2 && msg.Y < 2+m.view.Height {
+			if m.view.Height > 1 {
+				frac := float64(msg.Y-2) / float64(m.view.Height-1)
+				maxOff := maxYOffsetFor(m.view.TotalLineCount(), m.view.Height)
+				m.view.SetYOffset(int(frac*float64(maxOff) + 0.5))
+				m.syncFollowState()
+			}
+			return nil
+		}
+		if msg.Action != tea.MouseActionPress {
+			return nil
+		}
+		switch {
+		case overMenu && len(m.comp.Items) > 0 && msg.Y < menuEnd-1:
+			idx := m.compVisibleStart() + (msg.Y - menuStart)
+			if idx >= 0 && idx < len(m.comp.Items) {
+				m.comp.Idx = idx
+				m.applySelectedCompletion()
+				return m.refreshCompletion()
+			}
+		case msg.Y == footerRow && m.newBelow:
+			m.gotoBottom()
+		case msg.Y == inputRow || msg.Y == footerRow:
+			return m.input.Focus()
+		}
+		return nil
+	}
+	return nil
+}
