@@ -185,6 +185,10 @@ type tuiModel struct {
 	busySince    time.Time
 	activityTick int
 	auditEntries []auditEntry
+
+	// /restart state (restart.go)
+	restartRequested bool
+	restoreSession   *session
 }
 
 func initialTUIModel(sender *gatewaySender) tuiModel {
@@ -202,12 +206,37 @@ func initialTUIModel(sender *gatewaySender) tuiModel {
 	}
 	m.lines = welcomeLines(m.sess, false, m.hc)
 	m.updateBanner = updateBannerText(buildVersion, diskVersion(exeDir()))
+	if st, ok := consumeRestartState(exeDir(), 5*time.Minute); ok {
+		if st.Input != "" {
+			m.input.SetValue(st.Input)
+			m.input.CursorEnd()
+		}
+		if len(st.MultiLines) > 0 {
+			m.multiLines = st.MultiLines
+		}
+		if st.HasSession {
+			m.restoreSession = &session{
+				ID:       st.SessionID,
+				Title:    st.SessionTitle,
+				IsThread: st.SessionID != "",
+			}
+		}
+		if st.Input != "" || len(st.MultiLines) > 0 {
+			m.setNotice("已重啟，草稿已還原")
+		} else {
+			m.setNotice("已重啟至最新版本")
+		}
+	}
 	return m
 }
 
 func (m tuiModel) Init() tea.Cmd {
+	sessCmd := initSessionCmd(m.sender)
+	if m.restoreSession != nil {
+		sessCmd = switchSessionCmd(m.sender, *m.restoreSession)
+	}
 	return tea.Batch(textinput.Blink, pollApprovalsCmd(m.sender), tickCmd(),
-		initSessionCmd(m.sender), hcStatusCmd())
+		sessCmd, hcStatusCmd())
 }
 
 func hcStatusCmd() tea.Cmd {
@@ -823,6 +852,18 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 			break
 		}
 		return m.invokeSkill(sk, strings.Join(parts[2:], " "))
+	case "/restart":
+		st := restartState{
+			Input:        restartDraftInput(m.input.Value()),
+			MultiLines:   append([]string(nil), m.multiLines...),
+			Project:      currentProject(),
+			SessionID:    m.sess.ID,
+			SessionTitle: m.sess.Title,
+			HasSession:   m.sessReady,
+		}
+		_ = saveRestartState(exeDir(), st)
+		m.restartRequested = true
+		return tea.Quit
 	case "/quit", "/exit":
 		return tea.Quit
 	default:
@@ -1939,9 +1980,13 @@ func runTUI() int {
 	// The model is copied by Bubble Tea; hand it the program pointer
 	// through a shared cell set before Run.
 	progCell.Store(p)
-	if _, err := p.Run(); err != nil {
+	finalModel, err := p.Run()
+	if err != nil {
 		fmt.Println("error:", err)
 		return 1
+	}
+	if fm, ok := finalModel.(tuiModel); ok && fm.restartRequested {
+		return reexecMuse(currentExePath(), nil)
 	}
 	return 0
 }

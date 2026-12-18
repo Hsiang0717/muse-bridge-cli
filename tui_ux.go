@@ -45,6 +45,7 @@ var slashCommands = []slashCommand{
 	{"skills", "列出 Agent Skills（選單選了直接呼叫）", "[名稱]"},
 	{"skill", "呼叫 Agent Skill", "<名稱> [參數]"},
 	{"clear", "清除畫面", ""},
+	{"restart", "就地重啟 TUI（套用新版並保留草稿）", ""},
 	{"quit", "離開 Muse", ""},
 }
 
@@ -745,7 +746,7 @@ func shortcutLines() []string {
 		"  F2           重開核准選單",
 		"  ←/→/↑/↓/Tab  核准選項移動，數字鍵直選（核准選單開啟時）",
 		"",
-		statusStyle.Render("  指令: /help /project /session /status /attach /history /search /export /copy /theme /bell /agents /skills /skill /clear /quit"),
+		statusStyle.Render("  指令: /help /project /session /status /attach /history /search /export /copy /theme /bell /agents /skills /skill /clear /restart /quit"),
 		statusStyle.Render("  自訂指令: <專案>/.muse/commands/<名稱>.md（$ARGUMENTS 代入參數）"),
 		statusStyle.Render("  Session = agent 實例: 專案預設與 hc 共用 · /session new <名稱> 開 sub-agent · /session default 回專案 agent"),
 		statusStyle.Render("  AGENTS.md: 專案 AGENTS.md/.agents/AGENTS.md/CLAUDE.md 常駐指令，/agents 查看、/agents reload 重新注入"),
