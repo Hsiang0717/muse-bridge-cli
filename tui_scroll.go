@@ -156,7 +156,7 @@ func (m tuiModel) menuRowRange() (int, int) {
 	if !m.comp.Open {
 		return -1, -1
 	}
-	start := 2 + m.view.Height
+	start := m.bodyTop() + m.view.Height
 	return start, start + m.compVisibleCount() + 1 // items + hint
 }
 
@@ -203,9 +203,9 @@ func (m *tuiModel) handleMouse(msg tea.MouseMsg) tea.Cmd {
 			return nil
 		}
 		// Scrollbar click/drag: jump proportionally.
-		if msg.X >= m.width-1 && msg.Y >= 2 && msg.Y < 2+m.view.Height {
+		if msg.X >= m.width-1 && msg.Y >= m.bodyTop() && msg.Y < m.bodyTop()+m.view.Height {
 			if m.view.Height > 1 {
-				frac := float64(msg.Y-2) / float64(m.view.Height-1)
+				frac := float64(msg.Y-m.bodyTop()) / float64(m.view.Height-1)
 				maxOff := maxYOffsetFor(m.view.TotalLineCount(), m.view.Height)
 				m.view.SetYOffset(int(frac*float64(maxOff) + 0.5))
 				m.syncFollowState()

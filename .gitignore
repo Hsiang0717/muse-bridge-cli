@@ -19,3 +19,5 @@ muse-hc-sent.jsonl
 *.bundle.b64
 _archive/
 _pre-merge-backup/
+
+muse-version.txt

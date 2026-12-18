@@ -220,6 +220,15 @@ func cmdStatus() int {
 		}
 		fmt.Printf(" %s %s\t%s\n", mark, p.Name, p.Path)
 	}
+	fmt.Println("version: 執行中", buildVersion)
+	if dv := diskVersion(exeDir()); dv != "" {
+		fmt.Println("version: 磁碟上", dv)
+		if banner := updateBannerText(buildVersion, dv); banner != "" {
+			fmt.Println("注意:", banner)
+		}
+	} else {
+		fmt.Println("version: 磁碟上 (未記錄，muse update 後寫入)")
+	}
 	cookies, err := loadCookiesOrErr()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -706,6 +715,8 @@ func usage() {
   muse status         登入、連線、專案狀態
   muse send "訊息" [--session <名稱|main>]  送出並印出回覆（預設主對話）
   muse version        顯示建置版本（git hash）
+  muse update <新exe> [--restart-terminal]  安全換版（驗證、備份、失敗回滾；不動 cookies/config/token）
+  muse restart-terminal [--name muse]  重啟 Herdr hc terminal 並等 READY
   muse skills [list]  列出 Agent Skills（專案 .muse/skills、~/.muse/skills，相容 .claude/.agents）
 
 聊天介面裡 /project 列出專案，/project <路徑|名稱> 切換專案。`)
@@ -729,6 +740,10 @@ func main() {
 		os.Exit(cmdServe(args[1:]))
 	case "version", "--version":
 		fmt.Println("muse", buildVersion)
+	case "update":
+		os.Exit(cmdUpdate(args[1:]))
+	case "restart-terminal":
+		os.Exit(cmdRestartTerminal(args[1:]))
 	case "skills":
 		os.Exit(cmdSkills(args[1:]))
 	case "help", "-h", "--help":

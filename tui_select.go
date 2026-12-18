@@ -281,7 +281,7 @@ func (m tuiModel) screenToContent(x, y int) (ln, cl int, ok bool) {
 	if x >= m.width-scrollbarCols {
 		return 0, 0, false
 	}
-	row := y - 2 // header is 2 rows
+	row := y - m.bodyTop() // header 2 rows + banner?
 	row = min(max(row, 0), max(m.view.Height-1, 0))
 	ln = m.view.YOffset + row
 	if total := len(m.contentLines); total > 0 {
@@ -315,7 +315,7 @@ func (m *tuiModel) handleSelectionMouse(msg tea.MouseMsg) (handled bool) {
 	if msg.Button != tea.MouseButtonLeft {
 		return false
 	}
-	inViewport := msg.Y >= 2 && msg.Y < 2+m.view.Height
+	inViewport := msg.Y >= m.bodyTop() && msg.Y < m.bodyTop()+m.view.Height
 	switch msg.Action {
 	case tea.MouseActionPress:
 		if !inViewport || m.showShortcuts {
@@ -336,15 +336,15 @@ func (m *tuiModel) handleSelectionMouse(msg tea.MouseMsg) (handled bool) {
 		}
 		// Auto-scroll at the edges so a drag can extend past the
 		// visible range.
-		if msg.Y <= 2 {
+		if msg.Y <= m.bodyTop() {
 			m.scrollLines(-1)
-		} else if msg.Y >= 2+m.view.Height-1 {
+		} else if msg.Y >= m.bodyTop()+m.view.Height-1 {
 			m.scrollLines(1)
 		}
 		ln, cl, ok := m.screenToContent(msg.X, msg.Y)
 		if !ok {
 			cl = max(m.view.Width-1, 0)
-			row := min(max(msg.Y-2, 0), max(m.view.Height-1, 0))
+			row := min(max(msg.Y-m.bodyTop(), 0), max(m.view.Height-1, 0))
 			ln = m.view.YOffset + row
 			if total := len(m.contentLines); total > 0 {
 				ln = min(ln, total-1)

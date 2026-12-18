@@ -106,6 +106,7 @@ type tuiModel struct {
 	sel          textSelection
 	notice       string // transient footer notice (e.g. 已複製)
 	noticeTicks  int
+	updateBanner string // newer exe on disk (update.go); never auto-restart TUI
 	height       int
 	ready        bool
 
@@ -180,6 +181,7 @@ func initialTUIModel(sender *gatewaySender) tuiModel {
 		followBottom: true,
 	}
 	m.lines = welcomeLines(m.sess, false, m.hc)
+	m.updateBanner = updateBannerText(buildVersion, diskVersion(exeDir()))
 	return m
 }
 
@@ -221,6 +223,27 @@ func (m *tuiModel) draftRowCount() int {
 	return min(len(m.multiLines), draftVisibleLines)
 }
 
+// bannerRows is 1 while the update banner shows, else 0.
+func (m *tuiModel) bannerRows() int {
+	if m.updateBanner != "" {
+		return 1
+	}
+	return 0
+}
+
+// bodyTop is the first conversation row: header 2 + banner?.
+func (m *tuiModel) bodyTop() int { return 2 + m.bannerRows() }
+
+// checkUpdateBanner re-reads muse-version.txt; a newer on-disk exe
+// shows a banner row. The TUI is never restarted without consent.
+func (m *tuiModel) checkUpdateBanner() {
+	banner := updateBannerText(buildVersion, diskVersion(exeDir()))
+	if banner != m.updateBanner {
+		m.updateBanner = banner
+		m.layout()
+	}
+}
+
 // layout sizes the viewport around header, completion menu, draft
 // lines, input, and footer so the total height always equals the
 // terminal height, even on very short terminals.
@@ -232,8 +255,9 @@ func (m *tuiModel) layout() {
 	if m.comp.Open {
 		menu = m.compVisibleCount() + 1 // items + hint line
 	}
-	// header 2 + divider + input + footer = 5, plus menu + draft.
-	h := m.height - 5 - menu - m.draftRowCount()
+	// header 2 + banner? + divider + input + footer = 5+banner,
+	// plus menu + draft.
+	h := m.height - 5 - m.bannerRows() - menu - m.draftRowCount()
 	if h < 1 {
 		h = 1
 	}
@@ -250,9 +274,9 @@ func (m *tuiModel) compVisibleCount() int {
 	if n > 8 {
 		n = 8
 	}
-	// Keep at least one viewport line: header/footer/input take 5,
-	// the menu hint takes 1, draft lines take their rows.
-	if maxMenu := m.height - 5 - m.draftRowCount() - 1 - 1; n > maxMenu {
+	// Keep at least one viewport line: header/footer/input take 5
+	// (+banner), the menu hint takes 1, draft lines take their rows.
+	if maxMenu := m.height - 5 - m.bannerRows() - m.draftRowCount() - 1 - 1; n > maxMenu {
 		n = max(maxMenu, 1)
 	}
 	return n
@@ -950,6 +974,8 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// every ~10s so the header never lies for long.
 		if m.syncTick%5 == 0 {
 			cmds = append(cmds, hcStatusCmd())
+			// A cloud deploy may have swapped the exe on disk.
+			m.checkUpdateBanner()
 		}
 		// Idle sync every ~6s: pull messages that arrived from web,
 		// phone, or hc into this view. Skipped while busy; the reply
@@ -1630,7 +1656,11 @@ func (m tuiModel) View() string {
 	if m.shellMode {
 		status = shellPromptStyle.Render("本機指令模式（!）· Esc 離開") + " · " + status
 	}
-	parts := []string{header[0], header[1], body}
+	parts := []string{header[0], header[1]}
+	if m.updateBanner != "" {
+		parts = append(parts, truncateLine(toolStyle.Render("  "+m.updateBanner), m.width))
+	}
+	parts = append(parts, body)
 	if menu := m.completionMenu(); menu != "" {
 		parts = append(parts, menu)
 	}

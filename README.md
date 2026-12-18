@@ -66,6 +66,23 @@ hc read muse --lines 50
 | `muse status` | 登入、連線、專案狀態 |
 | `muse send "訊息" [--session 名稱\|main]` | 送出並印出回覆（預設主對話） |
 | `muse skills [list]` | 列出 Agent Skills |
+| `muse update <新exe> [--restart-terminal]` | 安全換版：先驗證新 exe、備份舊版到 `_archive/`、改名換入、失敗自動回滾；不動 cookies/config/token/profile |
+| `muse restart-terminal [--name muse]` | 重啟 Herdr hc terminal 並等 `<<<MUSE-READY>>>` |
+
+### 自動更新（雲端部署新版）
+
+雲端 Muse 把新 exe 送到本機（例如 `muse.new.exe`）後執行：
+
+```
+.\muse.exe update .\muse.new.exe --restart-terminal
+```
+
+更新只換 exe 本身：執行中的舊程序改名為 `muse.old.exe` 繼續跑，舊版另備份一份到
+`_archive\muse-<舊版>.exe`，新版版本寫入 `muse-version.txt`。新 exe 驗證不過
+（`version` 跑不起來）就完全不動；換入後驗證失敗自動回滾。`--restart-terminal`
+會 kill 名稱 `muse` 的 hc terminal、用新版重開並等 READY。開著的 TUI 不會被殺：
+它偵測到磁碟上版本較新時顯示「新版已部署，重開 TUI 生效」banner。`muse status`
+同時顯示執行中與磁碟上版本。
 
 聊天介面：`/help` 看指令；核准請求會跳出選項（←/→ 選、Enter 送出、PgUp/PgDn 看細節、Esc 關閉不決定、F2 重開）。
 
@@ -86,7 +103,9 @@ hc read muse --lines 50
 - `cookies.txt` — 登入狀態（不要分享）
 - `muse-token.txt` — file MCP token（不要貼到聊天裡；舊的 `muse-agent-token.txt` 會自動沿用）
 - `muse-go-profile/` — 登入專用瀏覽器設定檔
-- `muse-audit.log` — file MCP 操作記錄
+- `muse-audit.log` — file MCP 操作記錄（更新/重啟也記在這）
+- `muse-version.txt` — 磁碟上 exe 的版本（`muse update` 寫入）
+- `muse.old.exe` — 上一版執行檔（更新時改名保留，確認新版穩定後可刪）
 
 想撤銷：刪掉 `cookies.txt`、`muse-token.txt` 和 `muse-go-profile/`，並在 Tailscale 後台移除裝置。
 

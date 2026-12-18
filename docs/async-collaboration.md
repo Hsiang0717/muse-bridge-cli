@@ -89,6 +89,17 @@
   不做增量基底管理；長大後再改增量 bundle。
 - exe 部署與原始碼同步分開：exe 版本戳 = git short hash
   （`muse version`），部署後核對與雙方 HEAD 一致。
+- exe 部署走 `muse update <新exe> --restart-terminal`（update.go）：
+  新 exe 先驗證 `version`、舊版備份 `_archive/muse-<舊版>.exe`、
+  執行中舊程序改名 `muse.old.exe`、換入後再驗證、失敗自動回滾、
+  版本寫 `muse-version.txt`、hc terminal 用新版重啟等 READY。
+  使用者的 TUI 不殺，顯示新版 banner 等使用者重開。
+  雲端推送方式：新 exe（24MB）上傳 Muse storage 取得連結，
+  經 file MCP 寫 `get-muse.ps1` 下載為 `muse.new.exe` 後呼叫
+  `.\muse.exe update .\muse.new.exe --restart-terminal`，
+  再以 `muse status` / `muse version` 核對。注意：若 file MCP
+  由 hc terminal 程序提供，restart 會切斷當下連線，部署後
+  重連核對即可（更新本身在 restart 前已完成並驗證）。
 - 不碰 cookies、config json、token、使用者自己的 exe；
   `.gitignore` 已排除這些與 bundle 檔本身。
 
