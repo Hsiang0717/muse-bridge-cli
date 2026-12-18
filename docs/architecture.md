@@ -29,9 +29,12 @@
 ### File MCP Server 與安全沙箱
 | 檔案 | 職責 |
 |---|---|
-| `serve.go` | `127.0.0.1:8765` HTTP JSON-RPC 與本地 admin API（`/mcp`、`/admin/root`、`/admin/status`、`/admin/shutdown`）、`requireBearerAuth` 認證與 audit 日誌 |
-| `mcp_tools.go` | MCP 工具定義（`toolDefs`）與獨立工具處理器（`toolRead`、`toolEdit`、`toolWrite`、`toolExec`、`toolHerdrHC`） |
-| `mcp_exec.go` | 路徑沙箱（`resolveInRoot`、`evalSymlinksOrAncestor`）與輸出上限受控的命令執行器（`boundedBuffer`、`runCmd`） |
+| `serve.go` | `127.0.0.1:8765` HTTP JSON-RPC 與本地 admin API（`/mcp`、`/admin/root`、`/admin/status`、`/admin/jobs`、`/admin/shutdown`）、`requireBearerAuth` 認證與 audit 日誌 |
+| `mcp_tools.go` | MCP 工具定義（`toolDefs`）與工具處理器（`muse.read`/`edit`/`write`/`exec`、`muse.job_*`、`muse.batch`、`herdr.hc`），含 `read` 大檔上限/`sha256` 與 `edit` `if_match`/原子寫入 |
+| `mcp_exec.go` | 路徑沙箱（`resolveInRoot`、`evalSymlinksOrAncestor`）與受控命令執行器（`argv`、`.bat/.cmd` 防呆、`shell:pwsh` UTF-16LE/長腳本處理、`stdin`/`cwd`、stdout/stderr 分離與結構化 JSON 結果） |
+| `mcp_proc_windows.go` / `mcp_proc_unix.go` | 跨平台行程樹控制（Windows Job Object `KILL_ON_JOB_CLOSE` + `taskkill /T /F` fallback；Unix PGID） |
+| `mcp_jobs.go` | 原生內建於 `muse serve` 的本機長任務 Harness（零 `hc` 依賴）：repo 外受控 log、事件阻塞監控、`timeout`/`idle_timeout` watchdog、終態 `SendFireAndForgetIn` 喚醒與斷線短暫重試 |
+| `mcp_batch.go` | `muse.batch` 單次往返多操作順序執行器（禁巢狀、總輸出上限、逐筆 audit） |
 | `project_isolation.go` | 工具層 `project` 參數白名單解析與 git worktree 雙向驗證 |
 | `daemon.go` / `daemon_windows.go` / `daemon_unix.go` | 背景 file MCP daemon 探活、啟動、優雅關閉與平台進程分離 |
 | `diff.go` | 本地 `muse.edit`/`muse.write` 變更 diff 記錄（`muse-diff.log`）與 TUI 摺疊/展開格式化 |

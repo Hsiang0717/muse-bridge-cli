@@ -5,6 +5,9 @@ package main
 // enforces root/symlink confinement via resolveInRoot (mcp_exec.go).
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,32 +16,83 @@ import (
 	"time"
 )
 
+const maxReadFileBytes = 8 << 20 // 8 MiB cap for muse.read to avoid daemon OOM
+
 func toolDefs() []any {
 	str := map[string]any{"type": "string"}
 	num := map[string]any{"type": "number"}
+	boolean := map[string]any{"type": "boolean"}
+	strArr := map[string]any{"type": "array", "items": str}
 	proj := map[string]any{"type": "string", "description": "Optional registered project name, path, or git worktree path. Defaults to current serve root."}
 	obj := func(props map[string]any, required ...string) map[string]any {
-		return map[string]any{"type": "object", "properties": props, "required": required}
+		schema := map[string]any{"type": "object", "properties": props}
+		if len(required) > 0 {
+			schema["required"] = required
+		}
+		return schema
 	}
 	return []any{
-		map[string]any{"name": "muse.read", "description": "Read a file or list a directory under the root.",
-			"inputSchema": obj(map[string]any{"path": str, "offset": num, "limit": num, "project": proj}, "path")},
-		map[string]any{"name": "muse.edit", "description": "Replace first occurrence of old_text with new_text.",
-			"inputSchema": obj(map[string]any{"path": str, "old_text": str, "new_text": str, "project": proj}, "path", "old_text", "new_text")},
-		map[string]any{"name": "muse.write", "description": "Write a file (overwrite or append), creating parent dirs.",
+		map[string]any{"name": "muse.read", "description": "Read a file or list a directory under the root. Set format=\"json\" to include sha256 and line metadata.",
+			"inputSchema": obj(map[string]any{"path": str, "offset": num, "limit": num, "format": str, "project": proj}, "path")},
+		map[string]any{"name": "muse.edit", "description": "Replace old_text with new_text atomically. Supports if_match (sha256), replace_all, and require_unique.",
+			"inputSchema": obj(map[string]any{
+				"path": str, "old_text": str, "new_text": str,
+				"if_match": str, "replace_all": boolean, "require_unique": boolean,
+				"project": proj}, "path", "old_text", "new_text")},
+		map[string]any{"name": "muse.write", "description": "Write a file (overwrite atomically or append), creating parent dirs.",
 			"inputSchema": obj(map[string]any{"path": str, "content": str, "mode": str, "project": proj}, "path", "content")},
-		map[string]any{"name": "muse.exec", "description": "Run a shell command in the root.",
-			"inputSchema": obj(map[string]any{"command": str, "timeout_seconds": num, "project": proj}, "command")},
+		map[string]any{"name": "muse.exec", "description": "Run a bounded command in the root. Pass either command (with optional shell: cmd|pwsh|sh) or argv array (no shell). Set format=\"json\" for structured exit_code/stdout/stderr/duration_ms.",
+			"inputSchema": obj(map[string]any{
+				"command": str, "argv": strArr, "shell": str, "cwd": str, "stdin": str,
+				"timeout_seconds": num, "format": str, "project": proj})},
+		map[string]any{"name": "muse.job_start", "description": "Start a long-running background job managed natively by muse serve (no hc required). Wakes the Muse session once on completion/failure/timeout/stall when notify=true (default).",
+			"inputSchema": obj(map[string]any{
+				"command": str, "argv": strArr, "shell": str, "cwd": str, "stdin": str,
+				"label": str, "timeout_seconds": num, "idle_timeout_seconds": num,
+				"notify": boolean, "notify_session": str, "project": proj})},
+		map[string]any{"name": "muse.job_status", "description": "Inspect status and metadata of a background job.",
+			"inputSchema": obj(map[string]any{"job_id": str, "project": proj}, "job_id")},
+		map[string]any{"name": "muse.job_read", "description": "Read a background job's log by byte offset/limit or tail_lines.",
+			"inputSchema": obj(map[string]any{"job_id": str, "offset": num, "limit": num, "tail_lines": num, "project": proj}, "job_id")},
+		map[string]any{"name": "muse.job_kill", "description": "Terminate a background job and its entire process tree.",
+			"inputSchema": obj(map[string]any{"job_id": str, "project": proj}, "job_id")},
+		map[string]any{"name": "muse.job_list", "description": "List running and recent background jobs.",
+			"inputSchema": obj(map[string]any{"status": str, "project": proj})},
+		map[string]any{"name": "muse.batch", "description": "Run multiple MCP tool calls sequentially in a single round trip.",
+			"inputSchema": obj(map[string]any{
+				"ops":             map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+				"stop_on_error":   boolean,
+				"timeout_seconds": num,
+				"project":         proj}, "ops")},
 		map[string]any{"name": "herdr.hc", "description": "Run Herdr hc with an args array (attach rejected). Sends carry the muse source tag; send results append the target foreground program.",
 			"inputSchema": obj(map[string]any{
-				"args":  map[string]any{"type": "array", "items": str},
-				"stdin": str, "timeout_seconds": num, "project": proj}, "args")},
+				"args": strArr, "stdin": str, "timeout_seconds": num, "project": proj}, "args")},
 	}
 }
 
 func strArg(args map[string]any, key string) string {
 	s, _ := args[key].(string)
 	return s
+}
+
+func strSliceArg(args map[string]any, key string) ([]string, bool) {
+	raw, ok := args[key].([]any)
+	if !ok {
+		return nil, false
+	}
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		s, _ := item.(string)
+		out = append(out, s)
+	}
+	return out, true
+}
+
+func boolArg(args map[string]any, key string, fallback bool) bool {
+	if v, ok := args[key].(bool); ok {
+		return v
+	}
+	return fallback
 }
 
 func timeoutArg(args map[string]any, fallback time.Duration) time.Duration {
@@ -48,7 +102,21 @@ func timeoutArg(args map[string]any, fallback time.Duration) time.Duration {
 	return fallback
 }
 
+func durationArg(args map[string]any, key string, fallback, max time.Duration) time.Duration {
+	if v, ok := args[key].(float64); ok && v > 0 {
+		d := time.Duration(v * float64(time.Second))
+		if d > max {
+			return max
+		}
+		return d
+	}
+	return fallback
+}
+
 func callTool(name string, args map[string]any) (string, error) {
+	if name == "muse.batch" {
+		return toolBatch(strArg(args, "project"), args)
+	}
 	root, err := resolveProjectRoot(strArg(args, "project"))
 	if err != nil {
 		return "", err
@@ -62,6 +130,16 @@ func callTool(name string, args map[string]any) (string, error) {
 		return toolWrite(root, args)
 	case "muse.exec":
 		return toolExec(root, args)
+	case "muse.job_start":
+		return toolJobStart(root, args)
+	case "muse.job_status":
+		return toolJobStatus(args)
+	case "muse.job_read":
+		return toolJobRead(args)
+	case "muse.job_kill":
+		return toolJobKill(args)
+	case "muse.job_list":
+		return toolJobList(root, args)
 	case "herdr.hc":
 		return toolHerdrHC(root, args)
 	default:
@@ -69,8 +147,32 @@ func callTool(name string, args map[string]any) (string, error) {
 	}
 }
 
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func writeFileAtomic(full string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(full)
+	tmp, err := os.CreateTemp(dir, ".muse-atomic-*.tmp")
+	if err == nil {
+		tmpName := tmp.Name()
+		_, werr := tmp.Write(data)
+		cerr := tmp.Close()
+		if werr == nil && cerr == nil {
+			_ = os.Chmod(tmpName, perm)
+			if rerr := os.Rename(tmpName, full); rerr == nil {
+				return nil
+			}
+		}
+		_ = os.Remove(tmpName)
+	}
+	return os.WriteFile(full, data, perm)
+}
+
 func toolRead(root string, args map[string]any) (string, error) {
-	full, err := resolveInRoot(root, strArg(args, "path"))
+	path := strArg(args, "path")
+	full, err := resolveInRoot(root, path)
 	if err != nil {
 		return "", err
 	}
@@ -93,23 +195,42 @@ func toolRead(root string, args map[string]any) (string, error) {
 		}
 		return strings.Join(lines, "\n"), nil
 	}
+	if info.Size() > maxReadFileBytes {
+		return "", fmt.Errorf("file too large for muse.read (%d bytes > %d limit); use muse.exec or muse.job_read instead", info.Size(), maxReadFileBytes)
+	}
 	b, err := os.ReadFile(full)
 	if err != nil {
 		return "", err
 	}
-	lines := strings.Split(string(b), "\n")
+	allLines := strings.Split(string(b), "\n")
+	totalLines := len(allLines)
 	offset := 1
 	if v, ok := args["offset"].(float64); ok && v > 1 {
 		offset = int(v)
 	}
-	if offset > len(lines) {
-		return "", nil
+	var content string
+	if offset <= len(allLines) {
+		lines := allLines[offset-1:]
+		if v, ok := args["limit"].(float64); ok && v > 0 && int(v) < len(lines) {
+			lines = lines[:int(v)]
+		}
+		content = strings.Join(lines, "\n")
 	}
-	lines = lines[offset-1:]
-	if v, ok := args["limit"].(float64); ok && v > 0 && int(v) < len(lines) {
-		lines = lines[:int(v)]
+	if strings.EqualFold(strArg(args, "format"), "json") {
+		out, err := json.Marshal(map[string]any{
+			"path":        path,
+			"sha256":      sha256Hex(b),
+			"size_bytes":  len(b),
+			"total_lines": totalLines,
+			"offset":      offset,
+			"content":     content,
+		})
+		if err != nil {
+			return "", err
+		}
+		return string(out), nil
 	}
-	return strings.Join(lines, "\n"), nil
+	return content, nil
 }
 
 func toolEdit(root string, args map[string]any) (string, error) {
@@ -118,19 +239,51 @@ func toolEdit(root string, args map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	info, err := os.Stat(full)
+	if err != nil {
+		return "", err
+	}
 	b, err := os.ReadFile(full)
 	if err != nil {
 		return "", err
 	}
+	if wantHash := strings.TrimSpace(strArg(args, "if_match")); wantHash != "" {
+		actual := sha256Hex(b)
+		if !strings.EqualFold(wantHash, actual) {
+			return "", fmt.Errorf("hash mismatch for %s: expected %s, actual %s", path, wantHash, actual)
+		}
+	}
 	old := strArg(args, "old_text")
-	if !strings.Contains(string(b), old) {
+	if old == "" {
+		return "", fmt.Errorf("old_text must not be empty")
+	}
+	src := string(b)
+	count := strings.Count(src, old)
+	if count == 0 {
 		return "", fmt.Errorf("old_text not found")
 	}
-	out := strings.Replace(string(b), old, strArg(args, "new_text"), 1)
-	if err := os.WriteFile(full, []byte(out), 0o644); err != nil {
+	replaceAll := boolArg(args, "replace_all", false)
+	requireUnique := boolArg(args, "require_unique", false)
+	if requireUnique && !replaceAll && count > 1 {
+		return "", fmt.Errorf("old_text matched %d times in %s; provide more context or set replace_all=true", count, path)
+	}
+	var out string
+	if replaceAll {
+		out = strings.ReplaceAll(src, old, strArg(args, "new_text"))
+	} else {
+		out = strings.Replace(src, old, strArg(args, "new_text"), 1)
+	}
+	perm := info.Mode().Perm()
+	if perm == 0 {
+		perm = 0o644
+	}
+	if err := writeFileAtomic(full, []byte(out), perm); err != nil {
 		return "", err
 	}
-	recordDiff(path, string(b), out)
+	recordDiff(path, src, out)
+	if replaceAll {
+		return fmt.Sprintf("edited %s (%d replacements)", path, count), nil
+	}
 	return "edited " + path, nil
 }
 
@@ -156,7 +309,7 @@ func toolWrite(root string, args map[string]any) (string, error) {
 		}
 		recordDiff(path, string(oldBytes), string(oldBytes)+content)
 	} else {
-		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		if err := writeFileAtomic(full, []byte(content), 0o644); err != nil {
 			return "", err
 		}
 		recordDiff(path, string(oldBytes), content)
@@ -164,8 +317,175 @@ func toolWrite(root string, args map[string]any) (string, error) {
 	return "wrote " + path, nil
 }
 
+func resolveExecDir(root string, args map[string]any) (string, error) {
+	cwd := strings.TrimSpace(strArg(args, "cwd"))
+	if cwd == "" {
+		return root, nil
+	}
+	resolved, err := resolveInRoot(root, cwd)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", fmt.Errorf("cwd does not exist: %s", cwd)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("cwd is not a directory: %s", cwd)
+	}
+	return resolved, nil
+}
+
+func parseExecSpec(root string, args map[string]any, timeout time.Duration) (execSpec, error) {
+	dir, err := resolveExecDir(root, args)
+	if err != nil {
+		return execSpec{}, err
+	}
+	argv, _ := strSliceArg(args, "argv")
+	return execSpec{
+		Command: strArg(args, "command"),
+		Argv:    argv,
+		Shell:   strArg(args, "shell"),
+		Dir:     dir,
+		Stdin:   strArg(args, "stdin"),
+		Timeout: timeout,
+	}, nil
+}
+
 func toolExec(root string, args map[string]any) (string, error) {
-	return runShellInDir(root, strArg(args, "command"), timeoutArg(args, 60*time.Second))
+	timeout := timeoutArg(args, 60*time.Second)
+	spec, err := parseExecSpec(root, args, timeout)
+	if err != nil {
+		return "", err
+	}
+	res, err := runExecSpec(spec)
+	if err != nil {
+		return "", err
+	}
+	if strings.EqualFold(strArg(args, "format"), "json") {
+		b, err := json.Marshal(res)
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
+	}
+	// Legacy plain-text mode: combine stdout + stderr and surface errors.
+	combined := res.Stdout
+	if res.Stderr != "" {
+		if combined != "" && !strings.HasSuffix(combined, "\n") {
+			combined += "\n"
+		}
+		combined += res.Stderr
+	}
+	if res.TimedOut {
+		return combined, fmt.Errorf("timeout after %s", timeout)
+	}
+	if res.ExitCode != 0 {
+		return combined, fmt.Errorf("exit status %d\n%s", res.ExitCode, combined)
+	}
+	return combined, nil
+}
+
+func toolJobStart(root string, args map[string]any) (string, error) {
+	timeout := durationArg(args, "timeout_seconds", defaultJobTimeout, maxJobTimeout)
+	idleTimeout := durationArg(args, "idle_timeout_seconds", 0, maxJobTimeout)
+	execSpecVal, err := parseExecSpec(root, args, timeout)
+	if err != nil {
+		return "", err
+	}
+	snap, err := defaultJobManager.Start(jobSpec{
+		Exec:          execSpecVal,
+		ProjectRoot:   root,
+		Label:         strArg(args, "label"),
+		Timeout:       timeout,
+		IdleTimeout:   idleTimeout,
+		Notify:        boolArg(args, "notify", true),
+		NotifySession: strArg(args, "notify_session"),
+	})
+	if err != nil {
+		return "", err
+	}
+	b, err := json.Marshal(snap)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+func toolJobStatus(args map[string]any) (string, error) {
+	id := strings.TrimSpace(strArg(args, "job_id"))
+	if id == "" {
+		return "", fmt.Errorf("job_id is required")
+	}
+	snap, ok := defaultJobManager.Get(id)
+	if !ok {
+		return "", fmt.Errorf("job not found: %s", id)
+	}
+	b, err := json.Marshal(snap)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+func toolJobRead(args map[string]any) (string, error) {
+	id := strings.TrimSpace(strArg(args, "job_id"))
+	if id == "" {
+		return "", fmt.Errorf("job_id is required")
+	}
+	offset := int64(-1)
+	if v, ok := args["offset"].(float64); ok {
+		offset = int64(v)
+	}
+	limit := 0
+	if v, ok := args["limit"].(float64); ok && v > 0 {
+		limit = int(v)
+	}
+	tailLines := 80
+	if v, ok := args["tail_lines"].(float64); ok && v > 0 {
+		tailLines = int(v)
+	}
+	res, err := defaultJobManager.ReadLog(id, offset, limit, tailLines)
+	if err != nil {
+		return "", err
+	}
+	b, err := json.Marshal(res)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+func toolJobKill(args map[string]any) (string, error) {
+	id := strings.TrimSpace(strArg(args, "job_id"))
+	if id == "" {
+		return "", fmt.Errorf("job_id is required")
+	}
+	snap, err := defaultJobManager.Kill(id)
+	if err != nil {
+		return "", err
+	}
+	b, err := json.Marshal(snap)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+func toolJobList(root string, args map[string]any) (string, error) {
+	projFilter := ""
+	if strings.TrimSpace(strArg(args, "project")) != "" {
+		projFilter = root
+	}
+	jobs := defaultJobManager.List(projFilter, strArg(args, "status"))
+	if jobs == nil {
+		jobs = []jobSnapshot{}
+	}
+	b, err := json.Marshal(map[string]any{"jobs": jobs})
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
 }
 
 func toolHerdrHC(root string, args map[string]any) (string, error) {

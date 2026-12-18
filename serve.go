@@ -197,6 +197,7 @@ func fileMCPStopChan() <-chan struct{} {
 }
 
 func stopFileMCP() {
+	defaultJobManager.stopAll()
 	serveStateMu.Lock()
 	srv := serveHTTP
 	serveHTTP = nil
@@ -277,6 +278,7 @@ func startFileMCP(rootDir string) (*fileMCPInfo, error) {
 	mux.HandleFunc("/mcp", handleMCP)
 	mux.HandleFunc("/admin/root", handleAdminRoot)
 	mux.HandleFunc("/admin/status", handleAdminStatus)
+	mux.HandleFunc("/admin/jobs", handleAdminJobs)
 	mux.HandleFunc("/admin/shutdown", handleAdminShutdown)
 	ln, err := net.Listen("tcp", "127.0.0.1:8765")
 	if err != nil {
