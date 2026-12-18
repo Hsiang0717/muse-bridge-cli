@@ -170,6 +170,8 @@ func (m *tuiModel) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	}
 	menuStart, menuEnd := m.menuRowRange()
 	overMenu := menuStart >= 0 && msg.Y >= menuStart && msg.Y < menuEnd
+	optStart, optEnd := m.optionRowRange()
+	overOptions := optStart >= 0 && msg.Y >= optStart && msg.Y < optEnd
 	inputRow := m.height - 2
 	footerRow := m.height - 1
 
@@ -181,6 +183,14 @@ func (m *tuiModel) handleMouse(msg tea.MouseMsg) tea.Cmd {
 		dir := 1
 		if msg.Button == tea.MouseButtonWheelUp {
 			dir = -1
+		}
+		if overOptions && m.activeOptions != nil {
+			key := "down"
+			if dir < 0 {
+				key = "up"
+			}
+			m.moveActiveOption(key)
+			return nil
 		}
 		if overMenu && len(m.comp.Items) > 0 {
 			step := 1
@@ -216,6 +226,13 @@ func (m *tuiModel) handleMouse(msg tea.MouseMsg) tea.Cmd {
 			return nil
 		}
 		switch {
+		case overOptions && m.activeOptions != nil && msg.Y < optEnd-1:
+			// Click = App tap: select and send that option.
+			idx := m.optionVisibleStart() + (msg.Y - optStart)
+			if idx >= 0 && idx < len(m.activeOptions.options) {
+				m.activeOptions.idx = idx
+				return m.sendActiveOption()
+			}
 		case overMenu && len(m.comp.Items) > 0 && msg.Y < menuEnd-1:
 			idx := m.compVisibleStart() + (msg.Y - menuStart)
 			if idx >= 0 && idx < len(m.comp.Items) {

@@ -192,11 +192,12 @@ func (g *gateway) resolveSessionArg(arg string, create bool) (session, error) {
 // --- synced history rendering ---
 
 type syncMessage struct {
-	Seq    int64
-	ID     string
-	Role   string // "user" or "assistant"
-	Source string // surface hint when the event carries one
-	Text   string
+	Seq     int64
+	ID      string
+	Role    string // "user" or "assistant"
+	Source  string // surface hint when the event carries one
+	Text    string
+	Widgets []displayWidget // payload.widgets (choice buttons, cards)
 }
 
 func eventMessageID(e map[string]any) string {
@@ -263,6 +264,7 @@ func syncMessages(events []map[string]any) []syncMessage {
 		out = append(out, syncMessage{
 			Seq: eventSeq(e), ID: eventMessageID(e), Role: role,
 			Source: eventSource(e), Text: text,
+			Widgets: parseEventWidgets(e),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
@@ -319,23 +321,6 @@ func stripMessageMarkers(text string) (clean string, viaHC bool) {
 // interleaving: the block may precede or follow the legacy
 // [project:] / [via hc] lines depending on which surface sent it.
 func stripMessageMarkersInfo(text string) (clean string, viaHC bool, agentsFiles int) {
-	rest := text
-	for {
-		var n int
-		rest, n = stripAgentsBlockInfo(rest)
-		agentsFiles += n
-		line, tail, found := strings.Cut(rest, "\n")
-		trimmed := strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(trimmed, "[project:") && strings.HasSuffix(trimmed, "]"):
-		case trimmed == viaHCMarker:
-			viaHC = true
-		default:
-			return rest, viaHC, agentsFiles
-		}
-		if !found {
-			return "", viaHC, agentsFiles
-		}
-		rest = tail
-	}
+	clean, info := sanitizeDisplay(text, nil)
+	return clean, info.viaHC, info.agentsFiles
 }

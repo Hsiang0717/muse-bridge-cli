@@ -172,6 +172,14 @@ type tuiModel struct {
 	herdrState string // last reported state
 	herdrErr   bool   // last reply errored
 
+	// interactive choice options (tui_options.go): latest
+	// unanswered App option prompt, plus answered/dismissed
+	// widget IDs so a prompt can never be sent twice.
+	activeOptions    *optionPrompt
+	answeredWidgets  map[string]bool
+	dismissedWidgets map[string]bool
+	lastUserSeq      int64
+
 	// live activity display (tui_activity.go)
 	busySince    time.Time
 	activityTick int
@@ -268,7 +276,7 @@ func (m *tuiModel) layout() {
 	}
 	// header 2 + banner? + divider + input + footer = 5+banner,
 	// plus menu + draft.
-	h := m.height - 5 - m.bannerRows() - menu - m.draftRowCount()
+	h := m.height - 5 - m.bannerRows() - menu - m.optionMenuRows() - m.draftRowCount()
 	if h < 1 {
 		h = 1
 	}
@@ -287,7 +295,7 @@ func (m *tuiModel) compVisibleCount() int {
 	}
 	// Keep at least one viewport line: header/footer/input take 5
 	// (+banner), the menu hint takes 1, draft lines take their rows.
-	if maxMenu := m.height - 5 - m.bannerRows() - m.draftRowCount() - 1 - 1; n > maxMenu {
+	if maxMenu := m.height - 5 - m.bannerRows() - m.optionMenuRows() - m.draftRowCount() - 1 - 1; n > maxMenu {
 		n = max(maxMenu, 1)
 	}
 	return n
@@ -429,6 +437,10 @@ func (m *tuiModel) renderSync(msgs []syncMessage) int {
 	}
 	added := 0
 	for _, msg := range dedupeSync(msgs, m.seen) {
+		// Prompt state first: even when dedupe below skips
+		// rendering (own-reply echo), the widget payload that
+		// makes the prompt interactive only arrives here.
+		m.noteSyncMessageForOptions(msg)
 		fp := contentFingerprint(msg.Role, msg.Text)
 		if m.replacePartial(msg) {
 			m.renderedFP[fp] = true
@@ -448,37 +460,39 @@ func (m *tuiModel) renderSync(msgs []syncMessage) int {
 		m.maxSyncSeq = max(m.maxSyncSeq, msg.Seq)
 		label := "Muse"
 		style := museStyle
-		text := msg.Text
+		// Central sanitizer for every synced message, either
+		// role: internal markers never render raw.
+		text, info := sanitizeDisplay(msg.Text, msg.Widgets)
 		if msg.Role == "user" {
 			label = "You"
 			style = userStyle
-			var viaHC bool
-			var agentsFiles int
-			text, viaHC, agentsFiles = stripMessageMarkersInfo(text)
-			if viaHC || wasSentViaHC(text) {
+			if info.viaHC || wasSentViaHC(text) {
 				label += "（hc）"
 			}
-			if agentsFiles > 0 {
+			if info.agentsFiles > 0 {
 				// One-line stand-in; never render the block itself.
-				indicator := agentsLoadedIndicator(agentsFiles)
+				indicator := agentsLoadedIndicator(info.agentsFiles)
 				if text == "" {
 					text = indicator
 				} else {
 					text = indicator + "\n" + text
 				}
 			}
-		} else {
-			// Gateway display_text may carry the block on either
-			// role; strip it on render regardless.
-			text = stripAgentsBlock(text)
 		}
 		if msg.Source != "" {
-			label += "（" + msg.Source + "）"
+			label += "（" + sanitizeDisplayText(msg.Source) + "）"
 		}
-		if msg.Role == "assistant" {
+		if msg.Role == "assistant" && text != "" {
 			text = m.renderMarkdown(text)
 		}
-		m.lines = append(m.lines, style.Render(label), text, "")
+		m.lines = append(m.lines, style.Render(label))
+		if text != "" {
+			m.lines = append(m.lines, text)
+		}
+		for _, w := range msg.Widgets {
+			m.lines = append(m.lines, statusStyle.Render(widgetSummary(w)))
+		}
+		m.lines = append(m.lines, "")
 		added++
 	}
 	return added
@@ -595,6 +609,9 @@ func (m *tuiModel) submitText(text string) tea.Cmd {
 // submitTextDisplay sends sendText but shows display in the
 // conversation (skill invocations: show /name args, send the body).
 func (m *tuiModel) submitTextDisplay(display, text string) tea.Cmd {
+	// Sending a real message answers any pending option prompt.
+	m.expireActiveOptions()
+	display = sanitizeDisplayText(display)
 	notes := expandMentions(display)
 	m.followBottom = true
 	m.newBelow = false
@@ -713,13 +730,14 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 		kw := strings.Join(parts[1:], " ")
 		found := 0
 		for _, l := range m.lines {
-			if strings.Contains(l, kw) {
-				m.lines = append(m.lines, toolStyle.Render("  match: ")+l)
+			clean := sanitizeDisplayText(stripANSI(l))
+			if strings.Contains(clean, kw) {
+				m.lines = append(m.lines, toolStyle.Render("  match: "+clean))
 				found++
 			}
 		}
 		if found == 0 {
-			m.lines = append(m.lines, toolStyle.Render("no matches for: "+kw))
+			m.lines = append(m.lines, toolStyle.Render("no matches for: "+sanitizeDisplayText(kw)))
 		}
 	case "/export":
 		arg := strings.TrimSpace(strings.TrimPrefix(text, "/export"))
@@ -732,7 +750,7 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 	case "/copy":
 		if m.lastReply == "" {
 			m.lines = append(m.lines, toolStyle.Render("還沒有可複製的回覆"))
-		} else if err := clipboardWrite(m.lastReply); err != nil {
+		} else if err := clipboardWrite(sanitizeDisplayText(m.lastReply)); err != nil {
 			m.lines = append(m.lines, toolStyle.Render("複製失敗: "+err.Error()))
 		} else {
 			m.lines = append(m.lines, toolStyle.Render("已複製上一則回覆到剪貼簿"))
@@ -837,6 +855,7 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 				args := strings.TrimSpace(strings.TrimPrefix(text, parts[0]))
 				expanded := expandCustomCommand(cc, args)
 				if m.busy {
+					m.expireActiveOptions()
 					m.queue = append(m.queue, expanded)
 					m.lines = append(m.lines, toolStyle.Render("已排入佇列（/"+cc.Name+"）"))
 					m.refresh()
@@ -913,6 +932,10 @@ func (m *tuiModel) refresh() {
 	if m.pickerOpen && len(m.pending) > 0 {
 		content += "\n" + m.approvalBox()
 	}
+	// Last defense: whatever path produced these lines (slash
+	// output, shell blocks, errors, labels), no internal marker
+	// reaches the screen, selection, or export raw.
+	content = sanitizeDisplayText(content)
 	// Wrap every line to the viewport width so long CJK text,
 	// welcome paths, and tool lines wrap instead of being cut off
 	// at the right edge. contentLines is the wrapped coordinate
@@ -960,9 +983,9 @@ func (m *tuiModel) approvalBox() string {
 	a := m.pending[0]
 	inner := max(m.view.Width-4, 20) // border 2 + padding 2
 	var lines []string
-	lines = append(lines, wrapLine(toolStyle.Render("核准請求: "+a.Title), inner)...)
+	lines = append(lines, wrapLine(toolStyle.Render("核准請求: "+sanitizeDisplayText(a.Title)), inner)...)
 	if m.pickerDetail && a.Detail != "" {
-		for _, dl := range strings.Split(a.Detail, "\n") {
+		for _, dl := range strings.Split(sanitizeDisplayText(a.Detail), "\n") {
 			lines = append(lines, wrapLine(dl, inner)...)
 		}
 	}
@@ -971,9 +994,9 @@ func (m *tuiModel) approvalBox() string {
 	for i, opt := range a.Options {
 		var seg string
 		if i == m.pickerIdx {
-			seg = selectedStyle.Render("› " + opt.Label)
+			seg = selectedStyle.Render("› " + sanitizeDisplayText(opt.Label))
 		} else {
-			seg = statusStyle.Render("  " + opt.Label)
+			seg = statusStyle.Render("  " + sanitizeDisplayText(opt.Label))
 		}
 		if row != "" && lipgloss.Width(row)+2+lipgloss.Width(seg) > inner {
 			lines = append(lines, row)
@@ -1105,6 +1128,10 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			m.clearSelection()
+			m.activeOptions = nil
+			m.answeredWidgets = map[string]bool{}
+			m.dismissedWidgets = map[string]bool{}
+			m.lastUserSeq = 0
 			m.seen = map[string]bool{}
 			m.echoes = nil
 			m.renderedFP = map[string]bool{}
@@ -1117,6 +1144,9 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			msgs := msg.history
 			if len(msgs) > 20 {
 				for _, old := range msgs[:len(msgs)-20] {
+					if old.Role == "user" && old.Seq > m.lastUserSeq {
+						m.lastUserSeq = old.Seq
+					}
 					m.seen[old.ID] = true
 					m.renderedFP[contentFingerprint(old.Role, old.Text)] = true
 					m.maxSyncSeq = max(m.maxSyncSeq, old.Seq)
@@ -1187,14 +1217,14 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.gen != m.gen || msg.gen <= m.cancelledGen {
 			return m, nil // interrupted generation
 		}
-		m.stream = msg.text
+		m.stream = sanitizeStreamingText(msg.text)
 		m.refresh()
 		return m, nil
 	case toolMsg:
 		if msg.gen != m.gen || msg.gen <= m.cancelledGen {
 			return m, nil
 		}
-		m.tools = append(m.tools, msg.label)
+		m.tools = append(m.tools, sanitizeDisplayText(msg.label))
 		m.refresh()
 		return m, nil
 	case replyMsg:
@@ -1203,9 +1233,10 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// and will show via sync; do not render it twice here.
 			return m, syncCmd(m.sender, m.sess.ID)
 		}
+		cleanReply := sanitizeDisplayText(msg.text)
 		rendered := ""
-		if msg.text != "" {
-			rendered = m.renderMarkdown(msg.text)
+		if cleanReply != "" {
+			rendered = m.renderMarkdown(cleanReply)
 		}
 		m.lines = append(m.lines, museStyle.Render("Muse"))
 		for _, t := range m.tools {
@@ -1216,13 +1247,13 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.err != nil {
 			m.herdrErr = true
-			m.lines = append(m.lines, toolStyle.Render("error: "+msg.err.Error()))
+			m.lines = append(m.lines, toolStyle.Render("error: "+sanitizeDisplayText(msg.err.Error())))
 		}
 		m.lines = append(m.lines, "")
 		m.stream, m.tools, m.busy = "", nil, false
-		m.rememberEcho("assistant", msg.text)
-		if msg.text != "" {
-			m.lastReply = msg.text
+		m.rememberEcho("assistant", cleanReply)
+		if cleanReply != "" {
+			m.lastReply = cleanReply
 		}
 		for _, sh := range m.pendingShell {
 			m.appendShellBlock(sh)
@@ -1405,6 +1436,33 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.histMatch = searchHistory(m.history, m.histQuery, len(m.history)-1)
 				}
 				return m, nil
+			}
+		}
+		// Interactive option prompt (App buttons): navigation and
+		// Enter/Esc only claim keys that cannot be typing. A
+		// non-empty draft keeps Enter/↑↓ for compose/history, and
+		// an open completion menu keeps its keys; typing a reply
+		// is never blocked.
+		if m.activeOptions != nil && !m.comp.Open && !m.shellMode {
+			emptyDraft := strings.TrimSpace(m.input.Value()) == "" && len(m.multiLines) == 0
+			switch msg.String() {
+			case "ctrl+p", "ctrl+n":
+				if m.moveActiveOption(msg.String()) {
+					return m, nil
+				}
+			case "up", "down":
+				if emptyDraft && m.moveActiveOption(msg.String()) {
+					return m, nil
+				}
+			case "enter":
+				if emptyDraft {
+					return m, m.sendActiveOption()
+				}
+			case "esc":
+				if emptyDraft && !m.busy && !m.sel.active {
+					m.dismissActiveOptions()
+					return m, nil
+				}
 			}
 		}
 		switch msg.String() {
@@ -1715,7 +1773,9 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if m.busy {
 				// Queue like mainstream CLIs: sends automatically
-				// when the current reply finishes.
+				// when the current reply finishes. Queueing a real
+				// message answers any pending option prompt.
+				m.expireActiveOptions()
 				m.queue = append(m.queue, text)
 				m.lines = append(m.lines, toolStyle.Render(
 					fmt.Sprintf("（已排入佇列 #%d）%s", len(m.queue), firstLine(text))))
@@ -1758,9 +1818,9 @@ func (m tuiModel) completionMenu() string {
 	start := m.compVisibleStart()
 	for i := start; i < start+visible && i < len(m.comp.Items); i++ {
 		item := m.comp.Items[i]
-		line := "  " + item.Label
+		line := "  " + sanitizeDisplayText(item.Label)
 		if item.Desc != "" {
-			line += "  —  " + item.Desc
+			line += "  —  " + sanitizeDisplayText(item.Desc)
 		}
 		if i == m.comp.Idx {
 			line = selectedStyle.Render("› " + strings.TrimPrefix(line, "  "))
@@ -1778,6 +1838,9 @@ func (m tuiModel) View() string {
 		return "loading..."
 	}
 	header := headerLines(m.sess, m.sessReady, m.hc, m.width)
+	for i := range header {
+		header[i] = sanitizeDisplayText(header[i])
+	}
 	body := renderWithScrollbar(
 		applySelectionHighlight(m.view.View(), m.sel, m.view.YOffset, m.view.Width),
 		m.view.Width, m.view.Height,
@@ -1810,7 +1873,7 @@ func (m tuiModel) View() string {
 	if m.histSearch {
 		match := "（無符合）"
 		if m.histMatch >= 0 && m.histMatch < len(m.history) {
-			match = firstLine(m.history[m.histMatch])
+			match = sanitizeDisplayText(firstLine(m.history[m.histMatch]))
 		}
 		status = fmt.Sprintf("歷史搜尋: %s → %s（↑↓/Ctrl+R 找 · PgUp/PgDn 跳 · Enter 選取 · Esc 取消）", m.histQuery, match)
 	}
@@ -1834,6 +1897,9 @@ func (m tuiModel) View() string {
 	if menu := m.completionMenu(); menu != "" {
 		parts = append(parts, menu)
 	}
+	if menu := m.optionMenu(); menu != "" {
+		parts = append(parts, menu)
+	}
 	parts = append(parts, strings.Repeat("─", max(m.width, 1)))
 	// Committed multiline-draft lines show above the input, capped
 	// at draftVisibleLines rows (layout() reserves exactly these).
@@ -1855,7 +1921,7 @@ func (m tuiModel) View() string {
 	inputLine := strings.Split(m.input.View(), "\n")[0]
 	parts = append(parts,
 		truncateLine(m.promptGlyph()+inputLine, m.width),
-		truncateLine(statusStyle.Render("  "+status+" · ? 快捷鍵 · / 指令 · @ 檔案 · 拖曳選字 · Esc 中斷 · Ctrl+C 複製/離開"), m.width),
+		truncateLine(statusStyle.Render("  "+sanitizeDisplayText(status)+" · ? 快捷鍵 · / 指令 · @ 檔案 · 拖曳選字 · Esc 中斷 · Ctrl+C 複製/離開"), m.width),
 	)
 	return fitFrame(parts, m.width, m.height)
 }

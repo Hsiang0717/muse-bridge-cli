@@ -300,18 +300,18 @@ func cmdSend(args []string) int {
 		fmt.Fprintln(os.Stderr, "session:", sess.label())
 	}
 	reply, err := s.SendStreamIn(sessionID, text, func(partial string) {
-		fmt.Fprintf(os.Stderr, "\r%s", lastLine(partial))
+		fmt.Fprintf(os.Stderr, "\r%s", lastLine(sanitizeStreamingText(partial)))
 	}, nil)
 	fmt.Fprintln(os.Stderr)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		if reply != "" {
-			fmt.Println(reply)
+			fmt.Println(sanitizeDisplayText(reply))
 		}
 		return 1
 	}
 	if wait > 0 {
-		fmt.Println(reply)
+		fmt.Println(sanitizeDisplayText(reply))
 	} else {
 		fmt.Println("sent (fire-and-forget)")
 	}
@@ -685,9 +685,12 @@ func runTerminal(in io.Reader, out io.Writer, s terminalSender) {
 		var b strings.Builder
 		b.WriteString("<<<MUSE-REPLY-BEGIN>>>\n")
 		if err != nil {
-			b.WriteString("error: " + err.Error() + "\n")
+			b.WriteString("error: " + sanitizeDisplayText(err.Error()) + "\n")
 		} else {
-			b.WriteString(reply + "\n")
+			// Sanitized body: widget tokens / internal markers
+			// never leak to other agents, and a marker inside
+			// the reply cannot break the REPLY framing.
+			b.WriteString(sanitizeDisplayText(reply) + "\n")
 		}
 		b.WriteString("<<<MUSE-REPLY-END>>>\n<<<MUSE-READY>>>\n")
 		print(b.String())

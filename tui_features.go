@@ -78,10 +78,12 @@ func transcriptText(lines []string, project, sessionLabel string) string {
 	fmt.Fprintf(&b, "# Muse 對話匯出\n\n- 專案: %s\n- Session: %s\n- 匯出時間: %s\n\n",
 		project, sessionLabel, time.Now().Format("2006-01-02 15:04:05"))
 	for _, l := range lines {
-		// Never export the injected AGENTS.md block, even if an
-		// older render left it in the transcript lines; keep the
-		// one-line indicator instead.
-		clean, agentsFiles := stripAgentsBlockInfo(stripANSI(l))
+		// Central sanitizer: never export internal markers
+		// (AGENTS.md block, widget tokens, protocol framing),
+		// even if an older render left them in the lines; keep
+		// the one-line indicators instead.
+		clean, info := sanitizeDisplay(stripANSI(l), nil)
+		agentsFiles := info.agentsFiles
 		if agentsFiles > 0 && !strings.Contains(clean, "[AGENTS.md 已載入:") {
 			indicator := agentsLoadedIndicator(agentsFiles)
 			if clean == "" {

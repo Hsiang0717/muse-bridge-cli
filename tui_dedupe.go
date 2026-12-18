@@ -21,7 +21,9 @@ import (
 // markdown markers, punctuation, whitespace, and any legacy
 // [project: ...] / [via hc] prefixes do not defeat echo matching.
 func normalizeForDedupe(text string) string {
-	text, _ = stripMessageMarkers(text)
+	// Same cleaned text the user sees, so a raw history echo
+	// (widget token, markers) matches the rendered summary.
+	text = sanitizeDisplayText(text)
 	var b strings.Builder
 	for _, r := range strings.ToLower(text) {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
@@ -119,13 +121,17 @@ func (m *tuiModel) replacePartial(msg syncMessage) bool {
 		m.pendingPartial = nil
 		return false
 	}
-	block := []string{museStyle.Render("Muse"), m.renderMarkdown(msg.Text), ""}
+	clean := sanitizeDisplayText(msg.Text)
+	block := []string{museStyle.Render("Muse"), m.renderMarkdown(clean), ""}
+	for _, w := range msg.Widgets {
+		block = append(block[:len(block)-1], statusStyle.Render(widgetSummary(w)), "")
+	}
 	out := make([]string, 0, len(m.lines)-p.count+len(block))
 	out = append(out, m.lines[:p.start]...)
 	out = append(out, block...)
 	out = append(out, m.lines[p.start+p.count:]...)
 	m.lines = out
 	m.pendingPartial = nil
-	m.lastReply = msg.Text
+	m.lastReply = clean
 	return true
 }
