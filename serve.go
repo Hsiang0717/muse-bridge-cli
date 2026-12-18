@@ -271,7 +271,9 @@ func startFileMCP(rootDir string) (*fileMCPInfo, error) {
 	go srv.Serve(ln)
 	setFileMCPState(fileMCPState{Attempted: true, Running: true, Root: abs})
 
-	if out, err := exec.Command("tailscale", "serve", "--bg", "8765").CombinedOutput(); err == nil {
+	tsCmd := exec.Command("tailscale", "serve", "--bg", "8765")
+	hideCmdWindow(tsCmd)
+	if out, err := tsCmd.CombinedOutput(); err == nil {
 		if m := regexp.MustCompile(`https://[^\s]+`).FindString(string(out)); m != "" {
 			info.ServeURL = m
 		}
@@ -682,6 +684,7 @@ func callTool(name string, args map[string]any) (string, error) {
 			timeout = time.Duration(v) * time.Second
 		}
 		cmd := exec.Command("hc", argv...)
+		hideCmdWindow(cmd)
 		cmd.Dir = root
 		// Source tag: with HC_TERMINAL_ID set, hc wraps sends in
 		// <hc from="tXX muse"> instead of looking like user input.
@@ -720,6 +723,7 @@ func runShellInDir(dir, command string, timeout time.Duration) (string, error) {
 	} else {
 		cmd = exec.Command("sh", "-c", command)
 	}
+	hideCmdWindow(cmd)
 	cmd.Dir = dir
 	return runCmd(cmd, timeout)
 }

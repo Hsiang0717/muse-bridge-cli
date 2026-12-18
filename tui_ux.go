@@ -511,7 +511,9 @@ func detectHCStatus() hcStatus {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, path, "ls").Output()
+	cmd := exec.CommandContext(ctx, path, "ls")
+	hideCmdWindow(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		return hcStatus{Checked: true, Available: true, Err: err.Error()}
 	}

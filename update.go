@@ -40,7 +40,9 @@ type versionRunner func(exePath string) (string, error)
 func runExeVersion(exePath string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, exePath, "version").CombinedOutput()
+	cmd := exec.CommandContext(ctx, exePath, "version")
+	hideCmdWindow(cmd)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("%s version 執行失敗: %v（%s）",
 			filepath.Base(exePath), err, strings.TrimSpace(string(out)))
@@ -283,6 +285,7 @@ func runHC(args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "hc", args...)
+	hideCmdWindow(cmd)
 	// Strip HC_TERMINAL_ID so restarted top-level terminals (e.g.
 	// `muse`) do not appear nested under the caller agent in Herdr.
 	cmd.Env = envWithout(os.Environ(), "HC_TERMINAL_ID")

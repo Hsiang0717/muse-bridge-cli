@@ -12,3 +12,5 @@ func configureDetachedCmd(cmd *exec.Cmd) {
 		Setsid: true,
 	}
 }
+
+func hideCmdWindow(cmd *exec.Cmd) {}

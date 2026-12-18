@@ -148,6 +148,7 @@ func shellCmd(command, dir string) tea.Cmd {
 		} else {
 			c = exec.CommandContext(ctx, "sh", "-c", command)
 		}
+		hideCmdWindow(c)
 		c.Dir = dir
 		out, err := c.CombinedOutput()
 		text := strings.TrimRight(string(out), "\r\n")
