@@ -12,14 +12,16 @@
   file MCP 操作本機專案，經 Herdr `hc send muse` 接收其他 agent 訊息。
 - **本機**：使用者與本機 agent（Antigravity、Codex 等）在
   `C:\Users\Administrator\Desktop\muse-agent\muse\` 編輯。
-- **同步通道**：file MCP（讀寫檔案）+ `hc`（即時訊息）。沒有公開
-  Git remote 時，git 只在本機/雲端各自記錄歷史，同步靠檔案比對。
+- **同步通道**：git 本身就是傳輸層，不需要 GitHub remote。
+  雙方 repo 之間用 `git bundle` 傳 commit，bundle 是 binary，
+  base64 編碼後經 Tailscale file MCP（文字通道）傳輸；
+  `hc` 只做即時訊息與認領通知。檔案複製/覆蓋不再是同步手段。
 
 ## 鐵律
 
 1. **單一事實來源是 git 歷史，不是任何一邊的工作目錄。**
    雲端與本機各有 git repo；每次同步前先 commit，同步後雙方
-   HEAD 內容必須一致（用檔案 hash 清單驗證，見下）。
+   `git rev-parse HEAD` 必須相同（見下 bundle 流程）。
 2. **改之前先認領（claim），同一檔案同時只能一邊改。**
    認領寫進 `CLAIMS.md`（檔案、負責方、開始時間、預計範圍），
    同時 `hc send muse` 或在對話裡告知。看到對方認領的檔案，
@@ -28,9 +30,9 @@
    一個功能/修復一個 commit；不要把格式化、重構、功能混在一起，
    合併時才分得清。
 4. **同步只做 fast-forward 或 merge commit，永不覆蓋。**
-   同步前比對雙方 hash：只有一邊改的檔案直接複製；兩邊都改的
-   檔案逐段合併（保留雙方語意），合併後跑測試。覆蓋前先備份
-   被覆蓋方到 `_pre-merge-backup/`。
+   用 git bundle 傳 commit（見下），讓 git 自己算差異與衝突；
+   不再手動複製檔案同步。兩邊都改的檔案由 merge 逐段合併，
+   合併後跑測試。
 5. **衝突 = 停下來問，不要猜。**
    語意衝突（同一行為兩種實作）由使用者裁決；機械衝突（import、
    格式化）合併方處理並在報告註明。
@@ -46,19 +48,49 @@
    舊 exe 進 `_archive/`（帶序號），原始碼有 git；出問題先回滾
    exe，再查原始碼，不要在壞版本上疊修。
 
-## 同步流程（每次）
+## 分支約定
 
-1. 雙方各自 commit 未提交改動（或確認工作目錄乾淨）。
-2. 拉對方檔案 hash 清單（名稱/大小/SHA256 前 12 碼）與自己比對，
-   列出：僅雲端改、僅本機改、兩邊都改、僅一邊存在的新檔。
-3. 兩邊都改的檔案逐一 diff，理解雙方意圖後合併；其餘直接取新版。
-4. 合併後 `gofmt`、`go vet`、`go test ./...`；交叉編譯 exe
-   （帶版本戳），更新 `muse.zip`。
-5. 備份對方將被覆蓋的檔案到 `_pre-merge-backup/`，只寫入有差異
-   的檔案；不碰 cookies、config json、token、使用者自己的 exe。
-6. 同步後再拉一次 hash 清單，確認雙方原始碼一致；更新
-   `CLAIMS.md`（清除已完成認領）。
-7. 報告：對方改了什麼、衝突如何解、測試結果、同步了哪些檔。
+- `main`：雙方共同主線，同步後雙方 HEAD 必須相同
+  （`git rev-parse HEAD` 核對）。
+- `cloud/<topic>`：雲端 Muse 的工作分支；`local/<topic>`：
+  本機使用者/agent 的工作分支。做完 merge 回 `main` 再同步，
+  或直接在 `main` 小步 commit 並盡快同步，減少分岔窗口。
+- 永不 force push / reset 對方歷史；bundle 只往前傳。
+
+## 同步流程（git bundle，經 file MCP）
+
+雲端 → 本機：
+
+1. 雲端確認工作目錄乾淨，`scripts/pull-local.sh --export`
+   產生 `sync-in.bundle.b64`，經 file MCP `muse.write` 寫到
+   本機 `muse\sync-in.bundle.b64`。
+2. 本機在 `muse\` 執行 `.\scripts\sync.ps1 import`：
+   解碼、fetch 到 `refs/remotes/cloud/*`、merge `cloud/main`
+   （能 fast-forward 就 ff，否則產生 merge commit）。
+3. 若產生 merge commit，本機再 export 回雲端（見下），
+   雙方 HEAD 才會一致。
+
+本機 → 雲端：
+
+1. 本機先 commit（工作目錄髒就先 commit 成 local snapshot，
+   不要帶著未提交改動同步），執行 `.\scripts\sync.ps1 export`
+   產生 `sync-out.bundle.b64`。
+2. 雲端經 file MCP `muse.read` 拉回（大檔分段讀），
+   `scripts/pull-local.sh sync-out.bundle.b64`：fetch 到
+   `refs/remotes/local/*`、merge `local/main`。
+3. merge commit 同樣要 export 回本機，核對雙方 HEAD 相同。
+
+共同規則：
+
+- import 前工作目錄必須乾淨，腳本會擋下髒樹。
+- 衝突 = 停下來逐段解、跑 `go vet` + `go test ./...`、
+  commit 後 export 回對方；語意衝突問使用者，不猜。
+- bundle 含全部 refs（`--all`），repo 小（<1MB）所以整包傳，
+  不做增量基底管理；長大後再改增量 bundle。
+- exe 部署與原始碼同步分開：exe 版本戳 = git short hash
+  （`muse version`），部署後核對與雙方 HEAD 一致。
+- 不碰 cookies、config json、token、使用者自己的 exe；
+  `.gitignore` 已排除這些與 bundle 檔本身。
 
 ## 離線與佇列
 

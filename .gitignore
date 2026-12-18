@@ -1,3 +1,20 @@
-muse.exe
+# Binaries / build output
+*.exe
 muse
+muse.new.exe
 *.zip
+
+# Secrets / local state (never commit)
+cookies.txt
+*-token.txt
+muse-config.json
+muse-go-config.json
+muse-go-profile/
+*-audit.log
+*.log
+
+# Sync artifacts / backups
+*.bundle
+*.bundle.b64
+_archive/
+_pre-merge-backup/
