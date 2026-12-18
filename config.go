@@ -119,16 +119,33 @@ func mergeDiskConfigLocked() {
 		return
 	}
 	p := configPath()
-	info, err := os.Stat(p)
-	if err != nil || !info.ModTime().After(cfgModTime) {
-		return
-	}
 	b, err := os.ReadFile(p)
 	if err != nil {
 		return
 	}
 	var disk config
 	if err := json.Unmarshal(b, &disk); err != nil {
+		return
+	}
+	// AgentsInjected: the disk record is the shared truth and
+	// always wins, regardless of mtime. A long-running process
+	// (TUI / hc terminal / daemon) may hold a stale fingerprint
+	// or "" tombstone from before another process marked or
+	// cleared the session; letting memory win on an unrelated
+	// save clobbers the mark (next message re-injects the whole
+	// AGENTS.md block) or resurrects a cleared one (/agents
+	// reload lost). The only intentional override is the
+	// mark/clear itself, applied after this merge by
+	// saveConfigLockedWithAgents.
+	if disk.AgentsInjected != nil {
+		merged := make(map[string]string, len(disk.AgentsInjected))
+		for k, v := range disk.AgentsInjected {
+			merged[k] = v
+		}
+		cfgVal.AgentsInjected = merged
+	}
+	info, err := os.Stat(p)
+	if err != nil || !info.ModTime().After(cfgModTime) {
 		return
 	}
 	if cfgVal.HerdrSessionID == "" && disk.HerdrSessionID != "" {
@@ -140,14 +157,6 @@ func mergeDiskConfigLocked() {
 	}
 	if disk.MessagePrefix {
 		cfgVal.MessagePrefix = true
-	}
-	for k, v := range disk.AgentsInjected {
-		if cfgVal.AgentsInjected == nil {
-			cfgVal.AgentsInjected = map[string]string{}
-		}
-		if _, ok := cfgVal.AgentsInjected[k]; !ok {
-			cfgVal.AgentsInjected[k] = v
-		}
 	}
 	defer unifyLegacyHerdrSession(cfgVal)
 	known := map[string]int{}
@@ -167,11 +176,25 @@ func mergeDiskConfigLocked() {
 	}
 }
 
-func saveConfigLocked() {
+func saveConfigLocked() { saveConfigLockedWithAgents(nil) }
+
+// saveConfigLockedWithAgents saves after merging the disk config,
+// then applies agentsOverride: the one intentional AgentsInjected
+// change (mark/clear) that must win over the disk record merged
+// in. Plain saves pass nil and preserve the disk record as-is.
+func saveConfigLockedWithAgents(agentsOverride map[string]string) {
 	if cfgVal == nil {
 		return
 	}
 	mergeDiskConfigLocked()
+	if len(agentsOverride) > 0 {
+		if cfgVal.AgentsInjected == nil {
+			cfgVal.AgentsInjected = map[string]string{}
+		}
+		for k, v := range agentsOverride {
+			cfgVal.AgentsInjected[k] = v
+		}
+	}
 	b, err := json.MarshalIndent(cfgVal, "", "  ")
 	if err != nil {
 		return

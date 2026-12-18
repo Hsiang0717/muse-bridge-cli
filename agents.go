@@ -331,15 +331,14 @@ func markAgentsInjected(sessionID, fingerprint string) {
 	loadConfig()
 	cfgMu.Lock()
 	defer cfgMu.Unlock()
-	mergeDiskConfigLocked()
-	if cfgVal.AgentsInjected == nil {
-		cfgVal.AgentsInjected = map[string]string{}
-	}
 	// Store "" as an explicit tombstone on clear (/agents reload):
-	// deleting the key would let mergeDiskConfigLocked resurrect
-	// the disk value on the very save that clears it.
-	cfgVal.AgentsInjected[agentsSessionKey(sessionID)] = fingerprint
-	saveConfigLocked()
+	// deleting the key would let a stale process resurrect the
+	// disk value. The override is applied after the disk merge
+	// inside the save, so this intentional change wins while
+	// every other session's disk record is preserved as-is.
+	saveConfigLockedWithAgents(map[string]string{
+		agentsSessionKey(sessionID): fingerprint,
+	})
 }
 
 // clearAgentsInjected forces re-injection on the next message in

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func writeAgentsFile(t *testing.T, path, content string) {
@@ -166,6 +168,100 @@ func TestSendStreamInInjectsAgentsOnce(t *testing.T) {
 	}
 	if injected != 1 {
 		t.Fatalf("injected %d times in 3 sends, want 1", injected)
+	}
+}
+
+// Multi-process interleaving: TUI, hc terminal and the file MCP
+// daemon each cache muse-config.json in memory. When one process
+// marks a session injected, another long-running process holding a
+// stale AgentsInjected value must not clobber that record on its
+// next unrelated config save, or the next message re-injects the
+// whole AGENTS.md block. The disk record is the shared truth.
+func TestAgentsInjectionSurvivesStaleProcessSave(t *testing.T) {
+	proj := t.TempDir()
+	writeAgentsFile(t, filepath.Join(proj, "AGENTS.md"), "standing rule")
+	sess := "test-multiproc-" + filepath.Base(proj)
+
+	oldVal, oldMod := cfgVal, cfgModTime
+	diskPath := configPath()
+	oldDisk, oldDiskErr := os.ReadFile(diskPath)
+	t.Cleanup(func() {
+		cfgVal, cfgModTime = oldVal, oldMod
+		if oldDiskErr == nil {
+			_ = os.WriteFile(diskPath, oldDisk, 0o600)
+		} else {
+			_ = os.Remove(diskPath)
+		}
+	})
+
+	// Fingerprint of the current instruction set.
+	cfgVal = &config{NodeID: "test", Current: proj}
+	cfgModTime = time.Time{}
+	_ = os.Remove(diskPath)
+	_, fp := agentsInjection(sess, proj, "", "hello")
+	if fp == "" {
+		t.Fatal("expected fingerprint for first injection")
+	}
+
+	writeDisk := func(m map[string]string) {
+		t.Helper()
+		b, err := json.Marshal(config{NodeID: "test", Current: proj, AgentsInjected: m})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(diskPath, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// staleSave simulates another process whose in-memory config
+	// predates the disk record, doing an unrelated save.
+	staleSave := func(mem map[string]string, mod time.Time) {
+		t.Helper()
+		cfgVal = &config{NodeID: "test", Current: proj, AgentsInjected: mem}
+		cfgModTime = mod
+		cfgMu.Lock()
+		saveConfigLocked()
+		cfgMu.Unlock()
+	}
+
+	// Process A marked the session injected; process B still holds
+	// the "" tombstone from before and saves for another reason.
+	writeDisk(map[string]string{sess: fp})
+	staleSave(map[string]string{sess: ""}, time.Time{})
+	if got := agentsInjectedFingerprint(sess); got != fp {
+		t.Fatalf("stale tombstone save clobbered fingerprint: got %q want %q", got, fp)
+	}
+	if block, _ := agentsInjection(sess, proj, "", "again"); block != "" {
+		t.Fatal("second message re-injected after stale process save")
+	}
+
+	// Same, but B's last-seen mtime is not older than the disk
+	// write (same-tick timestamp): the merge must not be skipped.
+	writeDisk(map[string]string{sess: fp})
+	staleSave(map[string]string{sess: "stale-fp"}, time.Now().Add(time.Hour))
+	if got := agentsInjectedFingerprint(sess); got != fp {
+		t.Fatalf("stale save with fresh mtime clobbered fingerprint: got %q want %q", got, fp)
+	}
+
+	// /agents reload in process B writes the "" tombstone; process
+	// A holding the old fingerprint must not resurrect it.
+	writeDisk(map[string]string{sess: ""})
+	staleSave(map[string]string{sess: fp}, time.Time{})
+	if got := agentsInjectedFingerprint(sess); got != "" {
+		t.Fatalf("stale save resurrected cleared fingerprint: got %q want \"\"", got)
+	}
+	if block, _ := agentsInjection(sess, proj, "", "again"); block == "" {
+		t.Fatal("reload clear lost: next message should re-inject")
+	}
+
+	// Marking after a clear still persists (the mark itself is the
+	// one intentional override of the disk record).
+	markAgentsInjected(sess, fp)
+	if got := agentsInjectedFingerprint(sess); got != fp {
+		t.Fatalf("mark after clear did not persist: got %q want %q", got, fp)
+	}
+	if block, _ := agentsInjection(sess, proj, "", "again"); block != "" {
+		t.Fatal("message after mark re-injected")
 	}
 }
 
