@@ -216,19 +216,12 @@ func (m tuiModel) optionMenu() string {
 	visible := m.optionVisibleCount()
 	start := m.optionVisibleStart()
 	for i := start; i < start+visible && i < len(p.options); i++ {
-		label := sanitizeDisplayText(p.options[i])
-		line := "  " + label
-		if i == p.idx {
-			line = selectedStyle.Render("› " + label)
-		} else {
-			line = statusStyle.Render(line)
-		}
-		b.WriteString(truncateLine(line, m.width) + "\n")
+		b.WriteString(renderOptionRow(i, p.options[i], i == p.idx, m.width) + "\n")
 	}
 	hint := "選項：↑↓ 選擇 · Enter 送出 · Esc 忽略 · 或直接打字回覆"
 	if len(p.options) > visible {
 		hint = fmt.Sprintf("選項 %d/%d：↑↓ 選擇 · Enter 送出 · Esc 忽略 · 或直接打字回覆", p.idx+1, len(p.options))
 	}
-	b.WriteString(truncateLine(statusStyle.Render("  "+hint), m.width))
+	b.WriteString(truncateLine(subtleStyle.Render("  "+hint), m.width))
 	return b.String()
 }

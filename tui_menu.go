@@ -167,12 +167,10 @@ func detectArgMenu(input string, cursor int, files []projectFile, skills []agent
 			})
 		}
 	case "theme":
-		for i, name := range []string{"dark", "light"} {
-			desc := "深色主題"
-			if name == "light" {
-				desc = "淺色主題"
-			}
-			if name == glamourStyle {
+		for i, name := range tuiThemeOrder {
+			p := tuiThemes[name]
+			desc := p.Desc
+			if name == currentThemeName {
 				desc += "（目前）"
 				preselect = i
 			}

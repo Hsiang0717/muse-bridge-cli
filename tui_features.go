@@ -19,7 +19,6 @@ import (
 	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 )
 
 // --- theme ---
@@ -27,30 +26,11 @@ import (
 var glamourStyle = "dark"
 
 func applyTheme(name string) bool {
-	switch name {
-	case "dark":
-		glamourStyle = "dark"
-		titleStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("63"))
-		userStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("42"))
-		museStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("63"))
-		toolStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
-		statusStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
-		selectedStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("42"))
-		shellPromptStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("208"))
-	case "light":
-		glamourStyle = "light"
-		titleStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("25"))
-		userStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("28"))
-		museStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("25"))
-		toolStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("130"))
-		statusStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
-		selectedStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("28"))
-		shellPromptStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("166"))
-	default:
+	p, ok := tuiThemes[strings.ToLower(strings.TrimSpace(name))]
+	if !ok {
 		return false
 	}
-	boxStyle = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).
-		BorderForeground(toolStyle.GetForeground()).Padding(0, 1)
+	applyThemeStyles(p)
 	return true
 }
 
