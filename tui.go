@@ -171,6 +171,11 @@ type tuiModel struct {
 	// Herdr OSC 7501 status (herdr_status.go)
 	herdrState string // last reported state
 	herdrErr   bool   // last reply errored
+
+	// live activity display (tui_activity.go)
+	busySince    time.Time
+	activityTick int
+	auditEntries []auditEntry
 }
 
 func initialTUIModel(sender *gatewaySender) tuiModel {
@@ -599,6 +604,7 @@ func (m *tuiModel) submitTextDisplay(display, text string) tea.Cmd {
 	}
 	m.lines = append(m.lines, "")
 	m.busy = true
+	m.busySince = time.Now()
 	m.herdrErr = false
 	m.gen++
 	gen := m.gen
@@ -627,7 +633,7 @@ func (m *tuiModel) submitTextDisplay(display, text string) tea.Cmd {
 			prog.Send(replyMsg{gen: gen, text: reply, err: err})
 		}
 	}()
-	return nil
+	return activityTickCmd()
 }
 
 func (m *tuiModel) slash(text string) tea.Cmd {
@@ -1018,7 +1024,7 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tickMsg:
-		cmds := []tea.Cmd{tickCmd(), pollApprovalsCmd(m.sender)}
+		cmds := []tea.Cmd{tickCmd(), pollApprovalsCmd(m.sender), auditCmd()}
 		if m.noticeTicks > 0 {
 			m.noticeTicks--
 			if m.noticeTicks == 0 {
@@ -1042,6 +1048,15 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, syncCmd(m.sender, m.sess.ID))
 		}
 		return m, tea.Batch(cmds...)
+	case activityTickMsg:
+		m.activityTick++
+		if m.busy {
+			return m, activityTickCmd()
+		}
+		return m, nil
+	case auditMsg:
+		m.auditEntries = msg.entries
+		return m, nil
 	case sessionMsg:
 		if msg.err != nil && msg.action != "init" {
 			m.lines = append(m.lines, toolStyle.Render("session 操作失敗: "+msg.err.Error()))
@@ -1781,16 +1796,16 @@ func (m tuiModel) View() string {
 		}
 		body = strings.Join(shown, "\n")
 	}
-	status := "ready"
-	switch {
-	case m.pickerOpen:
+	label := activityLabel(m.busy, m.stream, m.tools, len(m.pending), m.sessReady,
+		recentAuditLabel(m.auditEntries, time.Now(), 30*time.Second))
+	status := activityLine(m.busy, label, time.Since(m.busySince), m.activityTick, len(m.queue))
+	if m.pickerOpen {
 		status = "核准請求待決定（Esc 關閉、F2 重開）"
-	case len(m.pending) > 0:
+	} else if len(m.pending) > 0 {
 		status = fmt.Sprintf("%d 個核准請求待處理，按 F2 開啟", len(m.pending))
-	case m.busy:
-		status = "Muse 回覆中…"
-	case !m.sessReady:
-		status = "連接 session 中…"
+	}
+	if agents := agentsSummary(m.hc.Agents); agents != "" {
+		status += " · " + agents
 	}
 	if m.histSearch {
 		match := "（無符合）"
@@ -1798,9 +1813,6 @@ func (m tuiModel) View() string {
 			match = firstLine(m.history[m.histMatch])
 		}
 		status = fmt.Sprintf("歷史搜尋: %s → %s（↑↓/Ctrl+R 找 · PgUp/PgDn 跳 · Enter 選取 · Esc 取消）", m.histQuery, match)
-	}
-	if q := queueNotice(m.queue); q != "" {
-		status = q + " · " + status
 	}
 	if len(m.multiLines) > 0 {
 		status = fmt.Sprintf("多行草稿 %d 行 · ", len(m.multiLines)) + status

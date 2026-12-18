@@ -387,6 +387,7 @@ type hcStatus struct {
 	State     string
 	Status    string
 	Err       string
+	Agents    []hcAgent // all terminals, for activity display
 }
 
 func (h hcStatus) text(detailed bool) string {
@@ -437,6 +438,23 @@ func parseHCList(out []byte) (hcStatus, error) {
 	case []any:
 		terms = v
 	}
+	// Collect every terminal first: the muse search below may
+	// return early on a live muse terminal.
+	for _, item := range terms {
+		if mm, ok := item.(map[string]any); ok {
+			name := strField(mm, "name")
+			if name == "" {
+				name = strField(mm, "address")
+			}
+			status := strField(mm, "status")
+			if status == "" {
+				status = strField(mm, "state")
+			}
+			if name != "" {
+				st.Agents = append(st.Agents, hcAgent{Name: name, Status: status})
+			}
+		}
+	}
 	var fallback *hcStatus
 	for _, item := range terms {
 		m, ok := item.(map[string]any)
@@ -462,7 +480,7 @@ func parseHCList(out []byte) (hcStatus, error) {
 			continue
 		}
 		cand := hcStatus{
-			Checked: true, Available: true, Found: true,
+			Checked: true, Available: true, Found: true, Agents: st.Agents,
 			Name: name, Address: strField(m, "address"),
 			State: strField(m, "state"), Status: strField(m, "status"),
 		}

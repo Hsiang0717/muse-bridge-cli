@@ -292,7 +292,7 @@ func handleMCP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		text, err := callTool(p.Name, p.Arguments)
-		audit(p.Name, err)
+		audit(p.Name+" "+auditTarget(p.Arguments), err)
 		if err != nil {
 			writeResult(w, req.ID, map[string]any{
 				"content": []any{map[string]any{"type": "text", "text": "error: " + err.Error()}},
@@ -351,6 +351,39 @@ func handleAdminRoot(w http.ResponseWriter, r *http.Request) {
 	setServeRoot(abs)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "root": abs})
+}
+
+// auditTarget is a short, single-line summary of a tool call's
+// target for the audit log / TUI activity feed. Never includes
+// file contents or message bodies.
+func auditTarget(args map[string]any) string {
+	for _, key := range []string{"path", "command", "args"} {
+		v, ok := args[key]
+		if !ok {
+			continue
+		}
+		var text string
+		switch t := v.(type) {
+		case string:
+			text = t
+		case []any:
+			parts := make([]string, 0, len(t))
+			for _, e := range t {
+				if s, ok := e.(string); ok {
+					parts = append(parts, s)
+				}
+			}
+			text = strings.Join(parts, " ")
+		}
+		text = strings.Join(strings.Fields(text), " ")
+		if len(text) > 80 {
+			text = text[:80] + "…"
+		}
+		if text != "" {
+			return text
+		}
+	}
+	return ""
 }
 
 func audit(tool string, err error) {

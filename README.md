@@ -167,3 +167,4 @@ Herdr terminal（`hc`）協定不變，skills 是 TUI/CLI 功能。
 - 輸入框空白時按 `!` 進入本機指令模式：提示符號由 `>` 變橘色 `!`，輸入指令（如 `git status`）Enter 在專案目錄執行，輸出顯示在對話區，執行後回到一般模式；Esc 或刪掉 `!`（空指令時 Backspace）離開。
 - `/export [路徑]` 匯出對話 Markdown；`/copy` 複製上一則回覆；`/theme dark|light`；`/bell` 回覆完成鈴聲。
 - 與成熟 CLI 的功能對照、待做與不適用項目見 `docs/tui-feature-gap.md`。
+- 即時工作狀態：底部狀態列顯示 Muse 正在做什麼（思考中／串流回覆／讀取・修改檔案／執行指令／等待核准），含 spinner 與已用時間、佇列數，以及各 hc agent 狀態（idle/working/blocked）。活動證據來自 file MCP audit log（`muse-audit.log`，只記工具與目標路徑/指令，不記內容）。
