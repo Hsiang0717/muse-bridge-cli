@@ -75,6 +75,7 @@ func agentsCandidates(dir, source string) []struct{ Path, Source string } {
 		add(filepath.Join(dir, ".claude", "CLAUDE.md"))
 	}
 	add(filepath.Join(dir, "CLAUDE.local.md"))
+	add(filepath.Join(dir, "MUSE.md"))
 	return out
 }
 
@@ -103,6 +104,8 @@ func discoverAgentsFiles(project, home string, mentionPaths []string) []agentsFi
 			cands = append(cands, struct{ Path, Source string }{
 				filepath.Join(home, ".muse", "AGENTS.md"), "全域"})
 		}
+		cands = append(cands, struct{ Path, Source string }{
+			filepath.Join(home, ".muse", "MUSE.md"), "全域（Muse）"})
 	}
 	if project != "" {
 		cands = append(cands, agentsCandidates(project, "專案")...)

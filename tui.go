@@ -69,7 +69,7 @@ func initialTUIModel(sender *gatewaySender) tuiModel {
 	}
 	m.lines = welcomeLines(m.sess, false, m.hc)
 	m.updateBanner = updateBannerText(buildVersion, diskVersion(exeDir()))
-	if st, ok := consumeRestartState(exeDir(), 5*time.Minute); ok {
+	if st, ok := consumeRestartState(museHomeDir(), 5*time.Minute); ok {
 		if st.Input != "" {
 			m.input.SetValue(st.Input)
 			m.input.CursorEnd()

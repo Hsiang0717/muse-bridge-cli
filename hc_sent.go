@@ -39,7 +39,7 @@ func hcSentPath() string {
 	if hcSentPathOverride != "" {
 		return hcSentPathOverride
 	}
-	return filepath.Join(exeDir(), "muse-hc-sent.jsonl")
+	return filepath.Join(ensureMuseHomeDir(), "muse-hc-sent.jsonl")
 }
 
 var hcSentMu sync.Mutex

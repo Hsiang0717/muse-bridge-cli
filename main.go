@@ -46,24 +46,29 @@ func exeDir() string {
 	return filepath.Dir(exe)
 }
 
+// museHomeDir returns ~/.muse (or $MUSE_HOME when set) where Muse stores
+// its config, credentials, token, logs, browser profile, and MUSE.md.
+func museHomeDir() string {
+	if p := strings.TrimSpace(os.Getenv("MUSE_HOME")); p != "" {
+		return filepath.Clean(p)
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".muse")
+	}
+	return exeDir()
+}
+
+func ensureMuseHomeDir() string {
+	dir := museHomeDir()
+	_ = os.MkdirAll(dir, 0o700)
+	return dir
+}
+
 func cookiesPath() string {
 	if p := os.Getenv("MUSE_COOKIES"); p != "" {
 		return p
 	}
-	if p := os.Getenv("MUSE_GO_COOKIES"); p != "" {
-		return p
-	}
-	local := filepath.Join(exeDir(), "cookies.txt")
-	if _, err := os.Stat(local); err == nil {
-		return local
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		legacy := filepath.Join(home, ".config", "muse-cli", "cookies.txt")
-		if _, err := os.Stat(legacy); err == nil {
-			return legacy
-		}
-	}
-	return local
+	return filepath.Join(museHomeDir(), "cookies.txt")
 }
 
 func loadCookiesOrErr() (string, error) {

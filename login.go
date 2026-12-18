@@ -308,7 +308,7 @@ func browserLogin(browserFlag string, timeout time.Duration) error {
 	if err != nil {
 		return err
 	}
-	profileDir := filepath.Join(exeDir(), "muse-go-profile")
+	profileDir := filepath.Join(ensureMuseHomeDir(), "browser-profile")
 	if err := os.MkdirAll(profileDir, 0o700); err != nil {
 		return err
 	}
@@ -335,7 +335,7 @@ func browserLogin(browserFlag string, timeout time.Duration) error {
 		// Leave the browser open so the user can see where it got stuck.
 		return fmt.Errorf("%w\n瀏覽器視窗保留著；完成登入後再跑一次 muse login", err)
 	}
-	cookiesFile := filepath.Join(exeDir(), "cookies.txt")
+	cookiesFile := filepath.Join(ensureMuseHomeDir(), "cookies.txt")
 	if err := os.WriteFile(cookiesFile, []byte(header+"\n"), 0o600); err != nil {
 		return err
 	}

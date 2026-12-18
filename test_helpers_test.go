@@ -11,7 +11,9 @@ import (
 // on t.Cleanup.
 func withTempConfig(t *testing.T, dir string) {
 	t.Helper()
-	prevPath := setConfigPathOverride(filepath.Join(t.TempDir(), "muse-config.json"))
+	museHome := t.TempDir()
+	t.Setenv("MUSE_HOME", museHome)
+	prevPath := setConfigPathOverride(filepath.Join(museHome, "muse-config.json"))
 	cfgMu.Lock()
 	oldVal, oldMod := cfgVal, cfgModTime
 	cfgVal = &config{NodeID: "test", Current: dir}

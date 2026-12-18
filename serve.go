@@ -156,26 +156,17 @@ func syncServeRootTo(baseURL, tok, path string) {
 }
 
 func readExistingToken() string {
-	dir := exeDir()
-	for _, name := range []string{"muse-token.txt", "muse-agent-token.txt"} {
-		if b, err := os.ReadFile(filepath.Join(dir, name)); err == nil {
-			if tok := strings.TrimSpace(string(b)); len(tok) >= 16 {
-				return tok
-			}
+	if b, err := os.ReadFile(filepath.Join(museHomeDir(), "muse-token.txt")); err == nil {
+		if tok := strings.TrimSpace(string(b)); len(tok) >= 16 {
+			return tok
 		}
 	}
 	return ""
 }
 
 func ensureServeToken() (tokPath, tok string, err error) {
-	dir := exeDir()
-	legacy := filepath.Join(dir, "muse-agent-token.txt")
+	dir := ensureMuseHomeDir()
 	tokPath = filepath.Join(dir, "muse-token.txt")
-	if _, statErr := os.Stat(tokPath); os.IsNotExist(statErr) {
-		if _, legErr := os.Stat(legacy); legErr == nil {
-			tokPath = legacy
-		}
-	}
 	if b, readErr := os.ReadFile(tokPath); readErr == nil && len(strings.TrimSpace(string(b))) >= 16 {
 		return tokPath, strings.TrimSpace(string(b)), nil
 	}
@@ -491,7 +482,7 @@ func auditTarget(args map[string]any) string {
 func audit(tool string, err error) {
 	auditMu.Lock()
 	defer auditMu.Unlock()
-	f, e := os.OpenFile(filepath.Join(exeDir(), "muse-audit.log"),
+	f, e := os.OpenFile(filepath.Join(ensureMuseHomeDir(), "muse-audit.log"),
 		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if e != nil {
 		return

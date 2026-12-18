@@ -231,8 +231,8 @@ func loadCustomCommands(projectDir string) []customCommand {
 	if projectDir != "" {
 		dirs = append(dirs, filepath.Join(projectDir, ".muse", "commands"))
 	}
-	if ed := exeDir(); ed != "" {
-		dirs = append(dirs, filepath.Join(ed, "commands"))
+	if hd := museHomeDir(); hd != "" {
+		dirs = append(dirs, filepath.Join(hd, "commands"))
 	}
 	seen := map[string]bool{}
 	var out []customCommand

@@ -186,7 +186,7 @@ type auditMsg struct {
 
 func auditCmd() tea.Cmd {
 	return func() tea.Msg {
-		return auditMsg{entries: readAuditTail(exeDir(), 5), diffs: readDiffTail(exeDir(), 5)}
+		return auditMsg{entries: readAuditTail(museHomeDir(), 5), diffs: readDiffTail(museHomeDir(), 5)}
 	}
 }
 

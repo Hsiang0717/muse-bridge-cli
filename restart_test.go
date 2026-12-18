@@ -57,8 +57,8 @@ func TestRestartStateExpiredIgnored(t *testing.T) {
 func TestTUISlashRestartSavesDraftAndRequestsQuit(t *testing.T) {
 	dir := t.TempDir()
 	withTempConfig(t, dir)
-	// Clean up any leftover state beside exeDir.
-	t.Cleanup(func() { _ = os.Remove(restartStatePath(exeDir())) })
+	// Clean up any leftover state in museHomeDir.
+	t.Cleanup(func() { _ = os.Remove(restartStatePath(museHomeDir())) })
 
 	m := initialTUIModel(&gatewaySender{})
 	m.sess = session{ID: "sub-1", Title: "reviewer", IsThread: true}

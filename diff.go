@@ -148,7 +148,7 @@ func recordDiff(path, oldText, newText string) {
 	}
 	auditMu.Lock()
 	defer auditMu.Unlock()
-	f, err := os.OpenFile(filepath.Join(exeDir(), diffLogName),
+	f, err := os.OpenFile(filepath.Join(ensureMuseHomeDir(), diffLogName),
 		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return

@@ -302,6 +302,34 @@ func TestStripAgentsBlock(t *testing.T) {
 	}
 }
 
+func TestDiscoverMuseMDPrecedenceAndMuseHome(t *testing.T) {
+	home := t.TempDir()
+	proj := t.TempDir()
+	writeAgentsFile(t, filepath.Join(home, ".muse", "MUSE.md"), "global muse rule")
+	writeAgentsFile(t, filepath.Join(proj, "AGENTS.md"), "project generic rule")
+	writeAgentsFile(t, filepath.Join(proj, "MUSE.md"), "project muse override")
+
+	files := discoverAgentsFiles(proj, home, nil)
+	if len(files) != 3 {
+		t.Fatalf("got %d files, want 3: %+v", len(files), files)
+	}
+	if !strings.HasSuffix(files[0].Path, filepath.Join(".muse", "MUSE.md")) {
+		t.Fatalf("files[0] = %s, want ~/.muse/MUSE.md", files[0].Path)
+	}
+	if !strings.HasSuffix(files[1].Path, "AGENTS.md") {
+		t.Fatalf("files[1] = %s, want project AGENTS.md", files[1].Path)
+	}
+	if !strings.HasSuffix(files[2].Path, "MUSE.md") || files[2].Source != "專案" {
+		t.Fatalf("files[2] = %+v, want project MUSE.md last", files[2])
+	}
+
+	customHome := t.TempDir()
+	t.Setenv("MUSE_HOME", customHome)
+	if got := museHomeDir(); got != customHome {
+		t.Fatalf("museHomeDir() = %q, want %q", got, customHome)
+	}
+}
+
 func TestRenderSyncAgentsIndicator(t *testing.T) {
 	proj := t.TempDir()
 	writeAgentsFile(t, filepath.Join(proj, "AGENTS.md"), "secret rule")

@@ -265,7 +265,7 @@ func moveFile(src, dst string) error {
 func auditUpdate(detail string) {
 	auditMu.Lock()
 	defer auditMu.Unlock()
-	f, err := os.OpenFile(filepath.Join(exeDir(), "muse-audit.log"),
+	f, err := os.OpenFile(filepath.Join(ensureMuseHomeDir(), "muse-audit.log"),
 		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return

@@ -135,7 +135,7 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 			SessionTitle: m.sess.Title,
 			HasSession:   m.sessReady,
 		}
-		_ = saveRestartState(exeDir(), st)
+		_ = saveRestartState(ensureMuseHomeDir(), st)
 		m.restartRequested = true
 		return tea.Quit
 	case "/quit", "/exit":

@@ -83,7 +83,7 @@ func configPath() string {
 	if override != "" {
 		return override
 	}
-	return filepath.Join(exeDir(), "muse-config.json")
+	return filepath.Join(museHomeDir(), "muse-config.json")
 }
 
 func setConfigPathOverride(path string) (prev string) {
@@ -102,9 +102,6 @@ func loadConfig() config {
 	}
 	cfg := config{}
 	if b, err := os.ReadFile(configPath()); err == nil {
-		json.Unmarshal(b, &cfg)
-	} else if b, err := os.ReadFile(filepath.Join(exeDir(), "muse-go-config.json")); err == nil {
-		// Migrate the go-core config (node_id / vm_id).
 		json.Unmarshal(b, &cfg)
 	}
 	if cfg.NodeID == "" {
@@ -221,6 +218,7 @@ func saveConfigLockedWithAgents(agentsOverride map[string]string) {
 	data := append(b, '\n')
 	p := configPath()
 	dir := filepath.Dir(p)
+	_ = os.MkdirAll(dir, 0o700)
 	if tmp, err := os.CreateTemp(dir, ".muse-config-*.tmp"); err == nil {
 		tmpName := tmp.Name()
 		_, werr := tmp.Write(data)
