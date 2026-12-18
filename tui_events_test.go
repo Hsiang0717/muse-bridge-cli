@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // Shapes captured live by probe-subscribe on 2026-12-18.
 func TestParseGatewayEventSessionsUpdated(t *testing.T) {
@@ -82,3 +85,158 @@ func TestSyncErrorIsNoticeNotConversation(t *testing.T) {
 }
 
 var errTest502 = &gatewayError{502, "service unavailable"}
+
+func TestParseGatewayEventChatAndTaskCompletion(t *testing.T) {
+	for _, line := range []string{
+		`{"event":"chat.done","payload":{"session_id":"s1"},"type":"event"}`,
+		`{"event":"chat.message","payload":{},"type":"event"}`,
+		`{"event":"task.status","payload":{"session_id":"s1","status":"completed"},"type":"event"}`,
+		`{"event":"task.status","payload":{"session_id":"s1","status":"failed"},"type":"event"}`,
+	} {
+		if _, ok := parseGatewayEvent([]byte(line)); !ok {
+			t.Fatalf("expected wake for %s", line)
+		}
+	}
+	for _, line := range []string{
+		`{"event":"chat.delta","payload":{"text":"hi"},"type":"event"}`,
+		`{"event":"chat.typing","payload":{},"type":"event"}`,
+		`{"event":"task.status","payload":{"status":"running"},"type":"event"}`,
+	} {
+		if _, ok := parseGatewayEvent([]byte(line)); ok {
+			t.Fatalf("should ignore chatter %s", line)
+		}
+	}
+}
+
+func TestAdaptiveReconcileIntervals(t *testing.T) {
+	now := time.Date(2026, 12, 18, 16, 40, 0, 0, time.UTC)
+
+	// Idle -> 60s
+	idle := syncReconcileState{
+		Now: now, SessReady: true,
+		LastSyncAt:     now.Add(-59 * time.Second),
+		LastActivityAt: now.Add(-2 * time.Minute),
+	}
+	if got := reconcileInterval(idle); got != syncIdleInterval {
+		t.Fatalf("idle interval = %v, want %v", got, syncIdleInterval)
+	}
+	if shouldReconcile(idle) {
+		t.Fatal("should not reconcile idle at 59s")
+	}
+	idle.LastSyncAt = now.Add(-60 * time.Second)
+	if !shouldReconcile(idle) {
+		t.Fatal("should reconcile idle at 60s")
+	}
+
+	// Warm (recent activity within 30s) -> 8s
+	warm := syncReconcileState{
+		Now: now, SessReady: true,
+		LastSyncAt:     now.Add(-8 * time.Second),
+		LastActivityAt: now.Add(-10 * time.Second),
+	}
+	if got := reconcileInterval(warm); got != syncWarmInterval {
+		t.Fatalf("warm interval = %v, want %v", got, syncWarmInterval)
+	}
+	if !shouldReconcile(warm) {
+		t.Fatal("should reconcile warm at 8s")
+	}
+
+	// PendingPartial (interrupted turn) -> 5s
+	active := syncReconcileState{
+		Now: now, SessReady: true, PendingPartial: true,
+		LastSyncAt: now.Add(-5 * time.Second),
+	}
+	if got := reconcileInterval(active); got != syncActiveInterval {
+		t.Fatalf("active interval = %v, want %v", got, syncActiveInterval)
+	}
+	if !shouldReconcile(active) {
+		t.Fatal("should reconcile pendingPartial at 5s")
+	}
+
+	// Error exponential backoff: 5s, 10s, 20s, 40s, 60s (capped)
+	wantBackoffs := []time.Duration{
+		5 * time.Second, 10 * time.Second, 20 * time.Second,
+		40 * time.Second, 60 * time.Second, 60 * time.Second,
+	}
+	for i, want := range wantBackoffs {
+		got := reconcileInterval(syncReconcileState{Now: now, SyncErrCount: i + 1})
+		if got != want {
+			t.Fatalf("errCount=%d interval = %v, want %v", i+1, got, want)
+		}
+	}
+
+	// Never reconcile while busy or already in flight.
+	busy := warm
+	busy.Busy = true
+	if shouldReconcile(busy) {
+		t.Fatal("must not reconcile while busy")
+	}
+	inFlight := warm
+	inFlight.InFlight = true
+	if shouldReconcile(inFlight) {
+		t.Fatal("must not reconcile while in-flight")
+	}
+
+	// Scheduled follow-up debounce triggers on time even if LastSyncAt is recent.
+	followUp := syncReconcileState{
+		Now: now, SessReady: true,
+		LastSyncAt: now.Add(-2 * time.Second),
+		FollowUpAt: now,
+	}
+	if !shouldReconcile(followUp) {
+		t.Fatal("follow-up debounce should fire when due")
+	}
+}
+
+func TestEventWakeZeroNewMsgsSchedulesSingleFollowUp(t *testing.T) {
+	m := initialTUIModel(&gatewaySender{})
+	m.sess = session{ID: "sess-1", Title: "muse: x"}
+	m.sessReady = true
+
+	// Event wake starts sync with syncFromEvent=true.
+	next, cmd := m.update(eventWakeMsg{ev: gatewayEvent{name: "sessions.updated", sessionID: "sess-1"}})
+	m = next.(tuiModel)
+	if cmd == nil || !m.syncFromEvent {
+		t.Fatal("event wake should start event-triggered sync")
+	}
+
+	// Sync returns 0 new messages -> schedules one follow-up check.
+	next, _ = m.update(syncMsg{sessionID: "sess-1"})
+	m = next.(tuiModel)
+	if m.syncFollowUpAt.IsZero() {
+		t.Fatal("0-msg event sync should schedule a one-shot follow-up")
+	}
+
+	// Simulate follow-up firing (non-event sync) and also returning 0 msgs:
+	// must NOT schedule another follow-up (no infinite loop).
+	m.syncFollowUpAt = time.Time{}
+	m.syncInFlight = true
+	m.syncFromEvent = false
+	next, _ = m.update(syncMsg{sessionID: "sess-1"})
+	m = next.(tuiModel)
+	if !m.syncFollowUpAt.IsZero() {
+		t.Fatal("non-event follow-up must not reschedule infinitely")
+	}
+}
+
+func TestSyncErrorIncrementsAndResetsBackoff(t *testing.T) {
+	m := initialTUIModel(&gatewaySender{})
+	m.sess = session{ID: "sess-1"}
+	m.sessReady = true
+
+	next, _ := m.update(syncMsg{sessionID: "sess-1", err: errTest502})
+	m = next.(tuiModel)
+	if m.syncErrCount != 1 {
+		t.Fatalf("syncErrCount = %d, want 1", m.syncErrCount)
+	}
+	next, _ = m.update(syncMsg{sessionID: "sess-1", err: errTest502})
+	m = next.(tuiModel)
+	if m.syncErrCount != 2 {
+		t.Fatalf("syncErrCount = %d, want 2", m.syncErrCount)
+	}
+	next, _ = m.update(syncMsg{sessionID: "sess-1"})
+	m = next.(tuiModel)
+	if m.syncErrCount != 0 {
+		t.Fatalf("syncErrCount = %d after recovery, want 0", m.syncErrCount)
+	}
+}

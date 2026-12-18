@@ -159,11 +159,17 @@ type tuiModel struct {
 	pendingPartial *partialBlock
 	pendingShell   []shellMsg
 	syncErrShown   bool
-	// event-driven sync (tui_events.go): subscribe wake-ups,
-	// coalesced so a burst of events pulls history once.
-	events       *subscribeSource
-	syncInFlight bool
-	syncPending  bool
+	// event-driven sync + state-aware adaptive reconcile (tui_events.go):
+	// subscribe wake-ups are the fast path; adaptive safety-net sync
+	// catches missed events, transient errors, and DB-commit races.
+	events         *subscribeSource
+	syncInFlight   bool
+	syncPending    bool
+	syncFromEvent  bool
+	syncErrCount   int
+	lastSyncAt     time.Time
+	lastActivityAt time.Time
+	syncFollowUpAt time.Time
 
 	// approval picker state
 	pending       []approval
@@ -675,6 +681,7 @@ func (m *tuiModel) submitTextDisplay(display, text string) tea.Cmd {
 	m.lines = append(m.lines, "")
 	m.busy = true
 	m.busySince = time.Now()
+	m.lastActivityAt = m.busySince
 	m.herdrErr = false
 	m.gen++
 	gen := m.gen
@@ -1112,8 +1119,29 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// A cloud deploy may have swapped the exe on disk.
 			m.checkUpdateBanner()
 		}
-		// No timed sync poll: sessions.updated events wake an
-		// immediate history pull (see eventWakeMsg).
+		// State-aware adaptive reconciliation: near-zero traffic while
+		// idle (60s safety net), faster during warm activity (8s) or
+		// interrupted turns (5s), exponential backoff on sync errors,
+		// plus one-shot 2s post-event debounce if an event arrived
+		// before the reply committed to history.
+		now := time.Now()
+		if shouldReconcile(syncReconcileState{
+			Now:            now,
+			SessReady:      m.sessReady,
+			Busy:           m.busy,
+			InFlight:       m.syncInFlight,
+			PendingPartial: m.pendingPartial != nil,
+			SyncErrCount:   m.syncErrCount,
+			LastSyncAt:     m.lastSyncAt,
+			LastActivityAt: m.lastActivityAt,
+			FollowUpAt:     m.syncFollowUpAt,
+		}) {
+			m.syncFollowUpAt = time.Time{}
+			m.syncInFlight = true
+			m.syncFromEvent = false
+			m.lastSyncAt = now
+			cmds = append(cmds, syncCmd(m.sender, m.sess.ID))
+		}
 		return m, tea.Batch(cmds...)
 	case activityTickMsg:
 		m.activityTick++
@@ -1151,6 +1179,9 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			shown = true
+		}
+		if shown || recentAuditLabel(msg.entries, time.Now(), 10*time.Second) != "" {
+			m.lastActivityAt = time.Now()
 		}
 		if shown {
 			m.refresh()
@@ -1227,6 +1258,11 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.maxSyncSeq = 0
 			m.pendingPartial = nil
 			m.pendingShell = nil
+			m.syncErrCount = 0
+			m.syncErrShown = false
+			m.syncFromEvent = false
+			m.syncFollowUpAt = time.Time{}
+			m.lastSyncAt = time.Now()
 			m.lines = welcomeLines(m.sess, true, m.hc)
 			m.updatePlaceholder()
 			// Show the tail of history; mark everything seen.
@@ -1262,37 +1298,59 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			msg.ev.sessionID != m.sess.ID {
 			return m, nil // activity in another session
 		}
+		now := time.Now()
+		m.lastActivityAt = now
 		if m.busy || m.syncInFlight {
 			m.syncPending = true
 			return m, nil
 		}
 		m.syncInFlight = true
+		m.syncFromEvent = true
+		m.syncFollowUpAt = time.Time{}
+		m.lastSyncAt = now
 		return m, syncCmd(m.sender, m.sess.ID)
 	case syncMsg:
+		fromEvent := m.syncFromEvent
 		m.syncInFlight = false
+		m.syncFromEvent = false
+		m.lastSyncAt = time.Now()
 		if msg.sessionID != m.sess.ID || m.busy {
 			if m.syncPending && !m.busy && m.sessReady {
 				m.syncPending = false
 				m.syncInFlight = true
+				m.syncFromEvent = true
+				m.lastSyncAt = time.Now()
 				return m, syncCmd(m.sender, m.sess.ID)
 			}
 			return m, nil // stale sync from before a switch/send
 		}
 		if msg.err != nil {
+			m.syncErrCount++
 			if !m.syncErrShown {
 				m.syncErrShown = true
-				m.setNotice("同步暫時失敗，事件重連後自動補齊")
+				m.setNotice("同步暫時失敗，將自動退避重試")
 				m.refresh()
 			}
 			return m, nil
 		}
+		m.syncErrCount = 0
 		m.syncErrShown = false
-		if m.renderSync(msg.messages) > 0 {
+		added := m.renderSync(msg.messages)
+		if added > 0 {
+			m.lastActivityAt = time.Now()
+			m.syncFollowUpAt = time.Time{}
 			m.refresh()
+		} else if fromEvent && !m.syncPending && m.syncFollowUpAt.IsZero() {
+			// Event arrived before the reply was committed to history:
+			// schedule one short follow-up check (non-repeating).
+			m.syncFollowUpAt = time.Now().Add(syncFollowUpDelay)
 		}
 		if m.syncPending {
 			m.syncPending = false
 			m.syncInFlight = true
+			m.syncFromEvent = true
+			m.syncFollowUpAt = time.Time{}
+			m.lastSyncAt = time.Now()
 			return m, syncCmd(m.sender, m.sess.ID)
 		}
 		return m, nil

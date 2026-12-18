@@ -66,8 +66,88 @@ func parseGatewayEvent(line []byte) (gatewayEvent, bool) {
 		ge.pending = parseApprovals(p, time.Now().UnixMilli())
 		ge.hasPending = true
 		return ge, true
+	case strings.HasPrefix(name, "chat."):
+		// Wake on message/completion events (main chat and threads),
+		// skipping high-frequency typing/delta chatter.
+		switch name {
+		case "chat.delta", "chat.typing", "chat.cancel":
+			return gatewayEvent{}, false
+		}
+		return ge, true
+	case name == "task.status":
+		st, _ := p["status"].(string)
+		switch strings.ToLower(st) {
+		case "done", "completed", "finished", "failed", "error", "cancelled", "canceled":
+			return ge, true
+		}
 	}
 	return gatewayEvent{}, false
+}
+
+// State-aware adaptive reconciliation constants.
+const (
+	syncWarmWindow       = 30 * time.Second
+	syncWarmInterval     = 8 * time.Second
+	syncActiveInterval   = 5 * time.Second
+	syncIdleInterval     = 60 * time.Second
+	syncFollowUpDelay    = 2 * time.Second
+	syncErrorBaseBackoff = 5 * time.Second
+	syncErrorMaxBackoff  = 60 * time.Second
+	streamIdleTimeout    = 90 * time.Second
+)
+
+// syncReconcileState captures the TUI state needed to decide whether
+// a safety-net history reconciliation should run on the current tick.
+type syncReconcileState struct {
+	Now            time.Time
+	SessReady      bool
+	Busy           bool
+	InFlight       bool
+	PendingPartial bool
+	SyncErrCount   int
+	LastSyncAt     time.Time
+	LastActivityAt time.Time
+	FollowUpAt     time.Time // one-shot post-event debounce when initial wake saw 0 new msgs
+}
+
+// reconcileInterval chooses the adaptive safety-net interval based
+// on current turn/activity state rather than blind fixed polling:
+//   - Error recovery: exponential backoff 5s -> 10s -> 20s -> 40s -> 60s
+//   - Active/interrupted turn awaiting completion: 5s
+//   - Warm window (recent event/send/audit activity within 30s): 8s
+//   - Idle: 60s low-frequency safety net
+func reconcileInterval(st syncReconcileState) time.Duration {
+	if st.SyncErrCount > 0 {
+		d := syncErrorBaseBackoff
+		for i := 1; i < st.SyncErrCount && d < syncErrorMaxBackoff; i++ {
+			d *= 2
+		}
+		if d > syncErrorMaxBackoff {
+			d = syncErrorMaxBackoff
+		}
+		return d
+	}
+	if st.PendingPartial {
+		return syncActiveInterval
+	}
+	if !st.LastActivityAt.IsZero() && st.Now.Sub(st.LastActivityAt) <= syncWarmWindow {
+		return syncWarmInterval
+	}
+	return syncIdleInterval
+}
+
+// shouldReconcile reports whether a safety-net sync should fire now.
+func shouldReconcile(st syncReconcileState) bool {
+	if !st.SessReady || st.Busy || st.InFlight {
+		return false
+	}
+	if !st.FollowUpAt.IsZero() && !st.Now.Before(st.FollowUpAt) {
+		return true
+	}
+	if st.LastSyncAt.IsZero() {
+		return false
+	}
+	return st.Now.Sub(st.LastSyncAt) >= reconcileInterval(st)
 }
 
 // eventWakeMsg is delivered to the TUI loop when the subscribe
@@ -121,15 +201,32 @@ func (e *subscribeSource) loop(s *gatewaySender) {
 	}
 }
 
-// consume forwards relevant events until the gateway dies or the
-// stream is reset by the server.
+// consume forwards relevant events until the gateway dies, the
+// stream is reset by the server, or the stream goes completely
+// silent past streamIdleTimeout (half-open/silent drop watchdog).
 func (e *subscribeSource) consume(gw *gateway, ch chan serviceFrame) {
 	var buf []byte
+	idle := time.NewTimer(streamIdleTimeout)
+	defer idle.Stop()
+	resetIdle := func() {
+		if !idle.Stop() {
+			select {
+			case <-idle.C:
+			default:
+			}
+		}
+		idle.Reset(streamIdleTimeout)
+	}
 	for {
 		select {
 		case <-gw.done:
 			return
+		case <-idle.C:
+			// Silent drop / half-open stream: exit so loop() reconnects
+			// and emits a catch-up reconnected wake.
+			return
 		case sf := <-ch:
+			resetIdle()
 			if sf.reset != nil {
 				return
 			}
