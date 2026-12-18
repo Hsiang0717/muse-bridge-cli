@@ -1,0 +1,20 @@
+# muse-bridge-cli 專案開發規範
+
+本檔僅適用於開發 `muse-bridge-cli`（`muse.exe` 原始碼，位於 `muse/` repo）本身；通用協作原則由各工具全域指令（如 `~/.muse/MUSE.md`）管理。完整架構與協作細節見 `docs/architecture.md` 與 `docs/async-collaboration.md`。
+
+## 協作與認領
+
+- 修改檔案前先檢查 `CLAIMS.md`：同一檔案同時只由單邊修改；開工前登記，完成後移除該列。
+- 新功能優先拆新檔（如 `mcp_*.go`），減少在註冊表（`mcp_tools.go`、`tui_completion.go`、`main.go`）與其他開發者撞檔。
+- 原始碼維持單一 `package main`；所有官方逆向端點、路由表與 subscribe 事件解析統一收口於 `api_endpoints.go`。
+
+## 驗證門檻
+
+- 提交與打包前必須通過 `task verify:full`（Linux + Windows `go vet`、`-race` 測試、Windows 交叉建置）與 `task verify:smoke`。
+- 測試禁止直接裸改全域設定或 token，請使用 `test_helpers_test.go`（`withTempConfig` 會自動隔離 `MUSE_HOME`）。
+- 無法在容器內驗證的本機行為（Windows TTY、真實 Noise XX Gateway、Job Object 實機行為）須明確標示，待本機真機實測後再宣稱完成。
+
+## 同步與部署（分開兩件事）
+
+- 原始碼同步採 git（fast-forward / merge commit，永不覆蓋）；語意衝突停下來確認，不猜。
+- 執行檔換版走 `muse update <新exe> --restart-terminal`（帶 `-ldflags "-X main.buildVersion=<git-short-hash>"`），不擅自關閉使用者使用中的 TUI；部署後核對 `muse version` 與原始碼 HEAD 一致。
