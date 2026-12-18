@@ -37,8 +37,8 @@ switch ($Action) {
         if (-not $bundle.EndsWith(".bundle")) { $bundle = "$bundle.bundle" }
         git bundle create $bundle --all
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($bundle), 'InsertLineBreaks')
-        [IO.File]::WriteAllText($File, $b64)
+        $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path (Get-Location).Path $bundle)), 'InsertLineBreaks')
+        [IO.File]::WriteAllText((Join-Path (Get-Location).Path $File), $b64)
         Remove-Item $bundle
         Write-Host "Exported $(git rev-parse --short HEAD) -> $File ($((Get-Item $File).Length) bytes)"
         Write-Host "Cloud side: pull this file via file MCP, then scripts/pull-local.sh $File"
@@ -48,8 +48,8 @@ switch ($Action) {
         if (-not $File) { $File = "sync-in.bundle.b64" }
         $bundle = [IO.Path]::ChangeExtension($File, $null).TrimEnd('.')
         if (-not $bundle.EndsWith(".bundle")) { $bundle = "$bundle.bundle" }
-        $bytes = [Convert]::FromBase64String([IO.File]::ReadAllText($File))
-        [IO.File]::WriteAllBytes($bundle, $bytes)
+        $bytes = [Convert]::FromBase64String([IO.File]::ReadAllText((Join-Path (Get-Location).Path $File)))
+        [IO.File]::WriteAllBytes((Join-Path (Get-Location).Path $bundle), $bytes)
         try {
             git bundle verify $bundle
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
