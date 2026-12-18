@@ -309,7 +309,7 @@ func outgoingMessage(text string, viaHC bool) string {
 // (or with message_prefix enabled), and reports whether the
 // message arrived via hc.
 func stripMessageMarkers(text string) (clean string, viaHC bool) {
-	rest := text
+	rest := stripAgentsBlock(text)
 	for i := 0; i < 2; i++ {
 		line, tail, found := strings.Cut(rest, "\n")
 		trimmed := strings.TrimSpace(line)

@@ -41,6 +41,7 @@ var slashCommands = []slashCommand{
 	{"copy", "複製上一則回覆到剪貼簿", ""},
 	{"theme", "切換深色/淺色主題", "[dark|light]"},
 	{"bell", "回覆完成鈴聲開關", ""},
+	{"agents", "顯示 AGENTS.md 常駐指令（reload 重新注入）", "[reload]"},
 	{"skills", "列出 Agent Skills（.muse/skills 等）", ""},
 	{"skill", "呼叫 Agent Skill", "<名稱> [參數]"},
 	{"clear", "清除畫面", ""},
@@ -540,7 +541,9 @@ func welcomeLines(sess session, sessReady bool, hc hcStatus) []string {
 		sessText += "（agent 實例；專案預設與 hc 共用，不汙染主對話）"
 	}
 	exe, _ := os.Executable()
-	return []string{
+	home, _ := os.UserHomeDir()
+	agentsLine := agentsWelcomeText(proj, home)
+	lines := []string{
 		titleStyle.Render("Muse") + statusStyle.Render("  personal agent"),
 		statusStyle.Render(fmt.Sprintf("  專案: %s（%s）", projectDisplayName(proj), proj)),
 		statusStyle.Render("  Session: " + sessText),
@@ -548,9 +551,13 @@ func welcomeLines(sess session, sessReady bool, hc hcStatus) []string {
 		statusStyle.Render("  Herdr/" + hc.text(true)),
 		statusStyle.Render("  其他 agent 呼叫 Muse: hc send muse \"...\"（訊息會出現在這個 session，標示 （hc））"),
 		statusStyle.Render(fmt.Sprintf("  啟動 hc 終端: hc run --bg --name muse %s terminal", exe)),
-		statusStyle.Render("  輸入 / 查看指令 · @ 附加檔案 · ? 快捷鍵 · /help 說明"),
-		"",
 	}
+	if agentsLine != "" {
+		lines = append(lines, statusStyle.Render("  "+agentsLine))
+	}
+	return append(lines,
+		statusStyle.Render("  輸入 / 查看指令 · @ 附加檔案 · ? 快捷鍵 · /help 說明"),
+		"")
 }
 
 // headerLines is the always-visible two-line status header.
@@ -706,9 +713,10 @@ func shortcutLines() []string {
 		"  F2           重開核准選單",
 		"  ← / →        核准選項移動（核准選單開啟時）",
 		"",
-		statusStyle.Render("  指令: /help /project /session /status /attach /history /search /export /copy /theme /bell /skills /skill /clear /quit"),
+		statusStyle.Render("  指令: /help /project /session /status /attach /history /search /export /copy /theme /bell /agents /skills /skill /clear /quit"),
 		statusStyle.Render("  自訂指令: <專案>/.muse/commands/<名稱>.md（$ARGUMENTS 代入參數）"),
 		statusStyle.Render("  Session = agent 實例: 專案預設與 hc 共用 · /session new <名稱> 開 sub-agent · /session default 回專案 agent"),
+		statusStyle.Render("  AGENTS.md: 專案 AGENTS.md/.agents/AGENTS.md/CLAUDE.md 常駐指令，/agents 查看、/agents reload 重新注入"),
 		statusStyle.Render("  Agent Skills: /skills 列出 · /skill <名稱> [參數] 或 /<skill名稱> 呼叫（.muse/skills/<名稱>/SKILL.md）"),
 		statusStyle.Render("  按 Esc 或 ? 關閉"),
 	}

@@ -341,6 +341,9 @@ type gatewaySender struct {
 	historyFn     func(sessionID string, limit int) ([]map[string]any, error)
 	ensureNamedFn func(title string) (session, error)
 	startFn       func(title string) (session, error)
+	// AGENTS.md discovery roots; empty = current project / home.
+	agentsProject string
+	agentsHome    string
 }
 
 // get returns the live gateway, connecting if needed. Safe for
@@ -513,6 +516,33 @@ func (s *gatewaySender) sendOnce(sessionID, text string, onPartial, onTool func(
 
 func (s *gatewaySender) SendStreamIn(sessionID, text string, onPartial func(string), onTool func(string)) (string, error) {
 	sessionID = s.liveSessionID(sessionID)
+	// AGENTS.md standing instructions: prepend once per session
+	// (fingerprint-tracked; file edits or /agents reload re-inject).
+	project := s.agentsProject
+	if project == "" {
+		project = currentProject()
+	}
+	home := s.agentsHome
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	block, fingerprint := agentsInjection(sessionID, project, home, text)
+	if block != "" {
+		text = block + "\n" + text
+	}
+	reply, err := s.sendStreamRetry(sessionID, text, onPartial, onTool)
+	if fingerprint != "" && (err == nil || reply != "") {
+		// Mark the live id too: stale-session recovery may have
+		// recreated the session under a new id mid-send.
+		markAgentsInjected(sessionID, fingerprint)
+		markAgentsInjected(s.liveSessionID(sessionID), fingerprint)
+	}
+	return reply, err
+}
+
+// sendStreamRetry is SendStreamIn's attempt logic: stale-session
+// recovery and one reconnect retry.
+func (s *gatewaySender) sendStreamRetry(sessionID, text string, onPartial func(string), onTool func(string)) (string, error) {
 	reply, err := s.sendOnce(sessionID, text, onPartial, onTool)
 	if err != nil && reply == "" && sessionID != "" && isSessionNotFound(err) {
 		// Stale session id: the 404 hit the baseline history read,

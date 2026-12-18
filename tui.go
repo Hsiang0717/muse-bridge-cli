@@ -724,6 +724,16 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 			state = "開"
 		}
 		m.lines = append(m.lines, toolStyle.Render("回覆完成鈴聲: "+state))
+	case "/agents":
+		home, _ := os.UserHomeDir()
+		if len(parts) > 1 && parts[1] == "reload" {
+			clearAgentsInjected(m.sess.ID)
+			m.lines = append(m.lines, toolStyle.Render(
+				"AGENTS.md 將在下一則訊息重新注入"))
+		}
+		for _, l := range agentsStatusLines(currentProject(), home) {
+			m.lines = append(m.lines, toolStyle.Render(l))
+		}
 	case "/skills":
 		m.reloadSkills()
 		if len(m.skills) == 0 {

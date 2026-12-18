@@ -47,6 +47,11 @@ type config struct {
 	// Default false: the session is already project-bound, so the
 	// path was redundant clutter in every surface.
 	MessagePrefix bool `json:"message_prefix,omitempty"`
+	// AgentsInjected records, per session id ("main" for the main
+	// chat), the fingerprint of the AGENTS.md instruction set
+	// already injected into that session, so standing instructions
+	// are sent once per session and re-sent when files change.
+	AgentsInjected map[string]string `json:"agents_injected,omitempty"`
 }
 
 // copyOnRelease reports whether releasing a mouse selection copies
@@ -135,6 +140,14 @@ func mergeDiskConfigLocked() {
 	}
 	if disk.MessagePrefix {
 		cfgVal.MessagePrefix = true
+	}
+	for k, v := range disk.AgentsInjected {
+		if cfgVal.AgentsInjected == nil {
+			cfgVal.AgentsInjected = map[string]string{}
+		}
+		if _, ok := cfgVal.AgentsInjected[k]; !ok {
+			cfgVal.AgentsInjected[k] = v
+		}
 	}
 	defer unifyLegacyHerdrSession(cfgVal)
 	known := map[string]int{}

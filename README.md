@@ -109,6 +109,15 @@ hc read muse --lines 50
 
 想撤銷：刪掉 `cookies.txt`、`muse-token.txt` 和 `muse-go-profile/`，並在 Tailscale 後台移除裝置。
 
+## AGENTS.md 常駐指令
+
+相容 Codex / Claude Code / `.agents/` 通用佈局：專案根目錄放 `AGENTS.md`
+（或 `CLAUDE.md`、`.agents/AGENTS.md`），全域放 `~/.muse/AGENTS.md`
+（也讀 `~/.agents/AGENTS.md`、`~/.codex/AGENTS.md`、`~/.claude/CLAUDE.md`）。
+session 首次訊息注入，之後不重複；改檔或 `/agents reload` 下一則重新注入。
+`/agents` 查看載入清單。載入順序、override、巢狀、@import、32KiB 上限
+見 `docs/agents-md.md`。
+
 ## Agent Skills
 
 相容 Claude Code / OpenCode / Codex 的 Agent Skills 格式：一個資料夾一個 skill，
