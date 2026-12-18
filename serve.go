@@ -34,6 +34,7 @@ var (
 	serveStateMu sync.RWMutex
 	serveState   fileMCPState
 	serveHTTP    *http.Server
+	serveStopCh  chan struct{}
 
 	auditMu sync.Mutex
 )
@@ -44,6 +45,7 @@ var (
 type fileMCPState struct {
 	Attempted bool
 	Running   bool
+	Daemon    bool
 	Root      string
 	URL       string
 	Err       string
@@ -69,15 +71,25 @@ func setFileMCPState(st fileMCPState) {
 // welcome block / /status (detailed).
 func fileMCPStatusText(detailed bool) string {
 	st := getFileMCPState()
+	suffix := ""
+	if st.Daemon {
+		suffix = "（daemon）"
+	}
 	switch {
 	case st.Running && st.URL != "":
 		if detailed {
-			return "file MCP: 執行中 127.0.0.1:8765 · " + st.URL + " · 根目錄 " + st.Root
+			return "file MCP: 執行中 127.0.0.1:8765" + suffix + " · " + st.URL + " · 根目錄 " + st.Root
 		}
-		return "file MCP: 執行中 :8765"
+		return "file MCP: 執行中 :8765" + suffix
 	case st.Running:
 		if detailed {
+			if st.Daemon {
+				return "file MCP: 執行中 127.0.0.1:8765（daemon）· 根目錄 " + st.Root
+			}
 			return "file MCP: 執行中 127.0.0.1:8765（Tailscale Serve 未啟動）· 根目錄 " + st.Root
+		}
+		if st.Daemon {
+			return "file MCP: 執行中 :8765（daemon）"
 		}
 		return "file MCP: 執行中 :8765（無 Serve）"
 	case st.Attempted && strings.Contains(st.Err, "another muse"):
@@ -110,22 +122,29 @@ func setServeRoot(path string) {
 }
 
 // syncServeRoot updates the local root and, if another muse instance
-// owns :8765, best-effort notifies it over the authenticated local
-// admin endpoint so TUI and Herdr stay in sync.
+// (or the background daemon) owns :8765, best-effort notifies it over
+// the authenticated local admin endpoint so TUI and Herdr stay in sync.
 func syncServeRoot(path string) {
 	setServeRoot(path)
-	if getFileMCPState().Running {
+	st := getFileMCPState()
+	if st.Running && !st.Daemon {
 		return
 	}
-	tok := readExistingToken()
+	syncServeRootTo(mcpDefaultURL, readExistingToken(), path)
+}
+
+func syncServeRootTo(baseURL, tok, path string) {
 	if tok == "" {
 		return
+	}
+	if baseURL == "" {
+		baseURL = mcpDefaultURL
 	}
 	body, err := json.Marshal(map[string]string{"root": path})
 	if err != nil {
 		return
 	}
-	req, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:8765/admin/root", bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, strings.TrimRight(baseURL, "/")+"/admin/root", bytes.NewReader(body))
 	if err != nil {
 		return
 	}
@@ -150,16 +169,50 @@ func readExistingToken() string {
 	return ""
 }
 
+func ensureServeToken() (tokPath, tok string, err error) {
+	dir := exeDir()
+	legacy := filepath.Join(dir, "muse-agent-token.txt")
+	tokPath = filepath.Join(dir, "muse-token.txt")
+	if _, statErr := os.Stat(tokPath); os.IsNotExist(statErr) {
+		if _, legErr := os.Stat(legacy); legErr == nil {
+			tokPath = legacy
+		}
+	}
+	if b, readErr := os.ReadFile(tokPath); readErr == nil && len(strings.TrimSpace(string(b))) >= 16 {
+		return tokPath, strings.TrimSpace(string(b)), nil
+	}
+	buf := make([]byte, 24)
+	if _, randErr := rand.Read(buf); randErr != nil {
+		return "", "", randErr
+	}
+	tok = hex.EncodeToString(buf)
+	if writeErr := os.WriteFile(tokPath, []byte(tok+"\n"), 0o600); writeErr != nil {
+		return "", "", writeErr
+	}
+	return tokPath, tok, nil
+}
+
+func fileMCPStopChan() <-chan struct{} {
+	serveStateMu.RLock()
+	defer serveStateMu.RUnlock()
+	return serveStopCh
+}
+
 func stopFileMCP() {
 	serveStateMu.Lock()
 	srv := serveHTTP
 	serveHTTP = nil
+	ch := serveStopCh
+	serveStopCh = nil
 	serveState.Running = false
 	serveStateMu.Unlock()
 	if srv != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = srv.Shutdown(ctx)
 		cancel()
+	}
+	if ch != nil {
+		close(ch)
 	}
 }
 
@@ -190,32 +243,20 @@ func startFileMCP(rootDir string) (*fileMCPInfo, error) {
 		return nil, err
 	}
 	setServeRoot(abs)
-	dir := exeDir()
 	info := &fileMCPInfo{Root: abs}
 
-	legacy := filepath.Join(dir, "muse-agent-token.txt")
-	info.TokenPath = filepath.Join(dir, "muse-token.txt")
-	if _, err := os.Stat(info.TokenPath); os.IsNotExist(err) {
-		if _, err := os.Stat(legacy); err == nil {
-			info.TokenPath = legacy
-		}
+	tokPath, tok, err := ensureServeToken()
+	if err != nil {
+		return nil, err
 	}
-	if b, err := os.ReadFile(info.TokenPath); err == nil && len(strings.TrimSpace(string(b))) >= 16 {
-		serveToken = strings.TrimSpace(string(b))
-	} else {
-		buf := make([]byte, 24)
-		if _, err := rand.Read(buf); err != nil {
-			return nil, err
-		}
-		serveToken = hex.EncodeToString(buf)
-		if err := os.WriteFile(info.TokenPath, []byte(serveToken+"\n"), 0o600); err != nil {
-			return nil, err
-		}
-	}
+	info.TokenPath = tokPath
+	serveToken = tok
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/mcp", handleMCP)
 	mux.HandleFunc("/admin/root", handleAdminRoot)
+	mux.HandleFunc("/admin/status", handleAdminStatus)
+	mux.HandleFunc("/admin/shutdown", handleAdminShutdown)
 	ln, err := net.Listen("tcp", "127.0.0.1:8765")
 	if err != nil {
 		wrapped := fmt.Errorf("file MCP port 8765: %w (another muse already running?)", err)
@@ -225,6 +266,7 @@ func startFileMCP(rootDir string) (*fileMCPInfo, error) {
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	serveStateMu.Lock()
 	serveHTTP = srv
+	serveStopCh = make(chan struct{})
 	serveStateMu.Unlock()
 	go srv.Serve(ln)
 	setFileMCPState(fileMCPState{Attempted: true, Running: true, Root: abs})
@@ -353,10 +395,53 @@ func handleAdminRoot(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "root": abs})
 }
 
+func handleAdminStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "GET only", http.StatusMethodNotAllowed)
+		return
+	}
+	auth := r.Header.Get("Authorization")
+	if subtle.ConstantTimeCompare([]byte(auth), []byte("Bearer "+serveToken)) != 1 {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	st := getFileMCPState()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(daemonStatus{
+		OK:      true,
+		Root:    getServeRoot(),
+		Version: buildVersion,
+		PID:     os.Getpid(),
+		URL:     st.URL,
+	})
+}
+
+func handleAdminShutdown(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	auth := r.Header.Get("Authorization")
+	if subtle.ConstantTimeCompare([]byte(auth), []byte("Bearer "+serveToken)) != 1 {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+	go stopFileMCP()
+}
+
 // auditTarget is a short, single-line summary of a tool call's
 // target for the audit log / TUI activity feed. Never includes
 // file contents or message bodies.
 func auditTarget(args map[string]any) string {
+	projPrefix := ""
+	if p := strings.TrimSpace(strArg(args, "project")); p != "" {
+		projPrefix = "[" + filepath.Base(p) + "] "
+	}
 	for _, key := range []string{"path", "command", "args"} {
 		v, ok := args[key]
 		if !ok {
@@ -380,10 +465,10 @@ func auditTarget(args map[string]any) string {
 			text = text[:80] + "…"
 		}
 		if text != "" {
-			return text
+			return projPrefix + text
 		}
 	}
-	return ""
+	return strings.TrimSpace(projPrefix)
 }
 
 func audit(tool string, err error) {
@@ -405,29 +490,34 @@ func audit(tool string, err error) {
 func toolDefs() []any {
 	str := map[string]any{"type": "string"}
 	num := map[string]any{"type": "number"}
+	proj := map[string]any{"type": "string", "description": "Optional registered project name, path, or git worktree path. Defaults to current serve root."}
 	obj := func(props map[string]any, required ...string) map[string]any {
 		return map[string]any{"type": "object", "properties": props, "required": required}
 	}
 	return []any{
 		map[string]any{"name": "muse.read", "description": "Read a file or list a directory under the root.",
-			"inputSchema": obj(map[string]any{"path": str, "offset": num, "limit": num}, "path")},
+			"inputSchema": obj(map[string]any{"path": str, "offset": num, "limit": num, "project": proj}, "path")},
 		map[string]any{"name": "muse.edit", "description": "Replace first occurrence of old_text with new_text.",
-			"inputSchema": obj(map[string]any{"path": str, "old_text": str, "new_text": str}, "path", "old_text", "new_text")},
+			"inputSchema": obj(map[string]any{"path": str, "old_text": str, "new_text": str, "project": proj}, "path", "old_text", "new_text")},
 		map[string]any{"name": "muse.write", "description": "Write a file (overwrite or append), creating parent dirs.",
-			"inputSchema": obj(map[string]any{"path": str, "content": str, "mode": str}, "path", "content")},
+			"inputSchema": obj(map[string]any{"path": str, "content": str, "mode": str, "project": proj}, "path", "content")},
 		map[string]any{"name": "muse.exec", "description": "Run a shell command in the root.",
-			"inputSchema": obj(map[string]any{"command": str, "timeout_seconds": num}, "command")},
+			"inputSchema": obj(map[string]any{"command": str, "timeout_seconds": num, "project": proj}, "command")},
 		map[string]any{"name": "herdr.hc", "description": "Run Herdr hc with an args array (attach rejected). Sends carry the muse source tag; send results append the target foreground program.",
 			"inputSchema": obj(map[string]any{
-				"args":  map[string]any{"type": "array", "items": str},
-				"stdin": str, "timeout_seconds": num}, "args")},
+				"args":    map[string]any{"type": "array", "items": str},
+				"stdin":   str, "timeout_seconds": num, "project": proj}, "args")},
 	}
 }
 
 // --- tools ---
 
 func resolve(path string) (string, error) {
-	root := filepath.Clean(getServeRoot())
+	return resolveInRoot(getServeRoot(), path)
+}
+
+func resolveInRoot(rootDir, path string) (string, error) {
+	root := filepath.Clean(rootDir)
 	full := path
 	if !filepath.IsAbs(full) {
 		full = filepath.Join(root, path)
@@ -486,9 +576,13 @@ func strArg(args map[string]any, key string) string {
 }
 
 func callTool(name string, args map[string]any) (string, error) {
+	root, err := resolveProjectRoot(strArg(args, "project"))
+	if err != nil {
+		return "", err
+	}
 	switch name {
 	case "muse.read":
-		full, err := resolve(strArg(args, "path"))
+		full, err := resolveInRoot(root, strArg(args, "path"))
 		if err != nil {
 			return "", err
 		}
@@ -529,7 +623,7 @@ func callTool(name string, args map[string]any) (string, error) {
 		}
 		return strings.Join(lines, "\n"), nil
 	case "muse.edit":
-		full, err := resolve(strArg(args, "path"))
+		full, err := resolveInRoot(root, strArg(args, "path"))
 		if err != nil {
 			return "", err
 		}
@@ -547,7 +641,7 @@ func callTool(name string, args map[string]any) (string, error) {
 		}
 		return "edited " + strArg(args, "path"), nil
 	case "muse.write":
-		full, err := resolve(strArg(args, "path"))
+		full, err := resolveInRoot(root, strArg(args, "path"))
 		if err != nil {
 			return "", err
 		}
@@ -572,7 +666,7 @@ func callTool(name string, args map[string]any) (string, error) {
 		if v, ok := args["timeout_seconds"].(float64); ok && v >= 1 && v <= 600 {
 			timeout = time.Duration(v) * time.Second
 		}
-		return runShell(strArg(args, "command"), timeout)
+		return runShellInDir(root, strArg(args, "command"), timeout)
 	case "herdr.hc":
 		raw, _ := args["args"].([]any)
 		var argv []string
@@ -588,7 +682,7 @@ func callTool(name string, args map[string]any) (string, error) {
 			timeout = time.Duration(v) * time.Second
 		}
 		cmd := exec.Command("hc", argv...)
-		cmd.Dir = getServeRoot()
+		cmd.Dir = root
 		// Source tag: with HC_TERMINAL_ID set, hc wraps sends in
 		// <hc from="tXX muse"> instead of looking like user input.
 		cmd.Env = hcEnv(os.Environ(), museTerminalID())
@@ -616,13 +710,17 @@ func callTool(name string, args map[string]any) (string, error) {
 }
 
 func runShell(command string, timeout time.Duration) (string, error) {
+	return runShellInDir(getServeRoot(), command, timeout)
+}
+
+func runShellInDir(dir, command string, timeout time.Duration) (string, error) {
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
 		cmd = exec.Command("cmd", "/C", command)
 	} else {
 		cmd = exec.Command("sh", "-c", command)
 	}
-	cmd.Dir = getServeRoot()
+	cmd.Dir = dir
 	return runCmd(cmd, timeout)
 }
 

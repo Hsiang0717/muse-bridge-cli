@@ -21,6 +21,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -81,7 +82,7 @@ func updateBannerText(running, onDisk string) string {
 	if onDisk == "" || running == "" || running == "dev" || onDisk == running {
 		return ""
 	}
-	return fmt.Sprintf("新版 %s 已部署（目前執行 %s），重開 TUI 生效", onDisk, running)
+	return fmt.Sprintf("新版 %s 已部署（目前執行 %s），輸入 /restart 重開 TUI 生效", onDisk, running)
 }
 
 type updateResult struct {
@@ -358,6 +359,15 @@ func cmdUpdate(args []string) int {
 	fmt.Println("執行中的舊程序不受影響；TUI 重開後使用新版。")
 	if restart {
 		exe := filepath.Join(dir, "muse.exe")
+		if err := restartFileMCPDaemon(exe, nil, 15*time.Second); err != nil {
+			if errors.Is(err, errLegacyPortBusy) {
+				fmt.Fprintln(os.Stderr, "注意:", err)
+			} else {
+				fmt.Fprintln(os.Stderr, "file MCP daemon 重啟失敗:", err)
+			}
+		} else {
+			fmt.Println("file MCP daemon 已用新版重啟（127.0.0.1:8765）。")
+		}
 		if err := restartTerminal(name, exe, nil, 60*time.Second); err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			return 1

@@ -251,6 +251,58 @@ func listProjects() ([]project, string) {
 	return cfg.Projects, cfg.Current
 }
 
+// freshProjects merges any on-disk config updates written by other
+// muse processes before returning the project whitelist and current
+// project. Used by the long-running `muse serve` daemon.
+func freshProjects() ([]project, string) {
+	loadConfig()
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	mergeDiskConfigLocked()
+	out := make([]project, len(cfgVal.Projects))
+	copy(out, cfgVal.Projects)
+	return out, cfgVal.Current
+}
+
+// resolveOrRegisterProject resolves a project by registered name or
+// directory path and adds it to cfg.Projects if new, WITHOUT changing
+// cfg.Current or global serveRoot. Used by `muse terminal --project`.
+func resolveOrRegisterProject(pathOrName string) (string, error) {
+	loadConfig()
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	mergeDiskConfigLocked()
+	for _, p := range cfgVal.Projects {
+		if strings.EqualFold(p.Name, pathOrName) {
+			return p.Path, nil
+		}
+	}
+	abs, err := filepath.Abs(pathOrName)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return "", fmt.Errorf("專案路徑不存在: %s", abs)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("專案路徑不是資料夾: %s", abs)
+	}
+	found := false
+	for _, p := range cfgVal.Projects {
+		if samePath(p.Path, abs) {
+			found = true
+			abs = p.Path
+			break
+		}
+	}
+	if !found {
+		cfgVal.Projects = append(cfgVal.Projects, project{Name: filepath.Base(abs), Path: abs})
+		saveConfigLocked()
+	}
+	return abs, nil
+}
+
 // projectSession returns the session bound to a project path.
 func projectSession(path string) (id, title string, ok bool) {
 	cfg := loadConfig()

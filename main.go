@@ -123,21 +123,18 @@ func cmdWizard(projectArg string) int {
 		return 1
 	}
 	root := currentProject()
-	info, err := startFileMCP(root)
+	info, err := ensureFileMCPDaemon(root)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "file MCP 啟動失敗:", err)
-		fmt.Println("（可能已有另一個 muse 在跑；TUI 仍會開啟）")
+		fmt.Fprintln(os.Stderr, "file MCP daemon 啟動失敗:", err)
+		fmt.Println("（TUI 仍會開啟；可手動執行 muse serve）")
 	} else {
 		fmt.Println("目前專案:", info.Root)
-		fmt.Println("file MCP: 127.0.0.1:8765（token 在", info.TokenPath+"，不要貼到聊天裡）")
+		fmt.Println("file MCP daemon: 127.0.0.1:8765（token 在", info.TokenPath+"，不要貼到聊天裡）")
 		if info.ServeURL != "" {
 			fmt.Println("Tailscale Serve:", info.ServeURL)
-		} else {
-			fmt.Println("Tailscale Serve 未啟動，請確認 Tailscale 已安裝登入，或手動執行: tailscale serve --bg 8765")
 		}
 	}
-	fmt.Println("開啟聊天介面…（/project 切換專案，Ctrl+C 離開，離開後 file MCP 一併停止）")
-	defer stopFileMCP()
+	fmt.Println("開啟聊天介面…（/project 切換專案，Ctrl+C 離開，離開後背景 file MCP daemon 繼續執行）")
 	return runTUI()
 }
 
@@ -177,8 +174,11 @@ func cmdServe(args []string) int {
 	fmt.Println("按 Ctrl+C 或關閉此視窗即停止。")
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-	<-sigCh
-	stopFileMCP()
+	select {
+	case <-sigCh:
+		stopFileMCP()
+	case <-fileMCPStopChan():
+	}
 	return 0
 }
 
@@ -467,11 +467,16 @@ func (s *gatewaySender) HistoryMessages(sessionID string, limit int) ([]syncMess
 	return syncMessages(events), nil
 }
 
-// resolveProjectSession returns the project's default agent
+// resolveProjectSession returns the current project's default agent
 // instance session (shared by TUI and hc terminal), creating and
 // binding the default named one on first use.
 func (s *gatewaySender) resolveProjectSession() (session, error) {
-	path := currentProject()
+	return s.resolveProjectSessionFor(currentProject())
+}
+
+// resolveProjectSessionFor returns the default agent instance session
+// for a specific project path without touching global currentProject().
+func (s *gatewaySender) resolveProjectSessionFor(path string) (session, error) {
 	if id, title, ok := projectSession(path); ok {
 		// Validate the persisted id once; a stale one is replaced
 		// (and re-persisted) before the first send can 404 on it.
@@ -704,25 +709,40 @@ func runTerminal(in io.Reader, out io.Writer, s terminalSender) {
 
 func cmdTerminal(args []string) int {
 	sessionArg := ""
+	projectArg := ""
 	for i := 0; i < len(args); i++ {
-		if args[i] == "--session" && i+1 < len(args) {
+		switch {
+		case args[i] == "--session" && i+1 < len(args):
 			sessionArg = args[i+1]
 			i++
-		} else {
-			fmt.Fprintln(os.Stderr, "usage: muse terminal [--session <name|main>]")
+		case args[i] == "--project" && i+1 < len(args):
+			projectArg = args[i+1]
+			i++
+		default:
+			fmt.Fprintln(os.Stderr, "usage: muse terminal [--session <name|main>] [--project <path|name>]")
 			return 2
 		}
 	}
 	if !ensureLogin() {
 		return 1
 	}
-	// File MCP too, so Muse can operate the current project while
-	// other agents talk through hc. Best-effort: another muse may
-	// already be serving.
-	if _, err := startFileMCP(currentProject()); err != nil {
-		fmt.Fprintln(os.Stderr, "file MCP 未啟動:", err)
+	projPath := currentProject()
+	if projectArg != "" {
+		resolved, err := resolveOrRegisterProject(projectArg)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 1
+		}
+		projPath = resolved
 	}
-	s := &gatewaySender{}
+	// Ensure the background file MCP daemon is running so Muse can
+	// operate projects while other agents talk through hc, without
+	// binding :8765 inside the terminal process or clobbering the
+	// daemon's default root when --project is specified.
+	if _, err := ensureFileMCPDaemonNoSync(projPath); err != nil {
+		fmt.Fprintln(os.Stderr, "file MCP daemon 未啟動:", err)
+	}
+	s := &gatewaySender{agentsProject: projPath}
 	if err := s.ensure(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 1
@@ -731,10 +751,14 @@ func cmdTerminal(args []string) int {
 	// session the TUI shows, so hc traffic is visible live.
 	// --session <name> runs a separate sub-agent instance (use hc
 	// name muse-<name>); --session main opts into the main chat.
+	// --project <path|name> binds this terminal worker to a distinct
+	// project/worktree without affecting global currentProject.
 	var sess session
 	var err error
 	if sessionArg != "" {
 		sess, err = s.ResolveSession(sessionArg, true)
+	} else if projectArg != "" {
+		sess, err = s.resolveProjectSessionFor(projPath)
 	} else {
 		sess, err = s.resolveTerminalSession()
 	}
@@ -744,9 +768,12 @@ func cmdTerminal(args []string) int {
 	}
 	// Explicit --session: remember the title so a mid-run 404 can
 	// recreate it; the default project session is already registered
-	// (with persistence) by resolveTerminalSession.
+	// (with persistence) by resolveTerminalSession / resolveProjectSessionFor.
 	if sessionArg != "" {
 		s.registerSessionBinding(sess, nil)
+	}
+	if projectArg != "" {
+		fmt.Fprintln(os.Stderr, "project:", projPath)
 	}
 	fmt.Fprintln(os.Stderr, "session:", sess.label())
 	runTerminal(os.Stdin, os.Stdout, sessionTerminalSender{s: s, sessionID: sess.ID})
@@ -757,7 +784,7 @@ func usage() {
 	fmt.Println(`muse：個人 Muse 本機端，一個 exe 搞定
 
   muse [專案路徑]     登入檢查 + file MCP + 聊天介面（雙擊就是這個）
-  muse terminal [--session <名稱|main>]  Herdr hc 迴圈（預設與 TUI 共用專案 session；--session 名稱 = sub-agent 實例，hc 名稱建議 muse-<名稱>）
+  muse terminal [--session <名稱|main>] [--project <路徑|名稱>]  Herdr hc 迴圈（預設與 TUI 共用專案 session；--project 隔離專案/worktree；--session 名稱 = sub-agent 實例）
   muse serve [路徑]   只跑 file MCP（無介面）
   muse login          開瀏覽器登入，自動存 cookies
   muse status         登入、連線、專案狀態
