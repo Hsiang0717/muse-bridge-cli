@@ -26,7 +26,7 @@ func (m *tuiModel) promptGlyph() string {
 	if m.shellMode {
 		return shellPromptStyle.Render("! ")
 	}
-	return "> "
+	return promptStyle.Render("> ")
 }
 
 // syncShellFromValue converts a value that starts with ! (pasted

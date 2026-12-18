@@ -97,17 +97,22 @@ func (m tuiModel) panelView() string {
 	if m.width > 0 && m.width < 56 {
 		hint = "↑↓ 選擇 · Enter 確認 · Esc 取消"
 	}
+	titleLine := brandBadgeStyle.Render("✦ " + sanitizeDisplayText(m.panel.Title))
+	if pos != "" {
+		titleLine += " " + subtleStyle.Render(pos)
+	}
+	hintLine := subtleStyle.Render("  " + hint)
 	if m.panel.Query != "" {
-		hint = "篩選: " + m.panel.Query + " · " + hint
+		hintLine = "  " + noticeStyle.Render("篩選: "+m.panel.Query) + subtleStyle.Render(" · "+hint)
 	}
 	rows := []string{
-		truncateLine(titleStyle.Render(sanitizeDisplayText(m.panel.Title)+pos), m.width),
-		truncateLine(statusStyle.Render("  "+hint), m.width),
+		truncateLine(titleLine, m.width),
+		truncateLine(hintLine, m.width),
 	}
 	contentRows := m.panelContentRows()
 	if len(m.panel.Items) > 0 {
 		if len(items) == 0 {
-			rows = append(rows, statusStyle.Render("  沒有符合的項目"))
+			rows = append(rows, subtleStyle.Render("  沒有符合的項目"))
 		}
 		start := 0
 		if m.panel.Idx >= contentRows {
@@ -116,28 +121,15 @@ func (m tuiModel) panelView() string {
 		if start+contentRows > len(items) {
 			start = max(len(items)-contentRows, 0)
 		}
-		for i := start; i < start+contentRows && i < len(items); i++ {
+		endIdx := min(start+contentRows, len(items))
+		labels := make([]string, 0, endIdx-start)
+		for i := start; i < endIdx; i++ {
+			labels = append(labels, items[i].Label)
+		}
+		colW := menuLabelColumnWidth(labels)
+		for i := start; i < endIdx; i++ {
 			it := items[i]
-			mark := "  "
-			if it.Current {
-				mark = "* "
-			}
-			line := mark + sanitizeDisplayText(it.Label)
-			if it.Desc != "" {
-				line += "  —  " + sanitizeDisplayText(it.Desc)
-			}
-			if i == m.panel.Idx {
-				line = selectedStyle.Render("› " + strings.TrimPrefix(line, "  "))
-				if it.Current {
-					line = selectedStyle.Render("›* " + sanitizeDisplayText(it.Label))
-					if it.Desc != "" {
-						line += selectedStyle.Render("  —  " + sanitizeDisplayText(it.Desc))
-					}
-				}
-			} else {
-				line = statusStyle.Render(line)
-			}
-			rows = append(rows, truncateLine(line, m.width))
+			rows = append(rows, renderAlignedMenuRow(it.Label, it.Desc, colW, i == m.panel.Idx, it.Current, m.width))
 		}
 	} else {
 		lines := m.panel.Lines

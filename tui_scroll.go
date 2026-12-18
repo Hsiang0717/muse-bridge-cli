@@ -97,9 +97,9 @@ func renderWithScrollbar(body string, width, height, total, offset int) string {
 		if pad := width - lipgloss.Width(line); pad > 0 {
 			line += strings.Repeat(" ", pad)
 		}
-		glyph := statusStyle.Render("│")
+		glyph := scrollTrackStyle.Render("│")
 		if i >= start && i < start+size {
-			glyph = titleStyle.Render("█")
+			glyph = scrollThumbStyle.Render("█")
 		}
 		out[i] = line + " " + glyph
 	}

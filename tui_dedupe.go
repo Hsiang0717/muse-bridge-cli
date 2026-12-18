@@ -122,7 +122,7 @@ func (m *tuiModel) replacePartial(msg syncMessage) bool {
 		return false
 	}
 	clean := sanitizeDisplayText(msg.Text)
-	block := []string{museStyle.Render("Muse"), m.renderMarkdown(clean), ""}
+	block := []string{renderMuseHeader(false), m.renderMarkdown(clean), ""}
 	for _, w := range msg.Widgets {
 		block = append(block[:len(block)-1], statusStyle.Render(widgetSummary(w)), "")
 	}

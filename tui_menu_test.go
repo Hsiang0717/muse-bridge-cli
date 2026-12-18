@@ -62,7 +62,7 @@ func TestDetectArgSubmenus(t *testing.T) {
 		t.Fatal("session new name should close submenu")
 	}
 	// /theme, /bell, /agents fixed options.
-	if st := detectArgMenu("/theme l", 8, nil, nil, ctx); len(st.Items) != 1 || st.Items[0].Action != "/theme light" {
+	if st := detectArgMenu("/theme li", 9, nil, nil, ctx); len(st.Items) != 1 || st.Items[0].Action != "/theme light" {
 		t.Fatalf("theme submenu: %+v", st.Items)
 	}
 	if st := detectArgMenu("/bell ", 6, nil, nil, menuContext{bellOn: true}); st.Idx != 0 {
@@ -98,19 +98,20 @@ func TestSubmenuKeyboardStateMachine(t *testing.T) {
 		t.Fatalf("slash menu: %+v", m.comp)
 	}
 	m = pressKey(m, tea.KeyRight)
-	if m.input.Value() != "/theme " || m.comp.Kind != compArg || len(m.comp.Items) != 2 {
+	if m.input.Value() != "/theme " || m.comp.Kind != compArg || len(m.comp.Items) != len(tuiThemeOrder) {
 		t.Fatalf("right into submenu: %q %+v", m.input.Value(), m.comp)
 	}
 	if view := m.View(); !strings.Contains(view, "子選單") || !strings.Contains(view, "Esc 返回") {
 		t.Fatalf("submenu hint missing:\n%s", view)
 	}
 	// Typing filters, Backspace widens again.
-	m = typeText(m, "l")
+	m = typeText(m, "li")
 	if len(m.comp.Items) != 1 || m.comp.Items[0].Label != "light" {
 		t.Fatalf("filter: %+v", m.comp.Items)
 	}
 	m = pressKey(m, tea.KeyBackspace)
-	if len(m.comp.Items) != 2 {
+	m = pressKey(m, tea.KeyBackspace)
+	if len(m.comp.Items) != len(tuiThemeOrder) {
 		t.Fatalf("backspace filter: %+v", m.comp.Items)
 	}
 	// Esc returns to the parent slash menu, not fully closed.

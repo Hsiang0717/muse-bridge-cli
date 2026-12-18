@@ -418,7 +418,7 @@ func (m *tuiModel) applySelectedCompletion() {
 func (m *tuiModel) refreshWelcomeHC() {
 	for i := 0; i < len(m.lines) && i < 12; i++ {
 		if strings.Contains(m.lines[i], "Herdr/hc:") {
-			m.lines[i] = statusStyle.Render("  Herdr/" + m.hc.text(true))
+			m.lines[i] = welcomeHCLine(m.hc)
 			return
 		}
 	}
@@ -493,12 +493,16 @@ func (m *tuiModel) renderSync(msgs []syncMessage) int {
 		// Central sanitizer for every synced message, either
 		// role: internal markers never render raw.
 		text, info := sanitizeDisplay(msg.Text, msg.Widgets)
+		var headerLine string
 		if msg.Role == "user" {
-			label = "You"
-			style = userStyle
+			suffix := ""
 			if info.viaHC || wasSentViaHC(text) {
-				label += "（hc）"
+				suffix += "（hc）"
 			}
+			if msg.Source != "" {
+				suffix += "（" + sanitizeDisplayText(msg.Source) + "）"
+			}
+			headerLine = renderUserHeader(suffix)
 			if info.agentsFiles > 0 {
 				// One-line stand-in; never render the block itself.
 				indicator := agentsLoadedIndicator(info.agentsFiles)
@@ -508,14 +512,20 @@ func (m *tuiModel) renderSync(msgs []syncMessage) int {
 					text = indicator + "\n" + text
 				}
 			}
-		}
-		if msg.Source != "" {
-			label += "（" + sanitizeDisplayText(msg.Source) + "）"
+		} else {
+			if msg.Source != "" {
+				label += "（" + sanitizeDisplayText(msg.Source) + "）"
+			}
+			if msg.Role == "assistant" {
+				headerLine = museStyle.Render("✦ " + label)
+			} else {
+				headerLine = style.Render(label)
+			}
 		}
 		if msg.Role == "assistant" && text != "" {
 			text = m.renderMarkdown(text)
 		}
-		m.lines = append(m.lines, style.Render(label))
+		m.lines = append(m.lines, headerLine)
 		if text != "" {
 			m.lines = append(m.lines, text)
 		}
@@ -532,12 +542,12 @@ func (m *tuiModel) renderSync(msgs []syncMessage) int {
 // the end of the conversation. Output is sanitized (CR stripped,
 // tabs expanded) so it cannot break line-width accounting.
 func (m *tuiModel) appendShellBlock(msg shellMsg) {
-	m.lines = append(m.lines, toolStyle.Render("! "+msg.cmd))
+	m.lines = append(m.lines, renderShellHeader(msg.cmd))
 	if out := sanitizeBlockText(msg.out); out != "" {
 		m.lines = append(m.lines, out)
 	}
 	if msg.err != nil {
-		m.lines = append(m.lines, toolStyle.Render("exit: "+msg.err.Error()))
+		m.lines = append(m.lines, errorStyle.Render("exit: "+msg.err.Error()))
 	}
 	m.lines = append(m.lines, "")
 }
@@ -645,7 +655,7 @@ func (m *tuiModel) submitTextDisplay(display, text string) tea.Cmd {
 	notes := expandMentions(display)
 	m.followBottom = true
 	m.newBelow = false
-	m.lines = append(m.lines, userStyle.Render("You"), display)
+	m.lines = append(m.lines, renderUserHeader(""), display)
 	for _, n := range notes {
 		m.lines = append(m.lines, toolStyle.Render("  📎 "+n))
 	}
@@ -786,9 +796,9 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 			return m.openArgMenu("/theme ", "主題選單無法開啟")
 		}
 		if applyTheme(parts[1]) {
-			m.setNotice("主題: " + parts[1] + "（新訊息生效）")
+			m.setNotice("主題: " + parts[1] + "（已套用）")
 		} else {
-			m.setNotice("用法: /theme dark|light")
+			m.setNotice(themeUsageText())
 		}
 	case "/bell":
 		if len(parts) < 2 {
@@ -947,7 +957,7 @@ func (m *tuiModel) sessionSlash(parts []string) tea.Cmd {
 func (m *tuiModel) refresh() {
 	content := strings.Join(m.lines, "\n")
 	if m.busy || m.stream != "" || len(m.tools) > 0 {
-		content += "\n" + museStyle.Render("Muse") + "\n"
+		content += "\n" + renderMuseHeader(m.busy) + "\n"
 		for _, t := range m.tools {
 			content += toolStyle.Render("  ⚙ "+t) + "\n"
 		}
@@ -1007,7 +1017,7 @@ func (m *tuiModel) approvalBox() string {
 	a := m.pending[0]
 	inner := max(m.view.Width-4, 20) // border 2 + padding 2
 	var lines []string
-	lines = append(lines, wrapLine(toolStyle.Render("核准請求: "+sanitizeDisplayText(a.Title)), inner)...)
+	lines = append(lines, wrapLine(warnStyle.Render("⚠ 核准請求: ")+accentStyle.Render(sanitizeDisplayText(a.Title)), inner)...)
 	if m.pickerDetail && a.Detail != "" {
 		for _, dl := range strings.Split(sanitizeDisplayText(a.Detail), "\n") {
 			lines = append(lines, wrapLine(dl, inner)...)
@@ -1017,10 +1027,11 @@ func (m *tuiModel) approvalBox() string {
 	row := ""
 	for i, opt := range a.Options {
 		var seg string
+		num := fmt.Sprintf("[%d]", i+1)
 		if i == m.pickerIdx {
-			seg = selectedStyle.Render("› " + sanitizeDisplayText(opt.Label))
+			seg = selectedRowStyle.Render(" › " + num + " " + sanitizeDisplayText(opt.Label) + " ")
 		} else {
-			seg = statusStyle.Render("  " + sanitizeDisplayText(opt.Label))
+			seg = optionNumStyle.Render(num) + " " + statusStyle.Render(sanitizeDisplayText(opt.Label))
 		}
 		if row != "" && lipgloss.Width(row)+2+lipgloss.Width(seg) > inner {
 			lines = append(lines, row)
@@ -1034,7 +1045,7 @@ func (m *tuiModel) approvalBox() string {
 	if row != "" {
 		lines = append(lines, wrapLine(row, inner)...)
 	}
-	lines = append(lines, wrapLine(statusStyle.Render(
+	lines = append(lines, wrapLine(subtleStyle.Render(
 		"←/→/↑/↓/Tab 選 · 數字鍵直選 · Enter 送出 · PgUp/PgDn 細節 · Esc 返回/關閉（不決定）· F2 重開"), inner)...)
 	var b strings.Builder
 	b.WriteString(strings.Join(lines, "\n"))
@@ -1275,7 +1286,7 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if cleanReply != "" {
 			rendered = m.renderMarkdown(cleanReply)
 		}
-		m.lines = append(m.lines, museStyle.Render("Muse"))
+		m.lines = append(m.lines, renderMuseHeader(false))
 		for _, t := range m.tools {
 			m.lines = append(m.lines, toolStyle.Render("  ⚙ "+t))
 		}
@@ -1284,7 +1295,7 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.err != nil {
 			m.herdrErr = true
-			m.lines = append(m.lines, toolStyle.Render("error: "+sanitizeDisplayText(msg.err.Error())))
+			m.lines = append(m.lines, errorStyle.Render("error: "+sanitizeDisplayText(msg.err.Error())))
 		}
 		m.lines = append(m.lines, "")
 		m.stream, m.tools, m.busy = "", nil, false
@@ -1856,20 +1867,17 @@ func (m tuiModel) completionMenu() string {
 	}
 	visible := m.compVisibleCount()
 	start := m.compVisibleStart()
-	for i := start; i < start+visible && i < len(m.comp.Items); i++ {
-		item := m.comp.Items[i]
-		line := "  " + sanitizeDisplayText(item.Label)
-		if item.Desc != "" {
-			line += "  —  " + sanitizeDisplayText(item.Desc)
-		}
-		if i == m.comp.Idx {
-			line = selectedStyle.Render("› " + strings.TrimPrefix(line, "  "))
-		} else {
-			line = statusStyle.Render(line)
-		}
-		b.WriteString(truncateLine(line, m.width) + "\n")
+	end := min(start+visible, len(m.comp.Items))
+	labels := make([]string, 0, end-start)
+	for i := start; i < end; i++ {
+		labels = append(labels, m.comp.Items[i].Label)
 	}
-	b.WriteString(truncateLine(statusStyle.Render(menuHint(m.comp, m.width)), m.width))
+	colW := menuLabelColumnWidth(labels)
+	for i := start; i < end; i++ {
+		item := m.comp.Items[i]
+		b.WriteString(renderAlignedMenuRow(item.Label, item.Desc, colW, i == m.comp.Idx, false, m.width) + "\n")
+	}
+	b.WriteString(truncateLine(subtleStyle.Render(menuHint(m.comp, m.width)), m.width))
 	return b.String()
 }
 
@@ -1942,7 +1950,16 @@ func (m tuiModel) View() string {
 	if menu := m.optionMenu(); menu != "" {
 		parts = append(parts, menu)
 	}
-	parts = append(parts, strings.Repeat("─", max(m.width, 1)))
+	dividerMode := "idle"
+	switch {
+	case m.shellMode:
+		dividerMode = "shell"
+	case len(m.pending) > 0:
+		dividerMode = "approval"
+	case m.busy:
+		dividerMode = "busy"
+	}
+	parts = append(parts, renderComposerDivider(m.width, dividerMode))
 	// Committed multiline-draft lines show above the input, capped
 	// at draftVisibleLines rows (layout() reserves exactly these).
 	if n := len(m.multiLines); n > 0 && m.hasDraft() {
@@ -1953,7 +1970,7 @@ func (m tuiModel) View() string {
 			shown = m.multiLines[n-(draftVisibleLines-1):]
 		}
 		if hidden > 0 {
-			parts = append(parts, truncateLine(statusStyle.Render(
+			parts = append(parts, truncateLine(subtleStyle.Render(
 				fmt.Sprintf("  …（多行草稿前 %d 行）", hidden)), m.width))
 		}
 		for _, dl := range shown {
@@ -1961,9 +1978,29 @@ func (m tuiModel) View() string {
 		}
 	}
 	inputLine := strings.Split(m.input.View(), "\n")[0]
+	var statusLeft string
+	cleanStatus := sanitizeDisplayText(status)
+	switch {
+	case m.shellMode:
+		statusLeft = "  " + cleanStatus
+	case m.notice != "":
+		statusLeft = "  " + noticeStyle.Render("● "+cleanStatus)
+	case len(m.pending) > 0:
+		statusLeft = "  " + warnStyle.Render("⚠ "+cleanStatus)
+	case m.busy:
+		statusLeft = "  " + titleStyle.Render(cleanStatus)
+	case m.newBelow:
+		statusLeft = "  " + noticeStyle.Render(cleanStatus)
+	default:
+		statusLeft = "  " + renderStatusDot(m.sessReady) + " " + statusStyle.Render(cleanStatus)
+	}
+	keyHints := renderKeyHint("?", "快捷鍵") + subtleStyle.Render(" · ") +
+		renderKeyHint("/", "指令") + subtleStyle.Render(" · ") +
+		renderKeyHint("@", "檔案") + subtleStyle.Render(" · ") +
+		renderKeyHint("Esc", "中斷")
 	parts = append(parts,
 		truncateLine(m.promptGlyph()+inputLine, m.width),
-		truncateLine(statusStyle.Render("  "+sanitizeDisplayText(status)+" · ? 快捷鍵 · / 指令 · @ 檔案 · 拖曳選字 · Esc 中斷 · Ctrl+C 複製/離開"), m.width),
+		renderFooterBar(statusLeft, keyHints, m.width),
 	)
 	return fitFrame(parts, m.width, m.height)
 }
