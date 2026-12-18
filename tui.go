@@ -199,8 +199,10 @@ type tuiModel struct {
 	// local-edit diff feed (diff.go): newest diff already shown;
 	// diffInit=false until first audit read so old diffs from
 	// before this TUI started are not replayed.
-	lastDiffAt time.Time
-	diffInit   bool
+	lastDiffAt   time.Time
+	diffInit     bool
+	diffExpanded bool
+	recentDiffs  []diffEntry
 
 	// /restart state (restart.go)
 	restartRequested bool
@@ -820,6 +822,42 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 		} else {
 			m.setNotice(themeUsageText())
 		}
+	case "/diff":
+		arg := ""
+		if len(parts) >= 2 {
+			arg = strings.ToLower(parts[1])
+		}
+		switch arg {
+		case "expand", "on":
+			m.diffExpanded = true
+			m.setNotice("Diff 顯示: 自動展開（新修改生效）")
+		case "collapse", "off":
+			m.diffExpanded = false
+			m.setNotice("Diff 顯示: 預設摺疊（用 /diff 檢視細節）")
+		case "":
+			if len(m.recentDiffs) == 0 {
+				m.setNotice("還沒有檔案修改紀錄")
+			} else {
+				var panelLines []string
+				for i := len(m.recentDiffs) - 1; i >= 0; i-- {
+					d := m.recentDiffs[i]
+					add, del := diffStats(d.Lines)
+					header := toolStyle.Render("⚙ " + sanitizeDisplayText(d.Path))
+					if add > 0 || del > 0 {
+						header += "  " + successStyle.Render(fmt.Sprintf("+%d", add)) + " " + errorStyle.Render(fmt.Sprintf("-%d", del))
+					}
+					if !d.At.IsZero() {
+						header += subtleStyle.Render("  " + d.At.Local().Format("15:04:05"))
+					}
+					panelLines = append(panelLines, header)
+					panelLines = append(panelLines, formatDiffBodyLines(d)...)
+					panelLines = append(panelLines, "")
+				}
+				m.openPanel("/diff 近期修改", panelLines, nil, 0)
+			}
+		default:
+			m.setNotice("用法: /diff [expand|collapse]")
+		}
 	case "/bell":
 		if len(parts) < 2 {
 			return m.openArgMenu("/bell ", "鈴聲選單無法開啟")
@@ -1158,6 +1196,10 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.lastDiffAt = d.At
 				}
 			}
+			if len(msg.diffs) > 0 {
+				start := max(len(msg.diffs)-20, 0)
+				m.recentDiffs = append([]diffEntry(nil), msg.diffs[start:]...)
+			}
 			return m, nil
 		}
 		shown := false
@@ -1166,17 +1208,15 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				continue
 			}
 			m.lastDiffAt = d.At
-			m.lines = append(m.lines, toolStyle.Render("  ⚙ 修改檔案 "+sanitizeDisplayText(d.Path)))
-			for _, line := range d.Lines {
-				line = sanitizeDisplayText(line)
-				switch {
-				case strings.HasPrefix(line, "+ "):
-					m.lines = append(m.lines, successStyle.Render("  "+line))
-				case strings.HasPrefix(line, "- "):
-					m.lines = append(m.lines, errorStyle.Render("  "+line))
-				default:
-					m.lines = append(m.lines, statusStyle.Render("  "+line))
-				}
+			m.recentDiffs = append(m.recentDiffs, d)
+			if len(m.recentDiffs) > 20 {
+				m.recentDiffs = m.recentDiffs[len(m.recentDiffs)-20:]
+			}
+			if m.diffExpanded {
+				m.lines = append(m.lines, toolStyle.Render("  ⚙ 修改檔案 "+sanitizeDisplayText(d.Path)))
+				m.lines = append(m.lines, formatDiffBodyLines(d)...)
+			} else {
+				m.lines = append(m.lines, formatDiffSummaryLine(d))
 			}
 			shown = true
 		}
