@@ -167,6 +167,10 @@ type tuiModel struct {
 	deciding      bool
 	approvalErr   string
 	lastPollError bool
+
+	// Herdr OSC 7501 status (herdr_status.go)
+	herdrState string // last reported state
+	herdrErr   bool   // last reply errored
 }
 
 func initialTUIModel(sender *gatewaySender) tuiModel {
@@ -595,6 +599,7 @@ func (m *tuiModel) submitTextDisplay(display, text string) tea.Cmd {
 	}
 	m.lines = append(m.lines, "")
 	m.busy = true
+	m.herdrErr = false
 	m.gen++
 	gen := m.gen
 	m.stream = ""
@@ -986,7 +991,9 @@ func (m *tuiModel) approvalBox() string {
 	return boxStyle.Width(inner).Render(b.String())
 }
 
-func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+// update is the TUI message loop; Update (herdr_status.go) wraps
+// it to report OSC 7501 Herdr status transitions.
+func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = max(msg.Width, 20), max(msg.Height, 8)
@@ -1193,6 +1200,7 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.lines = append(m.lines, rendered)
 		}
 		if msg.err != nil {
+			m.herdrErr = true
 			m.lines = append(m.lines, toolStyle.Render("error: "+msg.err.Error()))
 		}
 		m.lines = append(m.lines, "")

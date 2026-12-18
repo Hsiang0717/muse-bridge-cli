@@ -623,6 +623,15 @@ func runTerminal(in io.Reader, out io.Writer, s terminalSender) {
 		fmt.Fprint(out, text)
 		mu.Unlock()
 	}
+	// OSC 7501 status for Herdr native tracking; only on a real
+	// terminal so piped protocol output stays clean. The sequence
+	// is zero-width and never lands inside the REPLY markers.
+	report := func(state string) {
+		if f, ok := out.(*os.File); ok && isTerminal(f) {
+			print(osc7501Sequence(state, ""))
+		}
+	}
+	report("idle")
 	print("<<<MUSE-READY>>>\n")
 
 	type queued struct{ text string }
@@ -671,6 +680,7 @@ func runTerminal(in io.Reader, out io.Writer, s terminalSender) {
 		// Record a local fingerprint so the TUI can label this
 		// message's origin （hc） without a marker in the body.
 		recordHCSent(q.text)
+		report("working")
 		reply, err := s.Send(outgoingMessage(q.text, true))
 		var b strings.Builder
 		b.WriteString("<<<MUSE-REPLY-BEGIN>>>\n")
@@ -681,6 +691,11 @@ func runTerminal(in io.Reader, out io.Writer, s terminalSender) {
 		}
 		b.WriteString("<<<MUSE-REPLY-END>>>\n<<<MUSE-READY>>>\n")
 		print(b.String())
+		if err != nil {
+			report("error")
+		} else {
+			report("done")
+		}
 	}
 }
 

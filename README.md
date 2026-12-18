@@ -55,6 +55,8 @@ hc read muse --lines 50
 
 送出後先等 `<<<MUSE-RECEIVED #N>>>`：看到它代表訊息已收到並排入佇列（前一則還在回覆時也會立刻出現），不要因為還沒回覆就重送，重送會變成兩則。序號每則遞增；多行訊息用 `<<<BEGIN>>>` … `<<<SEND>>>` 包起來，收到 `<<<SEND>>>` 才算一則完整訊息並回執。永遠送到名稱 `muse`，不要用 `t8x` 這類地址——terminal 重開地址就變，名稱不變。
 
+TUI 與 terminal 模式會輸出 OSC 7501 狀態（idle/working/done/blocked/error，等核准時 blocked 加 `kind=permission`），Herdr 原生追蹤 status/turn，`hc wait muse` 可直接等它停下來。Muse 經 `herdr.hc` 送訊給其他 agent 時會注入 `HC_TERMINAL_ID`，訊息帶 `<hc from="tXX muse">` 來源標籤；send 結果附帶目標前景程式（`[hc-target] foreground=...`），送之前先確認對方是 shell 還是 TUI/agent。
+
 ## 指令
 
 | 指令 | 用途 |

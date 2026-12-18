@@ -384,7 +384,7 @@ func toolDefs() []any {
 			"inputSchema": obj(map[string]any{"path": str, "content": str, "mode": str}, "path", "content")},
 		map[string]any{"name": "muse.exec", "description": "Run a shell command in the root.",
 			"inputSchema": obj(map[string]any{"command": str, "timeout_seconds": num}, "command")},
-		map[string]any{"name": "herdr.hc", "description": "Run Herdr hc with an args array (attach rejected).",
+		map[string]any{"name": "herdr.hc", "description": "Run Herdr hc with an args array (attach rejected). Sends carry the muse source tag; send results append the target foreground program.",
 			"inputSchema": obj(map[string]any{
 				"args":  map[string]any{"type": "array", "items": str},
 				"stdin": str, "timeout_seconds": num}, "args")},
@@ -556,10 +556,28 @@ func callTool(name string, args map[string]any) (string, error) {
 		}
 		cmd := exec.Command("hc", argv...)
 		cmd.Dir = getServeRoot()
+		// Source tag: with HC_TERMINAL_ID set, hc wraps sends in
+		// <hc from="tXX muse"> instead of looking like user input.
+		cmd.Env = hcEnv(os.Environ(), museTerminalID())
 		if s := strArg(args, "stdin"); s != "" {
 			cmd.Stdin = strings.NewReader(s)
 		}
-		return runCmd(cmd, timeout)
+		// Warn, never block: attach the target's foreground program
+		// to send results so the caller sees what received it
+		// (a TUI/agent is not a shell).
+		target := parseHCSendTarget(argv)
+		info := ""
+		if target != "" {
+			info = hcTargetInfo(target, cmd.Env)
+		}
+		out, err := runCmd(cmd, timeout)
+		if info != "" {
+			if out != "" && !strings.HasSuffix(out, "\n") {
+				out += "\n"
+			}
+			out += info + "\n"
+		}
+		return out, err
 	}
 	return "", fmt.Errorf("unknown tool: %s", name)
 }
