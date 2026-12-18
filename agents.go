@@ -30,6 +30,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -244,29 +245,60 @@ func agentsBlock(files []agentsFile) string {
 	return b.String()
 }
 
-// stripAgentsBlock removes leading injected instruction blocks
-// from a history message so the TUI does not render them.
-func stripAgentsBlock(text string) string {
+// agentsIntroPrefix starts the injection block's intro line.
+const agentsIntroPrefix = "以下是本機的常駐指令"
+
+// stripAgentsBlockInfo removes injected instruction blocks from a
+// history message wherever they appear (leading, after legacy
+// [project:] markers, or mid-text in gateway display_text), plus
+// the zh intro line, and reports how many <agents-md> files were
+// removed so the UI can show a one-line indicator instead of the
+// whole block. An unclosed block (truncated display_text) is cut
+// to the end of the text.
+func stripAgentsBlockInfo(text string) (string, int) {
+	count := 0
 	rest := text
 	for {
-		trimmed := strings.TrimLeft(rest, " \t\r\n")
-		if strings.HasPrefix(trimmed, "以下是本機的常駐指令") {
-			if i := strings.Index(trimmed, "\n"); i >= 0 {
-				rest = trimmed[i+1:]
-				continue
-			}
-			return ""
+		start := strings.Index(rest, "<agents-md ")
+		if start < 0 {
+			break
 		}
-		if strings.HasPrefix(trimmed, "<agents-md ") {
-			end := strings.Index(trimmed, "</agents-md>")
-			if end < 0 {
-				return rest
-			}
-			rest = trimmed[end+len("</agents-md>"):]
+		end := strings.Index(rest[start:], "</agents-md>")
+		count++
+		if end < 0 {
+			rest = rest[:start]
+			break
+		}
+		rest = rest[:start] + rest[start+end+len("</agents-md>"):]
+	}
+	// Drop the intro line wherever it stands.
+	lines := strings.Split(rest, "\n")
+	kept := lines[:0]
+	for _, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), agentsIntroPrefix) {
 			continue
 		}
-		return strings.TrimLeft(rest, " \t\r\n")
+		kept = append(kept, line)
 	}
+	rest = strings.Join(kept, "\n")
+	// Collapse blank runs left behind by removed blocks.
+	for strings.Contains(rest, "\n\n\n") {
+		rest = strings.ReplaceAll(rest, "\n\n\n", "\n\n")
+	}
+	return strings.Trim(rest, " \t\r\n"), count
+}
+
+// stripAgentsBlock removes injected instruction blocks from a
+// history message so the TUI does not render them.
+func stripAgentsBlock(text string) string {
+	clean, _ := stripAgentsBlockInfo(text)
+	return clean
+}
+
+// agentsLoadedIndicator is the one-line stand-in shown in the TUI
+// and exports where an injected block was stripped.
+func agentsLoadedIndicator(count int) string {
+	return fmt.Sprintf("[AGENTS.md 已載入: %d 檔]", count)
 }
 
 // --- per-session injection state (muse-config.json) ---
@@ -279,6 +311,18 @@ func agentsSessionKey(sessionID string) string {
 }
 
 func agentsInjectedFingerprint(sessionID string) string {
+	// Read the disk config fresh: loadConfig caches for the process
+	// lifetime, so a TUI and an hc terminal running side by side
+	// would each inject once into the same session if this only
+	// consulted the cache. The disk record is the shared truth.
+	if b, err := os.ReadFile(configPath()); err == nil {
+		var disk config
+		if json.Unmarshal(b, &disk) == nil {
+			if fp, ok := disk.AgentsInjected[agentsSessionKey(sessionID)]; ok {
+				return fp
+			}
+		}
+	}
 	cfg := loadConfig()
 	return cfg.AgentsInjected[agentsSessionKey(sessionID)]
 }
@@ -287,14 +331,14 @@ func markAgentsInjected(sessionID, fingerprint string) {
 	loadConfig()
 	cfgMu.Lock()
 	defer cfgMu.Unlock()
+	mergeDiskConfigLocked()
 	if cfgVal.AgentsInjected == nil {
 		cfgVal.AgentsInjected = map[string]string{}
 	}
-	if fingerprint == "" {
-		delete(cfgVal.AgentsInjected, agentsSessionKey(sessionID))
-	} else {
-		cfgVal.AgentsInjected[agentsSessionKey(sessionID)] = fingerprint
-	}
+	// Store "" as an explicit tombstone on clear (/agents reload):
+	// deleting the key would let mergeDiskConfigLocked resurrect
+	// the disk value on the very save that clears it.
+	cfgVal.AgentsInjected[agentsSessionKey(sessionID)] = fingerprint
 	saveConfigLocked()
 }
 

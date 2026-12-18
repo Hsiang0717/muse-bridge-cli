@@ -437,10 +437,24 @@ func (m *tuiModel) renderSync(msgs []syncMessage) int {
 			label = "You"
 			style = userStyle
 			var viaHC bool
-			text, viaHC = stripMessageMarkers(text)
+			var agentsFiles int
+			text, viaHC, agentsFiles = stripMessageMarkersInfo(text)
 			if viaHC || wasSentViaHC(text) {
 				label += "（hc）"
 			}
+			if agentsFiles > 0 {
+				// One-line stand-in; never render the block itself.
+				indicator := agentsLoadedIndicator(agentsFiles)
+				if text == "" {
+					text = indicator
+				} else {
+					text = indicator + "\n" + text
+				}
+			}
+		} else {
+			// Gateway display_text may carry the block on either
+			// role; strip it on render regardless.
+			text = stripAgentsBlock(text)
 		}
 		if msg.Source != "" {
 			label += "（" + msg.Source + "）"

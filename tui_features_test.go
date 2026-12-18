@@ -49,6 +49,26 @@ func TestExportTranscript(t *testing.T) {
 	}
 }
 
+func TestExportStripsAgentsBlock(t *testing.T) {
+	proj := t.TempDir()
+	writeAgentsFile(t, filepath.Join(proj, "AGENTS.md"), "secret rule")
+	block := agentsBlock(discoverAgentsFiles(proj, "", nil))
+	lines := []string{"You", block + "\nhello", "", "Muse", "hi"}
+	text := transcriptText(lines, proj, "muse: proj")
+	if strings.Contains(text, "<agents-md") || strings.Contains(text, "secret rule") ||
+		strings.Contains(text, "以下是本機的常駐指令") {
+		t.Fatalf("block exported:\n%s", text)
+	}
+	if !strings.Contains(text, "[AGENTS.md 已載入: 1 檔]\nhello") {
+		t.Fatalf("indicator missing:\n%s", text)
+	}
+	// Already-indicated lines are not double-indicated.
+	text = transcriptText([]string{"[AGENTS.md 已載入: 1 檔]\nhello"}, proj, "s")
+	if strings.Count(text, "[AGENTS.md 已載入:") != 1 {
+		t.Fatalf("double indicator:\n%s", text)
+	}
+}
+
 func TestThemeToggle(t *testing.T) {
 	defer applyTheme("dark")
 	if !applyTheme("light") || glamourStyle != "light" {

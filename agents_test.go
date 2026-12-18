@@ -149,20 +149,79 @@ func TestSendStreamInInjectsAgentsOnce(t *testing.T) {
 	if _, err := s.SendStreamIn(sess, "second", nil, nil); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.SendStreamIn(sess, "third", nil, nil); err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(sent[0], "<agents-md") || !strings.HasSuffix(sent[0], "first") {
 		t.Fatalf("first send = %q", sent[0])
 	}
-	if sent[1] != "second" {
-		t.Fatalf("second send = %q", sent[1])
+	if sent[1] != "second" || sent[2] != "third" {
+		t.Fatalf("later sends must be plain: %q %q", sent[1], sent[2])
+	}
+	injected := 0
+	for _, text := range sent {
+		if strings.Contains(text, "<agents-md") {
+			injected++
+		}
+	}
+	if injected != 1 {
+		t.Fatalf("injected %d times in 3 sends, want 1", injected)
 	}
 }
 
 func TestStripAgentsBlock(t *testing.T) {
 	proj := t.TempDir()
 	writeAgentsFile(t, filepath.Join(proj, "AGENTS.md"), "rule")
+	writeAgentsFile(t, filepath.Join(proj, ".agents", "AGENTS.md"), "base rule")
 	block := agentsBlock(discoverAgentsFiles(proj, "", nil))
-	clean, _ := stripMessageMarkers(block + "\nactual question")
-	if clean != "actual question" {
-		t.Fatalf("clean = %q", clean)
+	cases := map[string]string{
+		"leading":          block + "\nactual question",
+		"after project":    "[project: C:\\proj]\n" + block + "\nactual question",
+		"after via hc":     "[project: C:\\proj]\n[via hc]\n" + block + "\nactual question",
+		"before markers":   block + "[via hc]\nactual question",
+		"mid text":         "prefix\n" + block + "\nactual question",
+		"intro only":       "以下是本機的常駐指令（AGENTS.md / CLAUDE.md），請遵守。\nactual question",
+		"unclosed display": "actual question\n" + block[:len(block)-len("</agents-md>\n")],
+	}
+	for name, in := range cases {
+		clean, _, n := stripMessageMarkersInfo(in)
+		if strings.Contains(clean, "<agents-md") ||
+			strings.Contains(clean, "以下是本機的常駐指令") ||
+			strings.Contains(clean, "standing") && strings.Contains(clean, "rule") && name != "mid text" {
+			t.Fatalf("%s: block leaked: %q", name, clean)
+		}
+		if !strings.Contains(clean, "actual question") {
+			t.Fatalf("%s: question lost: %q", name, clean)
+		}
+		if name != "intro only" && n != 2 {
+			t.Fatalf("%s: stripped %d files, want 2", name, n)
+		}
+	}
+	// via hc still detected when markers follow the block.
+	if _, via, _ := stripMessageMarkersInfo(block + "[via hc]\nq"); !via {
+		t.Fatal("via hc not detected after block")
+	}
+	if got := agentsLoadedIndicator(3); got != "[AGENTS.md 已載入: 3 檔]" {
+		t.Fatalf("indicator = %q", got)
+	}
+}
+
+func TestRenderSyncAgentsIndicator(t *testing.T) {
+	proj := t.TempDir()
+	writeAgentsFile(t, filepath.Join(proj, "AGENTS.md"), "secret rule")
+	block := agentsBlock(discoverAgentsFiles(proj, "", nil))
+	m := &tuiModel{seen: map[string]bool{}}
+	m.renderSync([]syncMessage{
+		{Seq: 1, ID: "u1", Role: "user", Text: "[project: C:\\proj]\n" + block + "\nhello"},
+		{Seq: 2, ID: "a1", Role: "assistant", Text: block + "\nanswer"},
+	})
+	joined := strings.Join(m.lines, "\n")
+	if strings.Contains(joined, "<agents-md") || strings.Contains(joined, "secret rule") ||
+		strings.Contains(joined, "以下是本機的常駐指令") {
+		t.Fatalf("block rendered:\n%s", joined)
+	}
+	if !strings.Contains(joined, "[AGENTS.md 已載入: 1 檔]\nhello") ||
+		!strings.Contains(joined, "answer") {
+		t.Fatalf("indicator/question missing:\n%s", joined)
 	}
 }

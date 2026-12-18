@@ -33,7 +33,10 @@ muse.exe 讀取本機的 AGENTS.md / CLAUDE.md 作為常駐指令，session
 - 合計上限 32 KiB（Codex `project_doc_max_bytes` 預設），超出截斷並在
   注入內容中註明。
 - 注入格式：`<agents-md path="...">內容</agents-md>` 逐檔分隔；
-  TUI 顯示歷史時會剝除，不刷版。
+  TUI 顯示歷史與 `/export` 時會剝除整塊（含開頭說明行），
+  只留一行 `[AGENTS.md 已載入: N 檔]`，不刷版。注入指紋以
+  磁碟上的 `muse-config.json` 為準，TUI 與 hc terminal 並行
+  時也只注入一次。
 
 ## 與各工具的對照
 

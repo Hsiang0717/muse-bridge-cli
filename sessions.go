@@ -309,8 +309,21 @@ func outgoingMessage(text string, viaHC bool) string {
 // (or with message_prefix enabled), and reports whether the
 // message arrived via hc.
 func stripMessageMarkers(text string) (clean string, viaHC bool) {
-	rest := stripAgentsBlock(text)
-	for i := 0; i < 2; i++ {
+	clean, viaHC, _ = stripMessageMarkersInfo(text)
+	return clean, viaHC
+}
+
+// stripMessageMarkersInfo is stripMessageMarkers plus the number
+// of injected AGENTS.md files stripped, for the one-line TUI
+// indicator. Markers and the injection block are stripped in any
+// interleaving: the block may precede or follow the legacy
+// [project:] / [via hc] lines depending on which surface sent it.
+func stripMessageMarkersInfo(text string) (clean string, viaHC bool, agentsFiles int) {
+	rest := text
+	for {
+		var n int
+		rest, n = stripAgentsBlockInfo(rest)
+		agentsFiles += n
 		line, tail, found := strings.Cut(rest, "\n")
 		trimmed := strings.TrimSpace(line)
 		switch {
@@ -318,12 +331,11 @@ func stripMessageMarkers(text string) (clean string, viaHC bool) {
 		case trimmed == viaHCMarker:
 			viaHC = true
 		default:
-			return rest, viaHC
+			return rest, viaHC, agentsFiles
 		}
 		if !found {
-			return "", viaHC
+			return "", viaHC, agentsFiles
 		}
 		rest = tail
 	}
-	return rest, viaHC
 }

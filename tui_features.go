@@ -78,7 +78,19 @@ func transcriptText(lines []string, project, sessionLabel string) string {
 	fmt.Fprintf(&b, "# Muse 對話匯出\n\n- 專案: %s\n- Session: %s\n- 匯出時間: %s\n\n",
 		project, sessionLabel, time.Now().Format("2006-01-02 15:04:05"))
 	for _, l := range lines {
-		b.WriteString(strings.TrimRight(stripANSI(l), " "))
+		// Never export the injected AGENTS.md block, even if an
+		// older render left it in the transcript lines; keep the
+		// one-line indicator instead.
+		clean, agentsFiles := stripAgentsBlockInfo(stripANSI(l))
+		if agentsFiles > 0 && !strings.Contains(clean, "[AGENTS.md 已載入:") {
+			indicator := agentsLoadedIndicator(agentsFiles)
+			if clean == "" {
+				clean = indicator
+			} else {
+				clean = indicator + "\n" + clean
+			}
+		}
+		b.WriteString(strings.TrimRight(clean, " "))
 		b.WriteString("\n")
 	}
 	return b.String()
