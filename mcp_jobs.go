@@ -287,16 +287,143 @@ func (m *jobManager) Start(spec jobSpec) (jobSnapshot, error) {
 	m.jobs[id] = job
 	m.mu.Unlock()
 
-	go m.watchJob(job, cmd, cleanup, spec.Timeout, spec.IdleTimeout)
+	waitCh := make(chan error, 1)
+	go func() { waitCh <- cmd.Wait() }()
+	go m.watchJob(job, waitCh, cleanup, spec.Timeout, spec.IdleTimeout)
 	return job.snapshot(), nil
 }
 
-func (m *jobManager) watchJob(job *managedJob, cmd *exec.Cmd, cleanup func(), timeout, idleTimeout time.Duration) {
+// switchableWriter buffers command output in memory while an exec call is
+// still synchronous, and atomically flushes + redirects all future writes
+// into a cappedLogWriter when the running process is promoted to a job.
+type switchableWriter struct {
+	mu       sync.Mutex
+	buf      *boundedBuffer
+	promoted *cappedLogWriter
+}
+
+func newSwitchableWriter(limit int) *switchableWriter {
+	return &switchableWriter{buf: &boundedBuffer{limit: limit}}
+}
+
+func (w *switchableWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.promoted != nil {
+		return w.promoted.Write(p)
+	}
+	return w.buf.Write(p)
+}
+
+func (w *switchableWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
+}
+
+func (w *switchableWriter) Truncated() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Truncated()
+}
+
+func (w *switchableWriter) promote(lw *cappedLogWriter) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.promoted != nil {
+		return
+	}
+	if initial := w.buf.String(); initial != "" {
+		_, _ = lw.Write([]byte(initial))
+	}
+	w.promoted = lw
+}
+
+type adoptSpec struct {
+	PID           int
+	Proc          *procHandle
+	WaitCh        <-chan error
+	Cleanup       func()
+	StdoutW       *switchableWriter
+	StderrW       *switchableWriter
+	StartedAt     time.Time
+	ProjectRoot   string
+	Label         string
+	Timeout       time.Duration
+	IdleTimeout   time.Duration
+	Notify        bool
+	NotifySession string
+}
+
+// Adopt transfers ownership of an already-running process (started by
+// muse.exec) into the job manager without killing or restarting it.
+func (m *jobManager) Adopt(a adoptSpec) (jobSnapshot, error) {
+	if a.Timeout <= 0 {
+		a.Timeout = defaultJobTimeout
+	}
+	if a.Timeout > maxJobTimeout {
+		a.Timeout = maxJobTimeout
+	}
+	if err := os.MkdirAll(m.logDir, 0o700); err != nil {
+		return jobSnapshot{}, fmt.Errorf("create job log dir: %w", err)
+	}
+	id := generateJobID()
+	logPath := filepath.Join(m.logDir, id+".log")
+	lw, err := newCappedLogWriter(logPath, maxJobLogBytes)
+	if err != nil {
+		return jobSnapshot{}, fmt.Errorf("create job log: %w", err)
+	}
+	if a.StdoutW != nil {
+		a.StdoutW.promote(lw)
+	}
+	if a.StderrW != nil {
+		a.StderrW.promote(lw)
+	}
+
+	notifyStatus := "disabled"
+	if a.Notify {
+		notifyStatus = "pending"
+	}
+	started := a.StartedAt
+	if started.IsZero() {
+		started = time.Now()
+	}
+	job := &managedJob{
+		id:            id,
+		label:         strings.TrimSpace(a.Label),
+		projectRoot:   a.ProjectRoot,
+		status:        "running",
+		pid:           a.PID,
+		startedAt:     started,
+		logPath:       logPath,
+		logWriter:     lw,
+		proc:          a.Proc,
+		notify:        a.Notify,
+		notifySession: strings.TrimSpace(a.NotifySession),
+		notifyStatus:  notifyStatus,
+		doneCh:        make(chan struct{}),
+	}
+
+	m.mu.Lock()
+	m.pruneLocked(time.Now())
+	m.jobs[id] = job
+	m.mu.Unlock()
+
+	cleanup := a.Cleanup
+	if cleanup == nil {
+		cleanup = func() {}
+	}
+	rem := a.Timeout - time.Since(started)
+	if rem < time.Second {
+		rem = time.Second
+	}
+	go m.watchJob(job, a.WaitCh, cleanup, rem, a.IdleTimeout)
+	return job.snapshot(), nil
+}
+
+func (m *jobManager) watchJob(job *managedJob, waitCh <-chan error, cleanup func(), timeout, idleTimeout time.Duration) {
 	defer close(job.doneCh)
 	defer cleanup()
-
-	waitCh := make(chan error, 1)
-	go func() { waitCh <- cmd.Wait() }()
 
 	timeoutTimer := time.NewTimer(timeout)
 	defer timeoutTimer.Stop()

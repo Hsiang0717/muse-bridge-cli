@@ -507,3 +507,78 @@ func TestWindowsNativePwshUTF8AndBatchGuard(t *testing.T) {
 		t.Fatalf("Kill windows job failed: %+v err=%v", killed, err)
 	}
 }
+
+func TestExecAutoDetachHandoffPreservesOutputAndNotifies(t *testing.T) {
+	dir := t.TempDir()
+	jm := newJobManager(t.TempDir())
+	jm.notifyTTL = 2 * time.Second
+	jm.retryDelays = []time.Duration{20 * time.Millisecond}
+	defer jm.stopAll()
+
+	notified := make(chan string, 2)
+	jm.notifyFn = func(projectRoot, sessionTarget, text string) error {
+		notified <- text
+		return nil
+	}
+
+	// Command prints before detach, sleeps past detach threshold, prints after detach, then exits 0.
+	spec := execSpec{
+		Command: "echo before-detach; sleep 0.6; echo after-detach",
+		Dir:     dir,
+		Timeout: 10 * time.Second,
+	}
+	if runtime.GOOS == "windows" {
+		spec = execSpec{
+			Command: "Write-Output 'before-detach'; Start-Sleep -Milliseconds 700; Write-Output 'after-detach'",
+			Shell:   "pwsh",
+			Dir:     dir,
+			Timeout: 10 * time.Second,
+		}
+	}
+
+	res, err := runExecSpecWithAutoDetach(spec, autoDetachOpts{
+		Manager:     jm,
+		DetachAfter: 180 * time.Millisecond,
+		JobTimeout:  10 * time.Second,
+		ProjectRoot: dir,
+		Label:       "auto-handoff",
+		Notify:      true,
+	})
+	if err != nil {
+		t.Fatalf("runExecSpecWithAutoDetach failed: %v", err)
+	}
+	if !res.Detached || res.JobID == "" || !res.Notify {
+		t.Fatalf("expected auto-detached result, got %+v", res)
+	}
+
+	// Wait for the promoted background job to complete and fire notification.
+	select {
+	case msg := <-notified:
+		if !strings.Contains(msg, "[MUSE-JOB-EVENT]") || !strings.Contains(msg, "job="+res.JobID) || !strings.Contains(msg, "status=done") {
+			t.Fatalf("unexpected notification: %q", msg)
+		}
+	case <-time.After(6 * time.Second):
+		snap, _ := jm.Get(res.JobID)
+		t.Fatalf("timed out waiting for auto-detached job completion (snap=%+v)", snap)
+	}
+
+	// Verify BOTH pre-detach and post-detach output landed in the job log.
+	logRes, err := jm.ReadLog(res.JobID, 0, 8192, 0)
+	if err != nil {
+		t.Fatalf("ReadLog failed: %v", err)
+	}
+	if !strings.Contains(logRes.Content, "before-detach") || !strings.Contains(logRes.Content, "after-detach") {
+		t.Fatalf("log missing pre/post detach output: %q", logRes.Content)
+	}
+
+	// Verify resolveExecDetachAfter defaults and overrides.
+	if d := resolveExecDetachAfter(map[string]any{}, 60*time.Second); d != defaultExecDetachAfter {
+		t.Fatalf("default detach = %s, want %s", d, defaultExecDetachAfter)
+	}
+	if d := resolveExecDetachAfter(map[string]any{"detach_after_seconds": float64(0)}, 60*time.Second); d != 0 {
+		t.Fatalf("explicit 0 detach = %s, want 0", d)
+	}
+	if d := resolveExecDetachAfter(map[string]any{"timeout_seconds": float64(5)}, 5*time.Second); d != 0 {
+		t.Fatalf("short explicit timeout should disable auto-detach, got %s", d)
+	}
+}

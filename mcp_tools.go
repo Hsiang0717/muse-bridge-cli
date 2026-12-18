@@ -41,10 +41,12 @@ func toolDefs() []any {
 				"project": proj}, "path", "old_text", "new_text")},
 		map[string]any{"name": "muse.write", "description": "Write a file (overwrite atomically or append), creating parent dirs.",
 			"inputSchema": obj(map[string]any{"path": str, "content": str, "mode": str, "project": proj}, "path", "content")},
-		map[string]any{"name": "muse.exec", "description": "Run a bounded command in the root. Pass either command (with optional shell: cmd|pwsh|sh) or argv array (no shell). Set format=\"json\" for structured exit_code/stdout/stderr/duration_ms.",
+		map[string]any{"name": "muse.exec", "description": "Run a bounded command in the root. Pass either command (with optional shell: cmd|pwsh|sh) or argv array (no shell). Commands exceeding detach_after_seconds (default 20s; 0 disables) are seamlessly handed off to the local job harness and notify on completion. Set format=\"json\" for structured output.",
 			"inputSchema": obj(map[string]any{
 				"command": str, "argv": strArr, "shell": str, "cwd": str, "stdin": str,
-				"timeout_seconds": num, "format": str, "project": proj})},
+				"timeout_seconds": num, "detach_after_seconds": num, "idle_timeout_seconds": num,
+				"notify": boolean, "notify_session": str, "label": str,
+				"format": str, "project": proj})},
 		map[string]any{"name": "muse.job_start", "description": "Start a long-running background job managed natively by muse serve (no hc required). Wakes the Muse session once on completion/failure/timeout/stall when notify=true (default).",
 			"inputSchema": obj(map[string]any{
 				"command": str, "argv": strArr, "shell": str, "cwd": str, "stdin": str,
@@ -352,13 +354,41 @@ func parseExecSpec(root string, args map[string]any, timeout time.Duration) (exe
 	}, nil
 }
 
+func resolveExecDetachAfter(args map[string]any, timeout time.Duration) time.Duration {
+	_, hasExplicitTimeout := args["timeout_seconds"].(float64)
+	if raw, ok := args["detach_after_seconds"].(float64); ok {
+		if raw <= 0 {
+			return 0
+		}
+		d := time.Duration(raw * float64(time.Second))
+		if d > 600*time.Second {
+			d = 600 * time.Second
+		}
+		return d
+	}
+	if hasExplicitTimeout && timeout <= defaultExecDetachAfter {
+		return 0
+	}
+	return defaultExecDetachAfter
+}
+
 func toolExec(root string, args map[string]any) (string, error) {
 	timeout := timeoutArg(args, 60*time.Second)
 	spec, err := parseExecSpec(root, args, timeout)
 	if err != nil {
 		return "", err
 	}
-	res, err := runExecSpec(spec)
+	detachAfter := resolveExecDetachAfter(args, timeout)
+	res, err := runExecSpecWithAutoDetach(spec, autoDetachOpts{
+		Manager:       defaultJobManager,
+		DetachAfter:   detachAfter,
+		JobTimeout:    defaultJobTimeout,
+		IdleTimeout:   durationArg(args, "idle_timeout_seconds", 0, maxJobTimeout),
+		ProjectRoot:   root,
+		Label:         strArg(args, "label"),
+		Notify:        boolArg(args, "notify", true),
+		NotifySession: strArg(args, "notify_session"),
+	})
 	if err != nil {
 		return "", err
 	}
@@ -368,6 +398,10 @@ func toolExec(root string, args map[string]any) (string, error) {
 			return "", err
 		}
 		return string(b), nil
+	}
+	if res.Detached {
+		return fmt.Sprintf("[AUTO-DETACHED] job_id=%s notify=%v log=%s\n%s\nUse muse.job_status / muse.job_read / muse.job_kill if needed.",
+			res.JobID, res.Notify, res.LogPath, res.Message), nil
 	}
 	// Legacy plain-text mode: combine stdout + stderr and surface errors.
 	combined := res.Stdout

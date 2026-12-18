@@ -191,6 +191,24 @@ type execResult struct {
 	Truncated  bool   `json:"truncated"`
 	TimedOut   bool   `json:"timed_out,omitempty"`
 	DurationMs int64  `json:"duration_ms"`
+	Detached   bool   `json:"detached,omitempty"`
+	JobID      string `json:"job_id,omitempty"`
+	LogPath    string `json:"log_path,omitempty"`
+	Notify     bool   `json:"notify,omitempty"`
+	Message    string `json:"message,omitempty"`
+}
+
+const defaultExecDetachAfter = 20 * time.Second
+
+type autoDetachOpts struct {
+	Manager       *jobManager
+	DetachAfter   time.Duration // <= 0 disables auto-detach
+	JobTimeout    time.Duration
+	IdleTimeout   time.Duration
+	ProjectRoot   string
+	Label         string
+	Notify        bool
+	NotifySession string
 }
 
 const pwshMaxEncodedChars = 24000 // safely under Windows 32,767-char CreateProcessW limit
@@ -344,6 +362,10 @@ func buildExecCmd(spec execSpec) (*exec.Cmd, func(), error) {
 }
 
 func runExecSpec(spec execSpec) (execResult, error) {
+	return runExecSpecWithAutoDetach(spec, autoDetachOpts{})
+}
+
+func runExecSpecWithAutoDetach(spec execSpec, opts autoDetachOpts) (execResult, error) {
 	if spec.Timeout <= 0 {
 		spec.Timeout = 60 * time.Second
 	}
@@ -351,55 +373,117 @@ func runExecSpec(spec execSpec) (execResult, error) {
 	if err != nil {
 		return execResult{}, err
 	}
-	defer cleanup()
 
-	stdoutBuf := &boundedBuffer{limit: maxCmdOutputBytes}
-	stderrBuf := &boundedBuffer{limit: maxCmdOutputBytes}
-	cmd.Stdout = stdoutBuf
-	cmd.Stderr = stderrBuf
+	stdoutW := newSwitchableWriter(maxCmdOutputBytes)
+	stderrW := newSwitchableWriter(maxCmdOutputBytes)
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
 
 	start := time.Now()
 	if err := cmd.Start(); err != nil {
+		cleanup()
 		return execResult{}, err
 	}
 	proc := attachProcTree(cmd)
-	defer proc.Close()
+	transferred := false
+	defer func() {
+		if !transferred {
+			proc.Close()
+			cleanup()
+		}
+	}()
 
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 
-	select {
-	case waitErr := <-done:
-		res := execResult{
-			ExitCode:   0,
-			Stdout:     stdoutBuf.String(),
-			Stderr:     stderrBuf.String(),
-			Truncated:  stdoutBuf.Truncated() || stderrBuf.Truncated(),
-			DurationMs: time.Since(start).Milliseconds(),
-		}
-		if waitErr != nil {
-			var exitErr *exec.ExitError
-			if errors.As(waitErr, &exitErr) {
-				res.ExitCode = exitErr.ExitCode()
-			} else {
-				res.ExitCode = -1
-			}
-		}
-		return res, nil
-	case <-time.After(spec.Timeout):
-		_ = proc.Kill()
+	timeoutTimer := time.NewTimer(spec.Timeout)
+	defer timeoutTimer.Stop()
+
+	var detachTimer *time.Timer
+	var detachCh <-chan time.Time
+	if opts.DetachAfter > 0 && opts.Manager != nil {
+		detachTimer = time.NewTimer(opts.DetachAfter)
+		defer detachTimer.Stop()
+		detachCh = detachTimer.C
+	}
+
+	for {
 		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
+		case waitErr := <-done:
+			res := execResult{
+				ExitCode:   0,
+				Stdout:     stdoutW.String(),
+				Stderr:     stderrW.String(),
+				Truncated:  stdoutW.Truncated() || stderrW.Truncated(),
+				DurationMs: time.Since(start).Milliseconds(),
+			}
+			if waitErr != nil {
+				var exitErr *exec.ExitError
+				if errors.As(waitErr, &exitErr) {
+					res.ExitCode = exitErr.ExitCode()
+				} else {
+					res.ExitCode = -1
+				}
+			}
+			return res, nil
+
+		case <-detachCh:
+			detachCh = nil // fire at most once
+			label := strings.TrimSpace(opts.Label)
+			if label == "" {
+				if spec.Command != "" {
+					label = strings.Join(strings.Fields(spec.Command), " ")
+				} else if len(spec.Argv) > 0 {
+					label = strings.Join(spec.Argv, " ")
+				}
+				if r := []rune(label); len(r) > 40 {
+					label = string(r[:40])
+				}
+			}
+			snap, adoptErr := opts.Manager.Adopt(adoptSpec{
+				PID:           cmd.Process.Pid,
+				Proc:          proc,
+				WaitCh:        done,
+				Cleanup:       cleanup,
+				StdoutW:       stdoutW,
+				StderrW:       stderrW,
+				StartedAt:     start,
+				ProjectRoot:   opts.ProjectRoot,
+				Label:         label,
+				Timeout:       opts.JobTimeout,
+				IdleTimeout:   opts.IdleTimeout,
+				Notify:        opts.Notify,
+				NotifySession: opts.NotifySession,
+			})
+			if adoptErr != nil {
+				// Adoption failed; keep waiting synchronously until timeout.
+				continue
+			}
+			transferred = true
+			return execResult{
+				Detached:   true,
+				JobID:      snap.JobID,
+				LogPath:    snap.LogPath,
+				Notify:     snap.Notify,
+				DurationMs: time.Since(start).Milliseconds(),
+				Message:    fmt.Sprintf("command exceeded %s and was automatically handed off to local job harness (%s); you will be notified on completion", opts.DetachAfter.Round(time.Second), snap.JobID),
+			}, nil
+
+		case <-timeoutTimer.C:
+			_ = proc.Kill()
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+			}
+			res := execResult{
+				ExitCode:   -1,
+				Stdout:     stdoutW.String(),
+				Stderr:     stderrW.String(),
+				Truncated:  stdoutW.Truncated() || stderrW.Truncated(),
+				TimedOut:   true,
+				DurationMs: time.Since(start).Milliseconds(),
+			}
+			return res, nil
 		}
-		res := execResult{
-			ExitCode:   -1,
-			Stdout:     stdoutBuf.String(),
-			Stderr:     stderrBuf.String(),
-			Truncated:  stdoutBuf.Truncated() || stderrBuf.Truncated(),
-			TimedOut:   true,
-			DurationMs: time.Since(start).Milliseconds(),
-		}
-		return res, nil
 	}
 }
