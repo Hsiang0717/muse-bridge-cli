@@ -124,7 +124,7 @@
 
 ## Session 模型（agent 實例，不是管道）
 
-- 一個 session = 一個 agent 實例（自己的上下文）。專案預設實例由 TUI 與 hc terminal **共用**：其他 agent `hc send muse` 的訊息直接進使用者正在看的對話，TUI 標示「You（hc）」（terminal 送出時加 `[via hc]` 標記，顯示時剝除）。
+- 一個 session = 一個 agent 實例（自己的上下文）。專案預設實例由 TUI 與 hc terminal **共用**：其他 agent `hc send muse` 的訊息直接進使用者正在看的對話，TUI 標示「You（hc）」。訊息是純文字，不帶 `[project: 路徑]` / `[via hc]` 前綴（session 已綁定專案）；hc 來源由 terminal 寫入的本機指紋紀錄 `muse-hc-sent.jsonl` 對照標示，舊歷史的前綴顯示時剝除。`muse-config.json` 加 `"message_prefix": true` 可恢復舊前綴。
 - 需要平行/隔離上下文時開 sub-agent：TUI `/session new <名稱>`，或 `muse terminal --session <名稱>`（hc 名稱 `muse-<名稱>`）。切換 TUI 檢視（`/session <名稱>`）不改變專案預設綁定，hc terminal 不會被檢視切換帶走；`/session default` 回專案 agent。
 - 主對話（session_id 空）永遠獨立，專案工作不進主對話。
 - 遷移：舊設定分開的 `herdr_session_id` 自動統一到專案 session（專案已有就用專案的，否則沿用舊 herdr 的）；舊欄位保留為 legacy alias，不刪伺服器 session。session 失效（404）自動重建並回寫綁定，alias 一併更新。

@@ -466,10 +466,10 @@ func TestTerminalLoop(t *testing.T) {
 	var out bytes.Buffer
 	mock := &mockSender{}
 	runTerminal(in, &out, mock)
-	// Messages carry a [project: ...] prefix; markers stay stable.
-	if len(mock.got) != 2 || !strings.HasSuffix(mock.got[0], "\nhello") ||
-		!strings.HasSuffix(mock.got[1], "\nline1\nline2") ||
-		!strings.HasPrefix(mock.got[0], "[project: ") {
+	// Messages are plain text (no [project: ...] / [via hc]
+	// prefix); markers stay stable.
+	if len(mock.got) != 2 || mock.got[0] != "hello" ||
+		mock.got[1] != "line1\nline2" {
 		t.Fatalf("sender got %q", mock.got)
 	}
 	// Each message is acknowledged on arrival, before its reply.

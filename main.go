@@ -627,11 +627,12 @@ func runTerminal(in io.Reader, out io.Writer, s terminalSender) {
 			print("<<<MUSE-READY>>>\n")
 			continue
 		}
-		// Prefix each message with the current project so Muse knows
-		// the working scope (file MCP root follows it), plus a
-		// [via hc] marker so the TUI can label agent-originated
-		// messages in the shared project session.
-		reply, err := s.Send("[project: " + currentProject() + "]\n" + viaHCMarker + "\n" + q.text)
+		// Plain text: the session is already bound to the project
+		// (file MCP root follows it), so no [project: ...] prefix.
+		// Record a local fingerprint so the TUI can label this
+		// message's origin （hc） without a marker in the body.
+		recordHCSent(q.text)
+		reply, err := s.Send(outgoingMessage(q.text, true))
 		var b strings.Builder
 		b.WriteString("<<<MUSE-REPLY-BEGIN>>>\n")
 		if err != nil {

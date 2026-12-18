@@ -34,6 +34,8 @@
 - `/session default` — 回到專案預設 agent
 - `/session main` — 回到主對話
 
+訊息送出的是純文字，不再帶 `[project: 路徑]` / `[via hc]` 前綴（session 已綁定專案，路徑是多餘的）；hc 來源由本機指紋紀錄（exe 旁 `muse-hc-sent.jsonl`）標示。想恢復舊前綴，在 `muse-config.json` 加 `"message_prefix": true`。
+
 狀態列會顯示目前檢視的實例。TUI 閒置時每約 6 秒同步目前 session 的新訊息：在 web、手機或 `hc send muse` 送進同一個 session 的訊息，會自動出現在 TUI 裡（重複的會去重）。
 
 命令列：`muse terminal` 預設就是專案 agent（與 TUI 共用）；`muse terminal --session 名稱` 為某個 sub-agent 實例開 hc 終端，hc 名稱建議 `muse-<名稱>`（例如 `hc run --bg --name muse-reviewer muse.exe terminal --session reviewer`，其他 agent 用 `hc send muse-reviewer` 呼叫它）；`--session main` 用主對話。`muse send "訊息" --session 名稱` 送到指定實例。

@@ -414,7 +414,7 @@ func (m *tuiModel) renderSync(msgs []syncMessage) int {
 			style = userStyle
 			var viaHC bool
 			text, viaHC = stripMessageMarkers(text)
-			if viaHC {
+			if viaHC || wasSentViaHC(text) {
 				label += "（hc）"
 			}
 		}
@@ -560,7 +560,7 @@ func (m *tuiModel) submitTextDisplay(display, text string) tea.Cmd {
 	sender := m.sender
 	sessionID := m.sess.ID
 	m.rememberEcho("user", text)
-	full := "[project: " + currentProject() + "]\n" + text
+	full := outgoingMessage(text, false)
 	go func() {
 		reply, err := sender.SendStreamIn(sessionID, full,
 			func(partial string) {

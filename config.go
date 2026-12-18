@@ -42,11 +42,21 @@ type config struct {
 	// CopyOnRelease copies a mouse text selection when the button
 	// is released (mainstream terminal behavior). Nil = true.
 	CopyOnRelease *bool `json:"copy_on_release,omitempty"`
+	// MessagePrefix restores the legacy "[project: <path>]" (and
+	// "[via hc]") lines prepended to every outgoing message.
+	// Default false: the session is already project-bound, so the
+	// path was redundant clutter in every surface.
+	MessagePrefix bool `json:"message_prefix,omitempty"`
 }
 
 // copyOnRelease reports whether releasing a mouse selection copies
 // it automatically. Default true; set "copy_on_release": false in
 // muse-config.json to copy only via Ctrl+C / Ctrl+Shift+C.
+// messagePrefix reports whether outgoing messages carry the
+// legacy [project: ...] / [via hc] prefix lines. Default false;
+// set "message_prefix": true in muse-config.json to restore them.
+func messagePrefix() bool { return loadConfig().MessagePrefix }
+
 func copyOnRelease() bool {
 	cfg := loadConfig()
 	return cfg.CopyOnRelease == nil || *cfg.CopyOnRelease
@@ -122,6 +132,9 @@ func mergeDiskConfigLocked() {
 	}
 	if cfgVal.CopyOnRelease == nil && disk.CopyOnRelease != nil {
 		cfgVal.CopyOnRelease = disk.CopyOnRelease
+	}
+	if disk.MessagePrefix {
+		cfgVal.MessagePrefix = true
 	}
 	defer unifyLegacyHerdrSession(cfgVal)
 	known := map[string]int{}

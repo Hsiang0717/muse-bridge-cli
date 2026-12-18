@@ -18,8 +18,8 @@ import (
 )
 
 // normalizeForDedupe reduces text to its letter/digit/CJK core so
-// markdown markers, punctuation, whitespace, and the [project: ...] /
-// [via hc] prefixes do not defeat echo matching.
+// markdown markers, punctuation, whitespace, and any legacy
+// [project: ...] / [via hc] prefixes do not defeat echo matching.
 func normalizeForDedupe(text string) string {
 	text, _ = stripMessageMarkers(text)
 	var b strings.Builder

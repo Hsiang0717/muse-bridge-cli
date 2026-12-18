@@ -282,15 +282,32 @@ func dedupeSync(msgs []syncMessage, seen map[string]bool) []syncMessage {
 	return out
 }
 
-// viaHCMarker tags messages other agents send through the hc
-// terminal into the shared project session, so the TUI can label
-// their origin. It is stripped before display.
+// viaHCMarker is the legacy origin tag for hc terminal messages.
+// It is only sent when message_prefix is enabled; by default the
+// TUI labels hc origin from the local fingerprint record instead
+// (see hc_sent.go). Old history carrying it is still stripped.
 const viaHCMarker = "[via hc]"
 
-// stripMessageMarkers removes the machine prefixes muse.exe adds to
-// outgoing user messages ([project: ...] scope line, [via hc]
-// origin line, in either order) and reports whether the message
-// arrived via hc.
+// outgoingMessage prepares a user message for the gateway. Plain
+// text by default; with "message_prefix": true it restores the
+// legacy [project: <path>] scope line (plus [via hc] for terminal
+// messages).
+func outgoingMessage(text string, viaHC bool) string {
+	if !messagePrefix() {
+		return text
+	}
+	prefix := "[project: " + currentProject() + "]\n"
+	if viaHC {
+		prefix += viaHCMarker + "\n"
+	}
+	return prefix + text
+}
+
+// stripMessageMarkers removes the legacy machine prefixes
+// ([project: ...] scope line, [via hc] origin line, in either
+// order) from messages sent before plain-text became the default
+// (or with message_prefix enabled), and reports whether the
+// message arrived via hc.
 func stripMessageMarkers(text string) (clean string, viaHC bool) {
 	rest := text
 	for i := 0; i < 2; i++ {

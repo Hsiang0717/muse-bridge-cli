@@ -11,6 +11,7 @@ muse-config.json
 muse-go-config.json
 muse-go-profile/
 *-audit.log
+muse-hc-sent.jsonl
 *.log
 
 # Sync artifacts / backups
