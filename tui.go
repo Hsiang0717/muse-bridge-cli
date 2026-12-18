@@ -129,6 +129,8 @@ type tuiModel struct {
 	skillsProject string
 	skillsLoaded  bool
 
+	knownSessions []session // cached for /session submenu
+
 	// completion menu + shortcut overlay + visible status
 	comp            completionState
 	compDismissed   string // input value when Esc closed the menu
@@ -333,7 +335,12 @@ func (m *tuiModel) refreshCompletion() tea.Cmd {
 	m.compDismissed = ""
 	prevKind, prevQuery, prevIdx := m.comp.Kind, m.comp.Query, m.comp.Idx
 	m.ensureSkills()
-	st := detectCompletionWithSkills(value, m.input.Position(), m.files, m.skills)
+	projects, currentProj := listProjects()
+	st := detectCompletionCtx(value, m.input.Position(), m.files, m.skills, menuContext{
+		projects: projects, currentProj: currentProj,
+		sessions: m.knownSessions, currentSess: m.sess.ID,
+		bellOn: m.bellOnReply,
+	})
 	if st.Open && st.Kind == prevKind && st.Query == prevQuery && prevIdx < len(st.Items) {
 		st.Idx = prevIdx
 	}
@@ -732,7 +739,19 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 			m.lines = append(m.lines, toolStyle.Render("usage: /theme dark|light"))
 		}
 	case "/bell":
-		m.bellOnReply = !m.bellOnReply
+		if len(parts) > 1 {
+			switch parts[1] {
+			case "on":
+				m.bellOnReply = true
+			case "off":
+				m.bellOnReply = false
+			default:
+				m.lines = append(m.lines, toolStyle.Render("usage: /bell [on|off]"))
+				break
+			}
+		} else {
+			m.bellOnReply = !m.bellOnReply
+		}
 		state := "關"
 		if m.bellOnReply {
 			state = "開"
@@ -750,6 +769,14 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 		}
 	case "/skills":
 		m.reloadSkills()
+		if len(parts) > 1 {
+			if sk, ok := findSkill(m.skills, parts[1]); ok {
+				return m.invokeSkill(sk, strings.Join(parts[2:], " "))
+			}
+			m.lines = append(m.lines, toolStyle.Render(
+				"找不到 skill: "+parts[1]+"（/skills 看清單）"))
+			break
+		}
 		if len(m.skills) == 0 {
 			home, _ := os.UserHomeDir()
 			m.lines = append(m.lines, toolStyle.Render("沒有找到 Agent Skills。放置位置（任一即可）:"))
@@ -950,7 +977,7 @@ func (m *tuiModel) approvalBox() string {
 		lines = append(lines, wrapLine(row, inner)...)
 	}
 	lines = append(lines, wrapLine(statusStyle.Render(
-		"←/→ 選 · Enter 送出 · PgUp/PgDn 細節 · Esc 關閉（不決定）· F2 重開"), inner)...)
+		"←/→/↑/↓/Tab 選 · 數字鍵直選 · Enter 送出 · PgUp/PgDn 細節 · Esc 返回/關閉（不決定）· F2 重開"), inner)...)
 	var b strings.Builder
 	b.WriteString(strings.Join(lines, "\n"))
 	if len(m.pending) > 1 {
@@ -1016,6 +1043,7 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		switch msg.action {
 		case "list":
+			m.knownSessions = msg.list
 			m.lines = append(m.lines, toolStyle.Render("sessions（* 目前）:"))
 			for _, s := range msg.list {
 				if s.Archived {
@@ -1042,6 +1070,18 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.sess = msg.current
 			m.sessReady = true
+			if msg.current.ID != "" {
+				found := false
+				for i, ks := range m.knownSessions {
+					if ks.ID == msg.current.ID {
+						m.knownSessions[i] = msg.current
+						found = true
+					}
+				}
+				if !found {
+					m.knownSessions = append(m.knownSessions, msg.current)
+				}
+			}
 			m.clearSelection()
 			m.seen = map[string]bool{}
 			m.echoes = nil
@@ -1210,15 +1250,31 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.pickerOpen && len(m.pending) > 0 {
 			a := m.pending[0]
 			switch msg.String() {
-			case "left", "h":
-				if m.pickerIdx > 0 {
-					m.pickerIdx--
+			case "left", "up", "h", "k", "shift+tab":
+				if n := len(a.Options); n > 0 {
+					m.pickerIdx = (m.pickerIdx - 1 + n) % n
 				}
 				m.refresh()
 				return m, nil
-			case "right", "l":
-				if m.pickerIdx < len(a.Options)-1 {
-					m.pickerIdx++
+			case "right", "down", "l", "j", "tab":
+				if n := len(a.Options); n > 0 {
+					m.pickerIdx = (m.pickerIdx + 1) % n
+				}
+				m.refresh()
+				return m, nil
+			case "home":
+				m.pickerIdx = 0
+				m.refresh()
+				return m, nil
+			case "end":
+				if n := len(a.Options); n > 0 {
+					m.pickerIdx = n - 1
+				}
+				m.refresh()
+				return m, nil
+			case "1", "2", "3", "4", "5", "6", "7", "8", "9":
+				if i := int(msg.String()[0] - '1'); i < len(a.Options) {
+					m.pickerIdx = i
 				}
 				m.refresh()
 				return m, nil
@@ -1227,7 +1283,11 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.refresh()
 				return m, nil
 			case "esc":
-				m.pickerOpen = false // close only, does NOT decide
+				if m.pickerDetail {
+					m.pickerDetail = false // back one level first
+				} else {
+					m.pickerOpen = false // close only, does NOT decide
+				}
 				m.refresh()
 				return m, nil
 			case "enter":
@@ -1260,10 +1320,14 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.shortcutsOffset = min(m.shortcutsOffset+1, maxOff)
 			case "up", "k":
 				m.shortcutsOffset = max(m.shortcutsOffset-1, 0)
-			case "pgdown":
+			case "pgdown", "right", " ":
 				m.shortcutsOffset = min(m.shortcutsOffset+max(m.view.Height, 1), maxOff)
-			case "pgup":
+			case "pgup", "left":
 				m.shortcutsOffset = max(m.shortcutsOffset-max(m.view.Height, 1), 0)
+			case "home", "g":
+				m.shortcutsOffset = 0
+			case "end", "G":
+				m.shortcutsOffset = maxOff
 			case "ctrl+c":
 				return m, tea.Quit
 			}
@@ -1282,11 +1346,30 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.applyHistoryValue(m.history[m.histMatch])
 				}
 				return m, m.refreshCompletion()
-			case "ctrl+r":
-				if idx := searchHistory(m.history, m.histQuery, m.histMatch-1); idx >= 0 {
-					m.histMatch = idx
-				}
+			case "ctrl+r", "up", "ctrl+p":
+				m.histMatch = historyStep(m.history, m.histQuery, m.histMatch, -1)
 				return m, nil
+			case "down", "ctrl+n":
+				m.histMatch = historyStep(m.history, m.histQuery, m.histMatch, 1)
+				return m, nil
+			case "pgup":
+				m.histMatch = historyStep(m.history, m.histQuery, m.histMatch, -5)
+				return m, nil
+			case "pgdown":
+				m.histMatch = historyStep(m.history, m.histQuery, m.histMatch, 5)
+				return m, nil
+			case "home":
+				m.histMatch = historyStep(m.history, m.histQuery, m.histMatch, -len(m.history))
+				return m, nil
+			case "end":
+				m.histMatch = historyStep(m.history, m.histQuery, m.histMatch, len(m.history))
+				return m, nil
+			case "tab":
+				m.histSearch = false
+				if m.histMatch >= 0 {
+					m.applyHistoryValue(m.history[m.histMatch])
+				}
+				return m, m.refreshCompletion()
 			case "backspace":
 				if r := []rune(m.histQuery); len(r) > 0 {
 					m.histQuery = string(r[:len(r)-1])
@@ -1314,6 +1397,9 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			draft := strings.Join(append(append([]string{}, m.multiLines...), m.input.Value()), "\n")
 			return m, openEditorCmd(draft)
 		case "ctrl+p":
+			if m.comp.Open {
+				break // menu navigation below handles Ctrl+P = up
+			}
 			// Command palette: slash menu over all commands.
 			m.setShellMode(false)
 			m.input.SetValue("/")
@@ -1330,41 +1416,82 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		// Completion menu navigation takes precedence over history.
+		// Unified keys (tui_menu.go): ↑↓/Ctrl+P/N wrap, PgUp/PgDn
+		// page, Home/End ends, → enter submenu, ←/Shift+Tab/Esc
+		// back one level before closing.
 		if m.comp.Open {
-			switch msg.String() {
-			case "up", "ctrl+p":
-				if m.comp.Idx > 0 {
-					m.comp.Idx--
-				}
+			key := msg.String()
+			if idx, ok := menuNav(m.comp.Idx, len(m.comp.Items), key, m.compVisibleCount()); ok {
+				m.comp.Idx = idx
 				return m, nil
-			case "down", "ctrl+n":
-				if m.comp.Idx < len(m.comp.Items)-1 {
-					m.comp.Idx++
+			}
+			switch key {
+			case "shift+tab":
+				if m.comp.Kind == compArg {
+					return m, m.backToParentMenu()
+				}
+				if n := len(m.comp.Items); n > 0 {
+					m.comp.Idx = (m.comp.Idx - 1 + n) % n
 				}
 				return m, nil
 			case "tab":
 				m.applySelectedCompletion()
 				return m, m.refreshCompletion()
-			case "home":
-				m.comp.Idx = 0
-				return m, nil
-			case "end":
-				if len(m.comp.Items) > 0 {
-					m.comp.Idx = len(m.comp.Items) - 1
+			case "right":
+				// Enter the selected submenu / folder.
+				if m.comp.Kind == compFile {
+					m.applySelectedCompletion()
+					return m, m.refreshCompletion()
 				}
-				return m, nil
+				if m.comp.Kind == compSlash && len(m.comp.Items) > 0 {
+					name := strings.Fields(strings.TrimPrefix(m.comp.Items[m.comp.Idx].Insert, "/"))
+					if len(name) > 0 && hasSubmenu(name[0]) {
+						m.applySelectedCompletion()
+						// /skills inserts "/skills" (no trailing
+						// space needed for bare list); add one
+						// so its submenu opens.
+						if !strings.HasSuffix(m.input.Value(), " ") {
+							m.input.SetValue(m.input.Value() + " ")
+							m.input.CursorEnd()
+						}
+						return m, m.refreshCompletion()
+					}
+				}
+				// otherwise fall through: cursor moves right
+			case "left":
+				if m.comp.Kind == compArg {
+					return m, m.backToParentMenu()
+				}
+				if m.comp.Kind == compFile && strings.Contains(m.comp.Query, "/") {
+					// Back up one folder level in the @ query.
+					q := strings.TrimSuffix(m.comp.Query, "/")
+					if i := strings.LastIndex(q, "/"); i >= 0 {
+						q = q[:i+1]
+					} else {
+						q = ""
+					}
+					runes := []rune(m.input.Value())
+					value := string(runes[:m.comp.Start]) + "@" + q + string(runes[m.comp.End:])
+					m.input.SetValue(value)
+					m.input.SetCursor(m.comp.Start + 1 + len([]rune(q)))
+					return m, m.refreshCompletion()
+				}
+				// otherwise fall through: cursor moves left
 			case "esc":
+				if m.comp.Kind == compArg {
+					return m, m.backToParentMenu()
+				}
 				m.compDismissed = m.input.Value()
 				m.comp = completionState{}
 				m.layout()
 				return m, nil
 			case "enter":
+				if m.comp.Kind == compArg {
+					return m, m.activateSelectedCompletion()
+				}
 				// Exact no-arg command executes; anything else
 				// completes first (mainstream CLI behavior).
 				value := strings.TrimSpace(m.input.Value())
-				// Commands that are meaningful bare execute on Enter;
-				// /attach and /search need an argument, so Enter
-				// completes them instead.
 				exactNoArg := false
 				for _, c := range slashCommands {
 					if value == "/"+c.Name && c.Name != "attach" &&
@@ -1601,7 +1728,7 @@ func (m tuiModel) completionMenu() string {
 		} else {
 			b.WriteString(statusStyle.Render("  沒有符合的指令"))
 		}
-		b.WriteString("\n" + statusStyle.Render("  Esc 關閉"))
+		b.WriteString("\n" + statusStyle.Render(menuHint(m.comp, m.width)))
 		return b.String()
 	}
 	visible := m.compVisibleCount()
@@ -1619,8 +1746,7 @@ func (m tuiModel) completionMenu() string {
 		}
 		b.WriteString(truncateLine(line, m.width) + "\n")
 	}
-	b.WriteString(truncateLine(statusStyle.Render(fmt.Sprintf(
-		"  ↑↓ 選擇 · Tab/Enter 補完 · Esc 關閉（%d/%d）", m.comp.Idx+1, len(m.comp.Items))), m.width))
+	b.WriteString(truncateLine(statusStyle.Render(menuHint(m.comp, m.width)), m.width))
 	return b.String()
 }
 
@@ -1663,7 +1789,7 @@ func (m tuiModel) View() string {
 		if m.histMatch >= 0 && m.histMatch < len(m.history) {
 			match = firstLine(m.history[m.histMatch])
 		}
-		status = fmt.Sprintf("歷史搜尋: %s → %s（Enter 選取 · Ctrl+R 更舊 · Esc 取消）", m.histQuery, match)
+		status = fmt.Sprintf("歷史搜尋: %s → %s（↑↓/Ctrl+R 找 · PgUp/PgDn 跳 · Enter 選取 · Esc 取消）", m.histQuery, match)
 	}
 	if q := queueNotice(m.queue); q != "" {
 		status = q + " · " + status

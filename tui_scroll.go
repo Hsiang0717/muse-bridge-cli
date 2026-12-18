@@ -220,8 +220,7 @@ func (m *tuiModel) handleMouse(msg tea.MouseMsg) tea.Cmd {
 			idx := m.compVisibleStart() + (msg.Y - menuStart)
 			if idx >= 0 && idx < len(m.comp.Items) {
 				m.comp.Idx = idx
-				m.applySelectedCompletion()
-				return m.refreshCompletion()
+				return m.activateSelectedCompletion()
 			}
 		case msg.Y == footerRow && m.newBelow:
 			m.gotoBottom()

@@ -1,0 +1,318 @@
+package main
+
+import (
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+func TestMenuNavWrapPageEnds(t *testing.T) {
+	cases := []struct {
+		idx, n, page int
+		key          string
+		want         int
+	}{
+		{0, 10, 8, "up", 9},   // wraps to last
+		{9, 10, 8, "down", 0}, // wraps to first
+		{0, 10, 8, "ctrl+p", 9},
+		{0, 10, 8, "ctrl+n", 1},
+		{0, 20, 8, "pgdown", 8},
+		{15, 20, 8, "pgdown", 19}, // page clamps, no wrap
+		{15, 20, 8, "pgup", 7},
+		{3, 20, 8, "pgup", 0},
+		{5, 20, 8, "home", 0},
+		{5, 20, 8, "end", 19},
+	}
+	for _, c := range cases {
+		got, ok := menuNav(c.idx, c.n, c.key, c.page)
+		if !ok || got != c.want {
+			t.Fatalf("menuNav(%d,%d,%q) = %d,%v want %d", c.idx, c.n, c.key, got, ok, c.want)
+		}
+	}
+	if _, ok := menuNav(0, 10, "x", 8); ok {
+		t.Fatal("typing key must not be navigation (j/k/x filter instead)")
+	}
+}
+
+func TestDetectArgSubmenus(t *testing.T) {
+	ctx := menuContext{
+		projects:    []project{{Name: "alpha", Path: `C:\alpha`}, {Name: "beta", Path: `C:\beta`}},
+		currentProj: `C:\beta`,
+		sessions:    []session{{ID: "s1", Title: "muse: alpha"}, {ID: "s2", Title: "reviewer"}},
+		currentSess: "s2",
+	}
+	// /project preselects the current project.
+	st := detectArgMenu("/project ", 9, nil, nil, ctx)
+	if !st.Open || st.Kind != compArg || len(st.Items) != 2 || st.Idx != 1 {
+		t.Fatalf("project submenu: %+v", st)
+	}
+	// Typing filters.
+	st = detectArgMenu("/project alp", 12, nil, nil, ctx)
+	if len(st.Items) != 1 || st.Items[0].Action != `/project C:\alpha` {
+		t.Fatalf("project filter: %+v", st.Items)
+	}
+	// /session lists actions plus cached sessions.
+	st = detectArgMenu("/session ", 9, nil, nil, ctx)
+	if len(st.Items) != 6 {
+		t.Fatalf("session submenu items = %d", len(st.Items))
+	}
+	// /session new <name> is free text: menu closes.
+	if st := detectArgMenu("/session new foo", 16, nil, nil, ctx); st.Open {
+		t.Fatal("session new name should close submenu")
+	}
+	// /theme, /bell, /agents fixed options.
+	if st := detectArgMenu("/theme l", 8, nil, nil, ctx); len(st.Items) != 1 || st.Items[0].Action != "/theme light" {
+		t.Fatalf("theme submenu: %+v", st.Items)
+	}
+	if st := detectArgMenu("/bell ", 6, nil, nil, menuContext{bellOn: true}); st.Idx != 0 {
+		t.Fatalf("bell preselect on: %+v", st)
+	}
+	if st := detectArgMenu("/agents r", 9, nil, nil, ctx); len(st.Items) != 1 || st.Items[0].Action != "/agents reload" {
+		t.Fatalf("agents submenu: %+v", st.Items)
+	}
+	// /skills and /skill list skills, Enter invokes.
+	skills := []agentSkill{{Name: "archify", Desc: "diagrams"}, {Name: "herdr", Desc: "terminals"}}
+	st = detectArgMenu("/skills arch", 12, nil, skills, ctx)
+	if len(st.Items) != 1 || st.Items[0].Action != "/skill archify" {
+		t.Fatalf("skills submenu: %+v", st.Items)
+	}
+	// /attach lists files; directories descend instead of executing.
+	files := []projectFile{{Path: "src/", Dir: true}, {Path: "src/main.go"}, {Path: "README.md"}}
+	st = detectArgMenu("/attach src", 11, files, nil, ctx)
+	if !st.Open || len(st.Items) == 0 {
+		t.Fatalf("attach submenu: %+v", st)
+	}
+	// Unknown / free-text commands have no submenu.
+	if st := detectArgMenu("/search foo", 11, nil, nil, ctx); st.Open {
+		t.Fatal("search should not open submenu")
+	}
+}
+
+func TestSubmenuKeyboardStateMachine(t *testing.T) {
+	defer applyTheme("dark")
+	m := testModel(t)
+	// → enters the submenu from the slash menu.
+	m = typeText(m, "/theme")
+	if !m.comp.Open || m.comp.Kind != compSlash {
+		t.Fatalf("slash menu: %+v", m.comp)
+	}
+	m = pressKey(m, tea.KeyRight)
+	if m.input.Value() != "/theme " || m.comp.Kind != compArg || len(m.comp.Items) != 2 {
+		t.Fatalf("right into submenu: %q %+v", m.input.Value(), m.comp)
+	}
+	if view := m.View(); !strings.Contains(view, "子選單") || !strings.Contains(view, "Esc 返回") {
+		t.Fatalf("submenu hint missing:\n%s", view)
+	}
+	// Typing filters, Backspace widens again.
+	m = typeText(m, "l")
+	if len(m.comp.Items) != 1 || m.comp.Items[0].Label != "light" {
+		t.Fatalf("filter: %+v", m.comp.Items)
+	}
+	m = pressKey(m, tea.KeyBackspace)
+	if len(m.comp.Items) != 2 {
+		t.Fatalf("backspace filter: %+v", m.comp.Items)
+	}
+	// Esc returns to the parent slash menu, not fully closed.
+	m = pressKey(m, tea.KeyEsc)
+	if m.input.Value() != "/theme" || m.comp.Kind != compSlash || !m.comp.Open {
+		t.Fatalf("esc back to parent: %q %+v", m.input.Value(), m.comp)
+	}
+	if got := m.comp.Items[m.comp.Idx].Insert; !strings.HasPrefix(got, "/theme") {
+		t.Fatalf("parent selection = %q, want /theme", got)
+	}
+	// Re-enter with → (bare /theme Enter toggles, by design),
+	// move down, Enter executes the action.
+	m = pressKey(m, tea.KeyRight)
+	if m.comp.Kind != compArg {
+		t.Fatalf("enter into submenu: %+v", m.comp)
+	}
+	m = pressKey(m, tea.KeyDown)
+	m = pressKey(m, tea.KeyEnter)
+	if glamourStyle != "light" || m.input.Value() != "" || m.comp.Open {
+		t.Fatalf("submenu execute: theme=%s input=%q open=%v", glamourStyle, m.input.Value(), m.comp.Open)
+	}
+	// ← and Shift+Tab also go back one level.
+	m = typeText(m, "/bell ")
+	if m.comp.Kind != compArg {
+		t.Fatalf("bell submenu: %+v", m.comp)
+	}
+	m = pressKey(m, tea.KeyLeft)
+	if m.comp.Kind != compSlash || m.input.Value() != "/bell" {
+		t.Fatalf("left back: %q %+v", m.input.Value(), m.comp)
+	}
+	m = pressKey(m, tea.KeyRight)
+	m = pressKey(m, tea.KeyShiftTab)
+	if m.comp.Kind != compSlash {
+		t.Fatalf("shift+tab back: %+v", m.comp)
+	}
+	// Tab fills in without executing.
+	m = pressKey(m, tea.KeyRight)
+	m = pressKey(m, tea.KeyTab)
+	if m.input.Value() != "/bell off" { // preselected: current state
+		t.Fatalf("tab fill: %q", m.input.Value())
+	}
+}
+
+func TestSlashMenuPageWrapAndShiftTab(t *testing.T) {
+	m := testModel(t)
+	m = typeText(m, "/")
+	n := len(m.comp.Items)
+	m = pressKey(m, tea.KeyUp) // wraps to last
+	if m.comp.Idx != n-1 {
+		t.Fatalf("up wrap: %d want %d", m.comp.Idx, n-1)
+	}
+	m = pressKey(m, tea.KeyDown) // wraps to first
+	if m.comp.Idx != 0 {
+		t.Fatalf("down wrap: %d", m.comp.Idx)
+	}
+	m = pressKey(m, tea.KeyPgDown)
+	if m.comp.Idx != m.compVisibleCount() {
+		t.Fatalf("pgdown: %d want %d", m.comp.Idx, m.compVisibleCount())
+	}
+	m = pressKey(m, tea.KeyPgUp)
+	if m.comp.Idx != 0 {
+		t.Fatalf("pgup: %d", m.comp.Idx)
+	}
+	m = pressKey(m, tea.KeyEnd)
+	if m.comp.Idx != n-1 {
+		t.Fatalf("end: %d", m.comp.Idx)
+	}
+	m = pressKey(m, tea.KeyHome)
+	m = pressKey(m, tea.KeyShiftTab) // reverse selection
+	if m.comp.Idx != n-1 {
+		t.Fatalf("shift+tab: %d want %d", m.comp.Idx, n-1)
+	}
+	// Narrow terminal hint stays one short line.
+	if h := menuHint(m.comp, 40); strings.Contains(h, "PgUp") || len([]rune(h)) > 40 {
+		t.Fatalf("narrow hint: %q", h)
+	}
+}
+
+func TestFileMenuFolderNavigation(t *testing.T) {
+	m := testModel(t)
+	m.files = []projectFile{{Path: "src/", Dir: true}, {Path: "src/main.go"}, {Path: "README.md"}}
+	m.filesRoot = currentProject()
+	m = typeText(m, "@src")
+	if m.comp.Kind != compFile || len(m.comp.Items) == 0 {
+		t.Fatalf("file menu: %+v", m.comp)
+	}
+	// → enters the folder.
+	m.comp.Idx = 0
+	for i, it := range m.comp.Items {
+		if it.Insert == "@src/" {
+			m.comp.Idx = i
+		}
+	}
+	m = pressKey(m, tea.KeyRight)
+	if m.input.Value() != "@src/" || m.comp.Kind != compFile {
+		t.Fatalf("right into folder: %q %+v", m.input.Value(), m.comp)
+	}
+	// ← goes back up one level.
+	m = pressKey(m, tea.KeyLeft)
+	if m.input.Value() != "@" || m.comp.Kind != compFile {
+		t.Fatalf("left up a level: %q %+v", m.input.Value(), m.comp)
+	}
+}
+
+func TestHistorySearchNavigation(t *testing.T) {
+	m := testModel(t)
+	m.history = []string{"git a", "build", "git b", "test", "git c"}
+	m.histIdx = len(m.history)
+	m2, _ := m.Update(keyMsg("ctrl+r"))
+	m = m2.(tuiModel)
+	m = typeText(m, "git")
+	if m.histMatch != 4 {
+		t.Fatalf("newest match %d want 4", m.histMatch)
+	}
+	m = pressKey(m, tea.KeyUp)
+	if m.histMatch != 2 {
+		t.Fatalf("up older %d want 2", m.histMatch)
+	}
+	m = pressKey(m, tea.KeyDown)
+	if m.histMatch != 4 {
+		t.Fatalf("down newer %d want 4", m.histMatch)
+	}
+	m = pressKey(m, tea.KeyHome)
+	if m.histMatch != 0 {
+		t.Fatalf("home oldest %d want 0", m.histMatch)
+	}
+	m = pressKey(m, tea.KeyEnd)
+	if m.histMatch != 4 {
+		t.Fatalf("end newest %d want 4", m.histMatch)
+	}
+	m = pressKey(m, tea.KeyPgUp)
+	if m.histMatch != 0 {
+		t.Fatalf("pgup clamp oldest %d want 0", m.histMatch)
+	}
+	m = pressKey(m, tea.KeyTab) // accept like Enter
+	if m.histSearch || m.input.Value() != "git a" {
+		t.Fatalf("tab accept: search=%v input=%q", m.histSearch, m.input.Value())
+	}
+}
+
+func TestApprovalPickerKeyboard(t *testing.T) {
+	m := testModel(t)
+	m.pending = []approval{{
+		ID: "a1", Title: "run command", Detail: "details",
+		Options: []approvalOption{{Label: "allow"}, {Label: "deny"}, {Label: "always"}},
+	}}
+	m.pickerOpen = true
+	m = pressKey(m, tea.KeyUp) // wraps to last
+	if m.pickerIdx != 2 {
+		t.Fatalf("up wrap %d", m.pickerIdx)
+	}
+	m = pressKey(m, tea.KeyTab) // wraps to first
+	if m.pickerIdx != 0 {
+		t.Fatalf("tab wrap %d", m.pickerIdx)
+	}
+	m = pressKey(m, tea.KeyDown)
+	if m.pickerIdx != 1 {
+		t.Fatalf("down %d", m.pickerIdx)
+	}
+	m = typeText(m, "3") // number direct-select, does not decide
+	if m.pickerIdx != 2 || !m.pickerOpen {
+		t.Fatalf("number select idx=%d open=%v", m.pickerIdx, m.pickerOpen)
+	}
+	m = pressKey(m, tea.KeyHome)
+	if m.pickerIdx != 0 {
+		t.Fatalf("home %d", m.pickerIdx)
+	}
+	m = pressKey(m, tea.KeyEnd)
+	if m.pickerIdx != 2 {
+		t.Fatalf("end %d", m.pickerIdx)
+	}
+	// PgDn opens detail; Esc closes detail first, picker second.
+	m = pressKey(m, tea.KeyPgDown)
+	if !m.pickerDetail {
+		t.Fatal("pgdown detail")
+	}
+	m = pressKey(m, tea.KeyEsc)
+	if m.pickerDetail || !m.pickerOpen {
+		t.Fatal("esc should close detail only")
+	}
+	m = pressKey(m, tea.KeyEsc)
+	if m.pickerOpen {
+		t.Fatal("second esc should close picker")
+	}
+}
+
+func TestShortcutOverlayHomeEnd(t *testing.T) {
+	m := testModel(t)
+	m = typeText(m, "?")
+	if !m.showShortcuts {
+		t.Fatal("overlay not open")
+	}
+	m = pressKey(m, tea.KeyEnd)
+	if m.shortcutsOffset == 0 {
+		t.Fatal("end should scroll to bottom")
+	}
+	m = pressKey(m, tea.KeyHome)
+	if m.shortcutsOffset != 0 {
+		t.Fatalf("home offset %d", m.shortcutsOffset)
+	}
+	m = pressKey(m, tea.KeyRight)
+	if m.shortcutsOffset == 0 {
+		t.Fatal("right should page down")
+	}
+}

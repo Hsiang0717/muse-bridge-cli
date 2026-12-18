@@ -220,7 +220,7 @@ func TestTUISlashMenuStateMachine(t *testing.T) {
 		t.Fatalf("slash menu did not open with all commands: %+v", m.comp)
 	}
 	if view := m.View(); !strings.Contains(view, "/project") ||
-		!strings.Contains(view, "Tab/Enter") {
+		!strings.Contains(view, "Enter/Tab") {
 		t.Fatalf("menu not in view:\n%s", view)
 	}
 	m = pressKey(m, tea.KeyDown)

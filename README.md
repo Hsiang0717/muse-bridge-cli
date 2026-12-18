@@ -90,8 +90,9 @@ hc read muse --lines 50
 
 - 畫面上方常駐顯示目前專案、Session、file MCP 狀態與 Herdr `hc` 狀態（例如 `hc: muse@t8j live`；沒找到 muse terminal 或沒裝 `hc` 也會明說）。啟動時有歡迎區塊，寫明其他 agent 如何用 `hc send muse "..."` 呼叫 Muse。
 - 輸入框 placeholder 會輪換提示（`/ 查看指令`、`@檔案 附加`、`/project 切換專案` 等）；回覆中、待核准、連接中會改顯示對應狀態。
-- 輸入 `/` 開指令選單：`/help`、`/project`、`/session`、`/status`、`/attach`、`/history`、`/search`、`/clear`、`/quit`，附中文說明；打字即時篩選，`↑↓` 選擇，`Tab`/`Enter` 補完，`Esc` 關閉選單（保留輸入）。
-- 輸入 `@` 開檔案選單：模糊搜尋目前專案檔案（略過 `.git`、`node_modules` 等），`Tab`/`Enter` 補完路徑；路徑含空格會自動加引號。
+- 輸入 `/` 開指令選單（`Ctrl+P` 指令面板同一個選單）：附中文說明；打字即時篩選，`↑↓`/`Ctrl+P`/`Ctrl+N` 選擇（到底循環），`PgUp`/`PgDn` 跳頁，`Home`/`End` 首尾，`Tab` 填入編輯，`Enter` 確認，`Esc` 關閉選單（保留輸入）。
+- 子選單：`/project`、`/session`、`/theme`、`/skills`、`/skill`、`/agents`、`/bell`、`/attach` 選了指令後再選項目（專案/session/主題/skill/檔案清單，預選目前值）；`→` 進子選單，`←`/`Shift+Tab`/`Esc` 回上一層（不直接全關），子選單 `Enter` 直接執行、`Tab` 只填入。裸指令 `Enter` 仍是預設動作（`/theme` 切換、`/project` 列出等）。
+- 輸入 `@` 開檔案選單：模糊搜尋目前專案檔案（略過 `.git`、`node_modules` 等），`Tab`/`Enter` 補完路徑，`→` 進資料夾、`←` 回上一層；路徑含空格會自動加引號。核准 picker 用 `←/→/↑/↓/Tab` 移動（循環）、數字鍵直選、`PgUp`/`PgDn` 細節、`Esc` 先關細節再關選單。
 - 底部常駐快捷鍵提示；輸入框空白時按 `?` 開快捷鍵說明，`Esc`/`?` 關閉。`PgUp`/`PgDn` 捲動對話，`Esc` 在回覆中是中斷顯示（回覆若在背景完成，會經同步出現在 session 裡）。
 - 對話區右側有卷軸（`█` 滑塊、`│` 軌道），滑鼠滾輪捲動對話（每格 3 行，`Shift+滾輪` 9 行，視終端機是否回報 Shift）；點卷軸可跳到該位置，拖曳也可以。指令/`@` 選單開啟時，在選單上滾輪改為移動選取，點選單項目直接補完；點輸入框聚焦。
 - 在底部時新訊息自動跟隨捲到底；捲上去看舊訊息時不會被新訊息拉走，底部會顯示「↓ 新訊息」，按 `End` 或點它回到底部。`PgUp`/`PgDn` 照常捲動，輸入框空白時 `Home`/`End` 回到頂部/底部（`Ctrl+Home`/`Ctrl+End` 隨時可用）。
@@ -160,7 +161,7 @@ Herdr terminal（`hc`）協定不變，skills 是 TUI/CLI 功能。
 
 - 多行輸入：`Ctrl+J`（或 `Alt+Enter`）換行，`Enter` 送出整段；狀態列顯示草稿行數。
 - 訊息佇列：回覆中按 `Enter` 排入佇列，回覆完成自動送下一則；輸入框空白時 `Esc` 收回最新一則。
-- `Ctrl+R` 搜尋輸入歷史；`Ctrl+G` 外部編輯器（`$EDITOR`，Windows 預設記事本）；`Ctrl+P` 指令面板。
+- `Ctrl+R` 搜尋輸入歷史（打字篩選，`↑↓`/`Ctrl+R` 找新舊，`PgUp`/`PgDn` 跳，`Home`/`End` 首尾，`Enter`/`Tab` 選取）；`Ctrl+G` 外部編輯器（`$EDITOR`，Windows 預設記事本）；`Ctrl+P` 指令面板。
 - 輸入框空白時按 `!` 進入本機指令模式：提示符號由 `>` 變橘色 `!`，輸入指令（如 `git status`）Enter 在專案目錄執行，輸出顯示在對話區，執行後回到一般模式；Esc 或刪掉 `!`（空指令時 Backspace）離開。
 - `/export [路徑]` 匯出對話 Markdown；`/copy` 複製上一則回覆；`/theme dark|light`；`/bell` 回覆完成鈴聲。
 - 與成熟 CLI 的功能對照、待做與不適用項目見 `docs/tui-feature-gap.md`。

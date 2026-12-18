@@ -40,9 +40,9 @@ var slashCommands = []slashCommand{
 	{"export", "匯出對話為 Markdown 檔", "[路徑]"},
 	{"copy", "複製上一則回覆到剪貼簿", ""},
 	{"theme", "切換深色/淺色主題", "[dark|light]"},
-	{"bell", "回覆完成鈴聲開關", ""},
+	{"bell", "回覆完成鈴聲開關", "[on|off]"},
 	{"agents", "顯示 AGENTS.md 常駐指令（reload 重新注入）", "[reload]"},
-	{"skills", "列出 Agent Skills（.muse/skills 等）", ""},
+	{"skills", "列出 Agent Skills（選單選了直接呼叫）", "[名稱]"},
 	{"skill", "呼叫 Agent Skill", "<名稱> [參數]"},
 	{"clear", "清除畫面", ""},
 	{"quit", "離開 Muse", ""},
@@ -257,22 +257,27 @@ const (
 	compNone completionKind = iota
 	compSlash
 	compFile
+	compArg // second-level argument submenu (tui_menu.go)
 )
 
 type completionItem struct {
 	Label  string // shown in menu
 	Desc   string
-	Insert string // replaces the token range
+	Insert string // replaces the token range (Tab: fill in to edit)
+	Action string // submenu only: Enter executes this slash text;
+	// empty Action means Enter inserts instead (needs more input)
 }
 
 type completionState struct {
-	Open  bool
-	Kind  completionKind
-	Items []completionItem
-	Idx   int
-	Start int // rune index of token start in input
-	End   int // rune index of token end (cursor)
-	Query string
+	Open   bool
+	Kind   completionKind
+	Items  []completionItem
+	Idx    int
+	Start  int // rune index of token start in input
+	End    int // rune index of token end (cursor)
+	Query  string
+	Title  string // submenu title for the hint line, e.g. "/project"
+	Parent string // submenu parent command name, for Esc/← back
 }
 
 // detectCompletion inspects the input around the cursor and returns
@@ -283,6 +288,10 @@ func detectCompletion(input string, cursor int, files []projectFile) completionS
 }
 
 func detectCompletionWithSkills(input string, cursor int, files []projectFile, skills []agentSkill) completionState {
+	return detectCompletionCtx(input, cursor, files, skills, menuContext{})
+}
+
+func detectCompletionCtx(input string, cursor int, files []projectFile, skills []agentSkill, ctx menuContext) completionState {
 	runes := []rune(input)
 	if cursor < 0 || cursor > len(runes) {
 		cursor = len(runes)
@@ -312,6 +321,10 @@ func detectCompletionWithSkills(input string, cursor int, files []projectFile, s
 				Start: 0, End: end, Query: query,
 			}
 		}
+	}
+	// Second-level argument submenu: "/project ", "/theme d", …
+	if st := detectArgMenu(input, cursor, files, skills, ctx); st.Open {
+		return st
 	}
 	// @file token ending at the cursor.
 	start := cursor
@@ -692,11 +705,12 @@ func shortcutLines() []string {
 		"",
 		"  Enter        送出訊息 / 補完選取項（回覆中送出 = 排入佇列）",
 		"  Ctrl+J       多行輸入換行（Alt+Enter 亦可；Enter 送出整段）",
-		"  Ctrl+R       搜尋輸入歷史（打字篩選，Ctrl+R 更舊，Enter 選取）",
+		"  Ctrl+R       搜尋輸入歷史（打字篩選，↑↓/Ctrl+R 找，PgUp/PgDn 跳，Enter 選取）",
 		"  Ctrl+G       用外部編輯器（$EDITOR）編輯草稿",
 		"  Ctrl+P       指令面板",
 		"  !            本機指令模式：提示符號變 !，Enter 在專案目錄執行（Esc 或刪掉 ! 離開）",
-		"  /            指令選單（↑↓ 選擇，Tab/Enter 補完，Esc 關閉）",
+		"  /            指令選單（↑↓ 選擇，→ 進子選單，Tab 填入，Enter 確認，Esc 返回/關閉）",
+		"  子選單       /project /session /theme /skills /agents /bell /attach 選了指令再選項目（打字篩選，PgUp/PgDn 跳頁，Home/End 首尾，←/Shift+Tab/Esc 回上一層）",
 		"  @            附加檔案選單（模糊搜尋專案檔案）",
 		"  ?            開關這個快捷鍵說明（輸入框空白時）",
 		"  ↑ / ↓        輸入歷史（選單開啟時改為選單導航）",
@@ -711,7 +725,7 @@ func shortcutLines() []string {
 		"  Shift+拖曳   終端機原生選取（仍可用）",
 		"  Esc          清除選取 · 關閉選單/說明 · 中斷回覆 · 清除輸入",
 		"  F2           重開核准選單",
-		"  ← / →        核准選項移動（核准選單開啟時）",
+		"  ←/→/↑/↓/Tab  核准選項移動，數字鍵直選（核准選單開啟時）",
 		"",
 		statusStyle.Render("  指令: /help /project /session /status /attach /history /search /export /copy /theme /bell /agents /skills /skill /clear /quit"),
 		statusStyle.Render("  自訂指令: <專案>/.muse/commands/<名稱>.md（$ARGUMENTS 代入參數）"),
