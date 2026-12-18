@@ -158,7 +158,7 @@ func (s *gatewaySender) resolveProjectSession() (session, error) {
 // resolveProjectSessionFor returns the default agent instance session
 // for a specific project path without touching global currentProject().
 func (s *gatewaySender) resolveProjectSessionFor(path string) (session, error) {
-	if id, title, ok := projectSession(path); ok {
+	if id, title, ok := freshProjectSession(path); ok {
 		// Validate the persisted id once; a stale one is replaced
 		// (and re-persisted) before the first send can 404 on it.
 		return s.validateStoredSession(
@@ -189,7 +189,7 @@ func (s *gatewaySender) SendStream(text string, onPartial func(string), onTool f
 }
 
 // sendOnce performs one send attempt (test hook aware).
-func (s *gatewaySender) sendOnce(sessionID, text string, onPartial, onTool func(string)) (string, error) {
+func (s *gatewaySender) sendOnce(sessionID, text string, wait time.Duration, onPartial, onTool func(string)) (string, error) {
 	if s.sendFn != nil {
 		return s.sendFn(sessionID, text, onPartial, onTool)
 	}
@@ -197,10 +197,22 @@ func (s *gatewaySender) sendOnce(sessionID, text string, onPartial, onTool func(
 	if err != nil {
 		return "", err
 	}
-	return gw.sendAndWaitIn(sessionID, cfg.NodeID, text, 600*time.Second, onPartial, onTool)
+	return gw.sendAndWaitIn(sessionID, cfg.NodeID, text, wait, onPartial, onTool)
 }
 
 func (s *gatewaySender) SendStreamIn(sessionID, text string, onPartial func(string), onTool func(string)) (string, error) {
+	return s.SendStreamInWithWait(sessionID, text, 600*time.Second, onPartial, onTool)
+}
+
+// SendFireAndForgetIn sends text into sessionID without waiting for the
+// assistant reply (wait <= 0). Used by the local job harness to wake the
+// cloud Muse Agent on terminal job events without blocking the daemon.
+func (s *gatewaySender) SendFireAndForgetIn(sessionID, text string) error {
+	_, err := s.SendStreamInWithWait(sessionID, text, 0, nil, nil)
+	return err
+}
+
+func (s *gatewaySender) SendStreamInWithWait(sessionID, text string, wait time.Duration, onPartial func(string), onTool func(string)) (string, error) {
 	sessionID = s.liveSessionID(sessionID)
 	// AGENTS.md standing instructions: prepend once per session
 	// (fingerprint-tracked; file edits or /agents reload re-inject).
@@ -216,7 +228,7 @@ func (s *gatewaySender) SendStreamIn(sessionID, text string, onPartial func(stri
 	if block != "" {
 		text = block + "\n" + text
 	}
-	reply, err := s.sendStreamRetry(sessionID, text, onPartial, onTool)
+	reply, err := s.sendStreamRetry(sessionID, text, wait, onPartial, onTool)
 	if fingerprint != "" && (err == nil || reply != "") {
 		// Mark the live id too: stale-session recovery may have
 		// recreated the session under a new id mid-send.
@@ -228,8 +240,8 @@ func (s *gatewaySender) SendStreamIn(sessionID, text string, onPartial func(stri
 
 // sendStreamRetry is SendStreamIn's attempt logic: stale-session
 // recovery and one reconnect retry.
-func (s *gatewaySender) sendStreamRetry(sessionID, text string, onPartial, onTool func(string)) (string, error) {
-	reply, err := s.sendOnce(sessionID, text, onPartial, onTool)
+func (s *gatewaySender) sendStreamRetry(sessionID, text string, wait time.Duration, onPartial, onTool func(string)) (string, error) {
+	reply, err := s.sendOnce(sessionID, text, wait, onPartial, onTool)
 	if err != nil && reply == "" && sessionID != "" && isSessionNotFound(err) {
 		// Stale session id: the 404 hit the baseline history read,
 		// so nothing was sent. Recreate the session under the same
@@ -237,7 +249,7 @@ func (s *gatewaySender) sendStreamRetry(sessionID, text string, onPartial, onToo
 		// terminal (hc), TUI send, and CLI send alike.
 		live, rerr := s.recoverStaleSession(sessionID)
 		if rerr == nil {
-			return s.sendOnce(live.ID, text, onPartial, onTool)
+			return s.sendOnce(live.ID, text, wait, onPartial, onTool)
 		}
 		return reply, err
 	}
@@ -247,7 +259,7 @@ func (s *gatewaySender) sendStreamRetry(sessionID, text string, onPartial, onToo
 		failed := s.gw
 		s.mu.Unlock()
 		s.reset(failed)
-		return s.sendOnce(sessionID, text, onPartial, onTool)
+		return s.sendOnce(sessionID, text, wait, onPartial, onTool)
 	}
 	return reply, err
 }

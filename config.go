@@ -349,7 +349,19 @@ func resolveOrRegisterProject(pathOrName string) (string, error) {
 func projectSession(path string) (id, title string, ok bool) {
 	cfg := loadConfig()
 	for _, p := range cfg.Projects {
-		if p.Path == path && p.SessionID != "" {
+		if samePath(p.Path, path) && p.SessionID != "" {
+			return p.SessionID, p.SessionTitle, true
+		}
+	}
+	return "", "", false
+}
+
+// freshProjectSession merges any on-disk config updates before looking up the
+// session bound to path. Used by long-lived processes such as `muse serve`.
+func freshProjectSession(path string) (id, title string, ok bool) {
+	projects, _ := freshProjects()
+	for _, p := range projects {
+		if samePath(p.Path, path) && p.SessionID != "" {
 			return p.SessionID, p.SessionTitle, true
 		}
 	}

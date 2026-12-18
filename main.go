@@ -297,10 +297,16 @@ func cmdSend(args []string) int {
 		s.registerSessionBinding(sess, nil)
 		fmt.Fprintln(os.Stderr, "session:", sess.label())
 	}
-	reply, err := s.SendStreamIn(sessionID, text, func(partial string) {
-		fmt.Fprintf(os.Stderr, "\r%s", lastLine(sanitizeStreamingText(partial)))
-	}, nil)
-	fmt.Fprintln(os.Stderr)
+	var onPartial func(string)
+	if wait > 0 {
+		onPartial = func(partial string) {
+			fmt.Fprintf(os.Stderr, "\r%s", lastLine(sanitizeStreamingText(partial)))
+		}
+	}
+	reply, err := s.SendStreamInWithWait(sessionID, text, wait, onPartial, nil)
+	if wait > 0 {
+		fmt.Fprintln(os.Stderr)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		if reply != "" {
@@ -313,7 +319,6 @@ func cmdSend(args []string) int {
 	} else {
 		fmt.Println("sent (fire-and-forget)")
 	}
-	_ = wait
 	return 0
 }
 
