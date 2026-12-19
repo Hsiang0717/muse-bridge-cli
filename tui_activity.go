@@ -30,6 +30,64 @@ func spinnerFrame(tick int) string {
 // activityLabel derives the current activity text from TUI state.
 // Pure function for tests.
 func activityLabel(busy bool, stream string, tools []string, pending int, sessReady bool, lastAudit string) string {
+	return effectiveActivityLabel(busy, stream, tools, pending, sessReady, lastAudit, "")
+}
+
+const remoteActivityTTL = 45 * time.Second
+
+// formatRemoteActivity converts upstream agent.status / task.status /
+// sessions.updated status fields into a short localized status label.
+func formatRemoteActivity(status, detail string) (string, bool) {
+	st := strings.ToLower(strings.TrimSpace(status))
+	switch st {
+	case "idle", "ready", "done", "completed", "finished", "failed", "error", "cancelled", "canceled", "stopped":
+		return "", false
+	}
+
+	var label string
+	switch st {
+	case "thinking", "planning":
+		label = "雲端思考中"
+	case "tool", "executing":
+		label = "雲端執行工具"
+	case "streaming":
+		label = "雲端串流中"
+	case "queued", "pending":
+		label = "雲端排隊中"
+	case "waiting":
+		label = "雲端等待中"
+	case "running", "working", "in_progress", "busy", "started", "active":
+		label = "雲端處理中"
+	case "":
+		label = ""
+	default:
+		label = "雲端 " + sanitizeDisplayText(st)
+	}
+
+	cleanDetail := strings.Join(strings.Fields(sanitizeDisplayText(detail)), " ")
+	if r := []rune(cleanDetail); len(r) > 40 {
+		cleanDetail = string(r[:40]) + "…"
+	}
+	if cleanDetail != "" {
+		if label == "" {
+			return "雲端處理中：" + cleanDetail, true
+		}
+		return label + "：" + cleanDetail, true
+	}
+	if label == "" {
+		return "", false
+	}
+	return label, true
+}
+
+func activeRemoteActivity(label string, at, now time.Time) string {
+	if label == "" || at.IsZero() || now.Sub(at) > remoteActivityTTL {
+		return ""
+	}
+	return label
+}
+
+func effectiveActivityLabel(busy bool, stream string, tools []string, pending int, sessReady bool, lastAudit, remoteActivity string) string {
 	switch {
 	case pending > 0:
 		return "等待核准"
@@ -39,10 +97,14 @@ func activityLabel(busy bool, stream string, tools []string, pending int, sessRe
 		return "串流回覆中"
 	case busy && lastAudit != "":
 		return lastAudit
+	case busy && remoteActivity != "":
+		return remoteActivity
 	case busy:
 		return "思考中"
 	case !sessReady:
 		return "連接 session 中"
+	case remoteActivity != "":
+		return remoteActivity
 	default:
 		return "就緒"
 	}

@@ -106,9 +106,18 @@ func (m tuiModel) renderShortcutsBody() string {
 }
 
 func (m tuiModel) buildStatusText() string {
-	label := activityLabel(m.busy, m.stream, m.tools, len(m.pending), m.sessReady,
-		recentAuditLabel(m.auditEntries, time.Now(), 30*time.Second))
+	now := time.Now()
+	label := effectiveActivityLabel(m.busy, m.stream, m.tools, len(m.pending), m.sessReady,
+		recentAuditLabel(m.auditEntries, now, 30*time.Second),
+		activeRemoteActivity(m.remoteActivity, m.remoteActivityAt, now))
 	status := activityLine(m.busy, label, time.Since(m.busySince), m.activityTick, len(m.queue))
+	if m.modelLocked {
+		if m.modelLockInfo != "" {
+			status += " · 模型鎖定(" + sanitizeDisplayText(m.modelLockInfo) + ")"
+		} else {
+			status += " · 模型鎖定"
+		}
+	}
 	if m.pickerOpen {
 		status = "核准請求待決定（Esc 關閉、F2 重開）"
 	} else if len(m.pending) > 0 {

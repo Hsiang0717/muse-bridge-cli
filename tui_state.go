@@ -114,9 +114,13 @@ type tuiSyncState struct {
 	syncPending    bool
 	syncFromEvent  bool
 	syncErrCount   int
-	lastSyncAt     time.Time
-	lastActivityAt time.Time
-	syncFollowUpAt time.Time
+	lastSyncAt       time.Time
+	lastActivityAt   time.Time
+	syncFollowUpAt   time.Time
+	remoteActivity   string
+	remoteActivityAt time.Time
+	modelLocked      bool
+	modelLockInfo    string
 }
 
 // resetSessionSync clears per-session deduplication, watermark, and error
@@ -133,6 +137,8 @@ func (s *tuiSyncState) resetSessionSync(now time.Time) {
 	s.syncFromEvent = false
 	s.syncFollowUpAt = time.Time{}
 	s.lastSyncAt = now
+	s.remoteActivity = ""
+	s.remoteActivityAt = time.Time{}
 }
 
 // tuiApprovalState owns the approval picker modal (approvals.go).

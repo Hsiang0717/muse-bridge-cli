@@ -347,7 +347,7 @@ func (g *gateway) sendAndWaitStreamIn(sessionID, nodeID, text string, wait time.
 				}
 				line := ndjsonBuf[:i]
 				ndjsonBuf = ndjsonBuf[i+1:]
-				if ge, ok := parseGatewayEvent(line); ok && ge.name == "sessions.updated" {
+				if ge, ok := parseGatewayEvent(line); ok && !ge.statusOnly && (ge.name == "sessions.updated" || ge.name == "task.status") {
 					if sessionID == "" || ge.sessionID == "" || ge.sessionID == sessionID {
 						if reply, ok := checkHistory(); ok {
 							return reply, nil

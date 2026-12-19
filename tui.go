@@ -889,14 +889,31 @@ func (m tuiModel) handleEventWakeMsg(msg eventWakeMsg) (tea.Model, tea.Cmd) {
 		// directly; reuse the approvals handler.
 		return m.update(approvalsMsg{pending: msg.ev.pending})
 	}
-	if !m.sessReady {
-		return m, nil
-	}
 	if !msg.reconnected && m.sess.ID != "" && msg.ev.sessionID != "" &&
 		msg.ev.sessionID != m.sess.ID {
 		return m, nil // activity in another session
 	}
 	now := time.Now()
+	if msg.ev.hasModelLock {
+		m.modelLocked = msg.ev.modelLocked
+		m.modelLockInfo = sanitizeDisplayText(msg.ev.modelLockInfo)
+	}
+	if msg.ev.remoteStatus != "" || msg.ev.remoteDetail != "" {
+		if label, active := formatRemoteActivity(msg.ev.remoteStatus, msg.ev.remoteDetail); active {
+			m.remoteActivity = label
+			m.remoteActivityAt = now
+			m.lastActivityAt = now
+		} else {
+			m.remoteActivity = ""
+			m.remoteActivityAt = time.Time{}
+		}
+	}
+	if msg.ev.statusOnly && !msg.reconnected {
+		return m, nil
+	}
+	if !m.sessReady {
+		return m, nil
+	}
 	m.lastActivityAt = now
 	if m.busy || m.syncInFlight {
 		m.syncPending = true
@@ -1007,6 +1024,8 @@ func (m *tuiModel) handleReplyMsg(msg replyMsg) tea.Cmd {
 	}
 	m.lines = append(m.lines, "")
 	m.stream, m.tools, m.busy = "", nil, false
+	m.remoteActivity = ""
+	m.remoteActivityAt = time.Time{}
 	m.rememberEcho("assistant", cleanReply)
 	if cleanReply != "" {
 		m.lastReply = cleanReply

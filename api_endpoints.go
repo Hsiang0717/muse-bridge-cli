@@ -62,11 +62,28 @@ func (g *gateway) unreadCount() (map[string]any, error) {
 // gatewayEvent is one parsed chat.subscribe record consumed by the TUI and
 // active-turn stream waiter.
 type gatewayEvent struct {
-	name       string
-	sessionID  string
-	change     string
-	pending    []approval
-	hasPending bool
+	name          string
+	sessionID     string
+	change        string
+	pending       []approval
+	hasPending    bool
+	statusOnly    bool   // true for non-wake status updates (agent.status, model_lock.updated, non-terminal task.status)
+	remoteStatus  string // normalized status token (e.g. "running", "thinking", "idle", "completed")
+	remoteDetail  string // optional short detail/activity label
+	hasModelLock  bool
+	modelLocked   bool
+	modelLockInfo string
+}
+
+func firstStringField(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v, ok := m[k].(string); ok {
+			if s := strings.TrimSpace(v); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
 }
 
 // parseGatewayEvent extracts the fields upper layers act on from one
@@ -76,19 +93,17 @@ func parseGatewayEvent(line []byte) (gatewayEvent, bool) {
 	if err := json.Unmarshal(bytes.TrimSpace(line), &ev); err != nil {
 		return gatewayEvent{}, false
 	}
-	name := ""
-	for _, k := range []string{"event", "type", "event_name"} {
-		if v, ok := ev[k].(string); ok && v != "" {
-			name = v
-			break
-		}
-	}
+	name := firstStringField(ev, "event", "type", "event_name")
 	p := eventPayload(ev)
 	ge := gatewayEvent{name: name}
 	ge.sessionID, _ = p["session_id"].(string)
 	ge.change, _ = p["change"].(string)
 	switch {
 	case name == "sessions.updated":
+		if sess, ok := p["session"].(map[string]any); ok {
+			ge.remoteStatus = strings.ToLower(firstStringField(sess, "status", "state"))
+			ge.remoteDetail = firstStringField(sess, "activity_text", "detail")
+		}
 		return ge, true
 	case strings.HasPrefix(name, "approvals."):
 		ge.pending = parseApprovals(p, time.Now().UnixMilli())
@@ -103,11 +118,66 @@ func parseGatewayEvent(line []byte) (gatewayEvent, bool) {
 		}
 		return ge, true
 	case name == "task.status":
-		st, _ := p["status"].(string)
-		switch strings.ToLower(st) {
+		st := strings.ToLower(firstStringField(p, "status", "state"))
+		detail := firstStringField(p, "activity_text", "title", "label", "summary", "step", "task_name", "message")
+		switch st {
 		case "done", "completed", "finished", "failed", "error", "cancelled", "canceled":
+			ge.remoteStatus = st
+			ge.remoteDetail = detail
 			return ge, true
 		}
+		if st != "" || detail != "" {
+			ge.statusOnly = true
+			ge.remoteStatus = st
+			ge.remoteDetail = detail
+			return ge, true
+		}
+	case name == "agent.status":
+		st := strings.ToLower(firstStringField(p, "status", "state", "phase", "activity"))
+		detail := firstStringField(p, "activity_text", "detail", "message", "tool_name", "current_task")
+		if agentMap, ok := p["agent"].(map[string]any); ok {
+			if st == "" {
+				st = strings.ToLower(firstStringField(agentMap, "status", "state", "phase", "activity"))
+			}
+			if detail == "" {
+				detail = firstStringField(agentMap, "activity_text", "detail", "message", "tool_name", "current_task")
+			}
+		}
+		if st == "" {
+			if b, ok := p["busy"].(bool); ok {
+				if b {
+					st = "working"
+				} else {
+					st = "idle"
+				}
+			} else if b, ok := p["active"].(bool); ok {
+				if b {
+					st = "working"
+				} else {
+					st = "idle"
+				}
+			}
+		}
+		if st == "" && detail == "" {
+			return gatewayEvent{}, false
+		}
+		ge.statusOnly = true
+		ge.remoteStatus = st
+		ge.remoteDetail = detail
+		return ge, true
+	case name == "model_lock.updated":
+		locked, ok := p["locked"].(bool)
+		if !ok {
+			locked, ok = p["is_locked"].(bool)
+		}
+		if !ok {
+			return gatewayEvent{}, false
+		}
+		ge.statusOnly = true
+		ge.hasModelLock = true
+		ge.modelLocked = locked
+		ge.modelLockInfo = firstStringField(p, "model", "reason", "message")
+		return ge, true
 	}
 	return gatewayEvent{}, false
 }

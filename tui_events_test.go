@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -26,12 +27,28 @@ func TestParseGatewayEventApprovalsSnapshot(t *testing.T) {
 func TestParseGatewayEventIgnoresOthers(t *testing.T) {
 	for _, line := range []string{
 		`{"event":"agent.status","payload":{"session_id":"x"},"type":"event"}`,
-		`{"event":"model_lock.updated","payload":{"locked":false},"type":"event"}`,
+		`{"event":"model_lock.updated","payload":{},"type":"event"}`,
+		`{"event":"chat.cancel","payload":{"session_id":"x"},"type":"event"}`,
 		`not json`,
 	} {
 		if _, ok := parseGatewayEvent([]byte(line)); ok {
 			t.Fatalf("should ignore %s", line)
 		}
+	}
+}
+
+func TestParseGatewayEventStatusOnlyEvents(t *testing.T) {
+	ge, ok := parseGatewayEvent([]byte(`{"event":"agent.status","payload":{"session_id":"s1","status":"thinking","activity_text":"分析檔案"},"type":"event"}`))
+	if !ok || !ge.statusOnly || ge.sessionID != "s1" || ge.remoteStatus != "thinking" || ge.remoteDetail != "分析檔案" {
+		t.Fatalf("unexpected agent.status: %+v ok=%v", ge, ok)
+	}
+	ge, ok = parseGatewayEvent([]byte(`{"event":"model_lock.updated","payload":{"locked":true,"model":"muse-pro"},"type":"event"}`))
+	if !ok || !ge.statusOnly || !ge.hasModelLock || !ge.modelLocked || ge.modelLockInfo != "muse-pro" {
+		t.Fatalf("unexpected model_lock.updated: %+v ok=%v", ge, ok)
+	}
+	ge, ok = parseGatewayEvent([]byte(`{"event":"task.status","payload":{"session_id":"s1","status":"running","title":"run tests"},"type":"event"}`))
+	if !ok || !ge.statusOnly || ge.remoteStatus != "running" || ge.remoteDetail != "run tests" {
+		t.Fatalf("unexpected in-progress task.status: %+v ok=%v", ge, ok)
 	}
 }
 
@@ -93,18 +110,75 @@ func TestParseGatewayEventChatAndTaskCompletion(t *testing.T) {
 		`{"event":"task.status","payload":{"session_id":"s1","status":"completed"},"type":"event"}`,
 		`{"event":"task.status","payload":{"session_id":"s1","status":"failed"},"type":"event"}`,
 	} {
-		if _, ok := parseGatewayEvent([]byte(line)); !ok {
-			t.Fatalf("expected wake for %s", line)
+		ge, ok := parseGatewayEvent([]byte(line))
+		if !ok || ge.statusOnly {
+			t.Fatalf("expected wake (statusOnly=false) for %s, got %+v ok=%v", line, ge, ok)
 		}
 	}
 	for _, line := range []string{
 		`{"event":"chat.delta","payload":{"text":"hi"},"type":"event"}`,
 		`{"event":"chat.typing","payload":{},"type":"event"}`,
-		`{"event":"task.status","payload":{"status":"running"},"type":"event"}`,
+		`{"event":"chat.cancel","payload":{},"type":"event"}`,
 	} {
 		if _, ok := parseGatewayEvent([]byte(line)); ok {
 			t.Fatalf("should ignore chatter %s", line)
 		}
+	}
+	ge, ok := parseGatewayEvent([]byte(`{"event":"task.status","payload":{"status":"running"},"type":"event"}`))
+	if !ok || !ge.statusOnly || ge.remoteStatus != "running" {
+		t.Fatalf("expected statusOnly for running task.status, got %+v ok=%v", ge, ok)
+	}
+}
+
+func TestRemoteActivityStatusDoesNotTriggerSync(t *testing.T) {
+	m := initialTUIModel(&gatewaySender{})
+	m.sess = session{ID: "sess-1", Title: "muse: x"}
+	m.sessReady = true
+
+	// Other session agent.status is ignored.
+	next, cmd := m.update(eventWakeMsg{ev: gatewayEvent{
+		name: "agent.status", sessionID: "other", statusOnly: true, remoteStatus: "thinking",
+	}})
+	m = next.(tuiModel)
+	if cmd != nil || m.remoteActivity != "" || m.syncPending {
+		t.Fatalf("other-session status should be ignored: cmd=%v remote=%q pending=%v", cmd, m.remoteActivity, m.syncPending)
+	}
+
+	// Current session status updates label without firing sync or marking syncPending.
+	next, cmd = m.update(eventWakeMsg{ev: gatewayEvent{
+		name: "agent.status", sessionID: "sess-1", statusOnly: true, remoteStatus: "thinking", remoteDetail: "檢查測試",
+	}})
+	m = next.(tuiModel)
+	if cmd != nil || m.syncInFlight || m.syncPending {
+		t.Fatalf("statusOnly event must not trigger sync: cmd=%v inFlight=%v pending=%v", cmd, m.syncInFlight, m.syncPending)
+	}
+	if got := m.buildStatusText(); !strings.Contains(got, "雲端思考中：檢查測試") {
+		t.Fatalf("status text missing remote activity: %q", got)
+	}
+
+	// model_lock.updated sets lock indicator without sync.
+	next, cmd = m.update(eventWakeMsg{ev: gatewayEvent{
+		name: "model_lock.updated", statusOnly: true, hasModelLock: true, modelLocked: true, modelLockInfo: "muse-pro",
+	}})
+	m = next.(tuiModel)
+	if cmd != nil || !m.modelLocked || !strings.Contains(m.buildStatusText(), "模型鎖定(muse-pro)") {
+		t.Fatalf("model_lock not reflected: cmd=%v locked=%v status=%q", cmd, m.modelLocked, m.buildStatusText())
+	}
+
+	// Idle status clears remoteActivity.
+	next, _ = m.update(eventWakeMsg{ev: gatewayEvent{
+		name: "agent.status", sessionID: "sess-1", statusOnly: true, remoteStatus: "idle",
+	}})
+	m = next.(tuiModel)
+	if m.remoteActivity != "" {
+		t.Fatalf("idle status should clear remoteActivity, got %q", m.remoteActivity)
+	}
+
+	// Stale remoteActivity expires past TTL.
+	m.remoteActivity = "雲端處理中"
+	m.remoteActivityAt = time.Now().Add(-remoteActivityTTL - time.Second)
+	if strings.Contains(m.buildStatusText(), "雲端處理中") {
+		t.Fatalf("expired remoteActivity should not render: %q", m.buildStatusText())
 	}
 }
 
