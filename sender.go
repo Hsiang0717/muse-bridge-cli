@@ -19,6 +19,8 @@ type gatewaySender struct {
 	rec sessionRecovery
 	// Test hooks; nil in production (real gateway is used).
 	sendFn        func(sessionID, text string, onPartial, onTool func(string)) (string, error)
+	sendItemsFn   func(sessionID, text string, attachPaths []string, onPartial, onTool func(string)) (string, error)
+	cancelFn      func(sessionID string) (bool, error)
 	historyFn     func(sessionID string, limit int) ([]map[string]any, error)
 	ensureNamedFn func(title string) (session, error)
 	startFn       func(title string) (session, error)
@@ -189,13 +191,19 @@ func (s *gatewaySender) SendStream(text string, onPartial func(string), onTool f
 }
 
 // sendOnce performs one send attempt (test hook aware).
-func (s *gatewaySender) sendOnce(sessionID, text string, wait time.Duration, onPartial, onTool func(string)) (string, error) {
-	if s.sendFn != nil {
+func (s *gatewaySender) sendOnce(sessionID, text string, attachPaths []string, wait time.Duration, onPartial, onTool func(string)) (string, error) {
+	if len(attachPaths) > 0 && s.sendItemsFn != nil {
+		return s.sendItemsFn(sessionID, text, attachPaths, onPartial, onTool)
+	}
+	if len(attachPaths) == 0 && s.sendFn != nil {
 		return s.sendFn(sessionID, text, onPartial, onTool)
 	}
 	gw, cfg, err := s.get()
 	if err != nil {
 		return "", err
+	}
+	if len(attachPaths) > 0 {
+		return gw.sendAndWaitItemsIn(sessionID, cfg.NodeID, text, attachPaths, wait, onPartial, onTool)
 	}
 	return gw.sendAndWaitIn(sessionID, cfg.NodeID, text, wait, onPartial, onTool)
 }
@@ -213,6 +221,10 @@ func (s *gatewaySender) SendFireAndForgetIn(sessionID, text string) error {
 }
 
 func (s *gatewaySender) SendStreamInWithWait(sessionID, text string, wait time.Duration, onPartial func(string), onTool func(string)) (string, error) {
+	return s.SendStreamWithAttachmentsIn(sessionID, text, nil, wait, onPartial, onTool)
+}
+
+func (s *gatewaySender) SendStreamWithAttachmentsIn(sessionID, text string, attachPaths []string, wait time.Duration, onPartial func(string), onTool func(string)) (string, error) {
 	sessionID = s.liveSessionID(sessionID)
 	// AGENTS.md standing instructions: prepend once per session
 	// (fingerprint-tracked; file edits or /agents reload re-inject).
@@ -228,7 +240,7 @@ func (s *gatewaySender) SendStreamInWithWait(sessionID, text string, wait time.D
 	if block != "" {
 		text = block + "\n" + text
 	}
-	reply, err := s.sendStreamRetry(sessionID, text, wait, onPartial, onTool)
+	reply, err := s.sendStreamRetry(sessionID, text, attachPaths, wait, onPartial, onTool)
 	if fingerprint != "" && (err == nil || reply != "") {
 		// Mark the live id too: stale-session recovery may have
 		// recreated the session under a new id mid-send.
@@ -238,10 +250,10 @@ func (s *gatewaySender) SendStreamInWithWait(sessionID, text string, wait time.D
 	return reply, err
 }
 
-// sendStreamRetry is SendStreamIn's attempt logic: stale-session
-// recovery and one reconnect retry.
-func (s *gatewaySender) sendStreamRetry(sessionID, text string, wait time.Duration, onPartial, onTool func(string)) (string, error) {
-	reply, err := s.sendOnce(sessionID, text, wait, onPartial, onTool)
+// sendStreamRetry is SendStreamWithAttachmentsIn's attempt logic:
+// stale-session recovery and one reconnect retry.
+func (s *gatewaySender) sendStreamRetry(sessionID, text string, attachPaths []string, wait time.Duration, onPartial, onTool func(string)) (string, error) {
+	reply, err := s.sendOnce(sessionID, text, attachPaths, wait, onPartial, onTool)
 	if err != nil && reply == "" && sessionID != "" && isSessionNotFound(err) {
 		// Stale session id: the 404 hit the baseline history read,
 		// so nothing was sent. Recreate the session under the same
@@ -249,17 +261,17 @@ func (s *gatewaySender) sendStreamRetry(sessionID, text string, wait time.Durati
 		// terminal (hc), TUI send, and CLI send alike.
 		live, rerr := s.recoverStaleSession(sessionID)
 		if rerr == nil {
-			return s.sendOnce(live.ID, text, wait, onPartial, onTool)
+			return s.sendOnce(live.ID, text, attachPaths, wait, onPartial, onTool)
 		}
 		return reply, err
 	}
-	if err != nil && reply == "" && s.sendFn == nil {
+	if err != nil && reply == "" && s.sendFn == nil && s.sendItemsFn == nil {
 		// One reconnect attempt: the tunnel may have dropped while idle.
 		s.mu.Lock()
 		failed := s.gw
 		s.mu.Unlock()
 		s.reset(failed)
-		return s.sendOnce(sessionID, text, wait, onPartial, onTool)
+		return s.sendOnce(sessionID, text, attachPaths, wait, onPartial, onTool)
 	}
 	return reply, err
 }
@@ -278,4 +290,19 @@ func (s *gatewaySender) Decide(a approval, opt approvalOption) error {
 		return err
 	}
 	return gw.decideApproval(a, opt)
+}
+
+// CancelChat requests cancellation of an active generation turn on the cloud
+// gateway ("" cancels the main chat). Returns whether the server reported an
+// active run as cancelled.
+func (s *gatewaySender) CancelChat(sessionID string) (bool, error) {
+	sessionID = s.liveSessionID(sessionID)
+	if s.cancelFn != nil {
+		return s.cancelFn(sessionID)
+	}
+	gw, _, err := s.get()
+	if err != nil {
+		return false, err
+	}
+	return gw.cancelChat(sessionID)
 }

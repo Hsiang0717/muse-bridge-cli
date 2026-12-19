@@ -133,6 +133,9 @@ func (m tuiModel) buildStatusText() string {
 		}
 		status = fmt.Sprintf("歷史搜尋: %s → %s（↑↓/Ctrl+R 找 · PgUp/PgDn 跳 · Enter 選取 · Esc 取消）", m.histQuery, match)
 	}
+	if len(m.pendingAttachments) > 0 {
+		status = fmt.Sprintf("附件 %d · ", len(m.pendingAttachments)) + status
+	}
 	if len(m.multiLines) > 0 {
 		status = fmt.Sprintf("多行草稿 %d 行 · ", len(m.multiLines)) + status
 	}

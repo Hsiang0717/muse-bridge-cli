@@ -16,6 +16,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -486,8 +487,7 @@ func (m *tuiModel) handleComposerEsc() tea.Cmd {
 		return nil
 	}
 	if m.busy {
-		m.interruptActiveTurn()
-		return nil
+		return m.interruptActiveTurn()
 	}
 	if strings.TrimSpace(m.input.Value()) == "" && len(m.multiLines) == 0 && len(m.queue) > 0 {
 		// Retract newest queued message back to composer.
@@ -507,12 +507,14 @@ func (m *tuiModel) handleComposerEsc() tea.Cmd {
 	return nil
 }
 
-func (m *tuiModel) interruptActiveTurn() {
-	// Interrupt display of this generation. The request may still
-	// complete server-side; sync will surface it in history rather than
-	// rendering it twice.
+func (m *tuiModel) interruptActiveTurn() tea.Cmd {
+	// Interrupt display of this generation and send chat.cancel to stop the
+	// cloud turn as well. If the server reply still finishes before cancel
+	// takes effect, sync will surface it in history without duplicating it.
 	m.cancelledGen = m.gen
 	m.busy = false
+	m.remoteActivity = ""
+	m.remoteActivityAt = time.Time{}
 	m.resetScrollToBottom()
 	if m.stream != "" {
 		start := len(m.lines)
@@ -528,12 +530,13 @@ func (m *tuiModel) interruptActiveTurn() {
 	m.stream, m.tools = "", nil
 	m.updatePlaceholder()
 	m.refresh()
+	return cancelChatCmd(m.sender, m.sess.ID)
 }
 
 func (m *tuiModel) handleSubmitEnter() tea.Cmd {
 	text := strings.TrimSpace(strings.Join(
 		append(append([]string{}, m.multiLines...), m.input.Value()), "\n"))
-	if text == "" {
+	if text == "" && len(m.pendingAttachments) == 0 {
 		return nil
 	}
 	m.input.Reset()

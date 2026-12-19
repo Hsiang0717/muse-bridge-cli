@@ -40,6 +40,8 @@ var routes = map[string]route{
 	"identity":               {"identity", "GET", "/identity", serviceDaemon},
 	"chat.unread_count":      {"chat.unread_count", "GET", "/chat/unread-count", serviceDaemon},
 	"chat.subscribe":         {"chat.subscribe", "POST", "/chat/subscribe", serviceDaemon},
+	"chat.cancel":            {"chat.cancel", "POST", "/chat/cancel", serviceDaemon},
+	"fs.write":               {"fs.write", "POST", "/fs/write", serviceDaemon},
 	"egress.approvals":       {"egress.approvals", "GET", "/approvals", serviceSentinel},
 	"egress.approval.decide": {"egress.approval.decide", "POST", "/approvals/{approval_id}/decide", serviceSentinel},
 }
@@ -57,6 +59,19 @@ func (g *gateway) openChatSubscribe() (chan serviceFrame, error) {
 
 func (g *gateway) unreadCount() (map[string]any, error) {
 	return g.callJSON("chat.unread_count", nil, 30*time.Second)
+}
+
+func (g *gateway) cancelChat(sessionID string) (bool, error) {
+	params := map[string]any{}
+	if sessionID != "" {
+		params["session_id"] = sessionID
+	}
+	d, err := g.callJSON("chat.cancel", params, 10*time.Second)
+	if err != nil {
+		return false, err
+	}
+	cancelled, _ := d["cancelled"].(bool)
+	return cancelled, nil
 }
 
 // gatewayEvent is one parsed chat.subscribe record consumed by the TUI and

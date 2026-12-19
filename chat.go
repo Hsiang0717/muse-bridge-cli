@@ -232,6 +232,21 @@ func (g *gateway) sendAndWaitStream(nodeID, text string, wait time.Duration, onP
 // No timed polling; the only timers are the overall deadline and
 // the post-done grace period.
 func (g *gateway) sendAndWaitStreamIn(sessionID, nodeID, text string, wait time.Duration, onPartial func(string), onTool func(string)) (string, error) {
+	return g.sendAndWaitItemsIn(sessionID, nodeID, text, nil, wait, onPartial, onTool)
+}
+
+func (g *gateway) sendAndWaitItemsIn(sessionID, nodeID, text string, attachPaths []string, wait time.Duration, onPartial func(string), onTool func(string)) (string, error) {
+	var items []map[string]any
+	if len(attachPaths) > 0 {
+		var err error
+		items, err = prepareChatItems(text, attachPaths, currentProject(), g.uploadFileToWorkspace)
+		if err != nil {
+			return "", err
+		}
+	} else {
+		items = []map[string]any{{"type": "text", "text": text}}
+	}
+
 	baseline, err := g.lastSeqIn(sessionID)
 	if err != nil {
 		return "", fmt.Errorf("baseline history read failed, not sending: %w", err)
@@ -249,7 +264,7 @@ func (g *gateway) sendAndWaitStreamIn(sessionID, nodeID, text string, wait time.
 	}
 
 	params := map[string]any{
-		"items":        []any{map[string]any{"type": "text", "text": text}},
+		"items":        items,
 		"node_id":      nodeID,
 		"capabilities": map[string]any{},
 	}

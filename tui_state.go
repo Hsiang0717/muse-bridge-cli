@@ -28,6 +28,11 @@ type replyMsg struct {
 	err  error
 }
 
+type cancelReplyMsg struct {
+	cancelled bool
+	err       error
+}
+
 type hcStatusMsg struct{ status hcStatus }
 
 type fileListMsg struct {
@@ -91,9 +96,10 @@ type tuiComposeState struct {
 	histQuery   string
 	histMatch   int
 	histSaved   string // draft saved when search started
-	lastReply   string // for /copy
-	bellOnReply bool
-	shellMode   bool // bash mode: prompt !, input is a local command
+	lastReply          string // for /copy
+	bellOnReply        bool
+	shellMode          bool     // bash mode: prompt !, input is a local command
+	pendingAttachments []string // staged files for next message (/attach)
 }
 
 // tuiSyncState owns session binding, multi-layer deduplication, and

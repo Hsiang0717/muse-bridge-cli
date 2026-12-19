@@ -217,6 +217,38 @@ func newUUID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
+const maxNoiseChunkBytes = 48 << 10 // stay well under 65,535-byte Noise message cap
+
+// writeEnvelope encrypts and sends outer as one or more contiguous
+// NoiseTransportFrame chunks sharing a chunk_id. Holding wmu across all
+// chunks preserves Noise nonce ordering and prevents interleaving.
+func (g *gateway) writeEnvelope(outer []byte) error {
+	chunkID := randomChunkID()
+	total := uint32(1)
+	if len(outer) > maxNoiseChunkBytes {
+		total = uint32((len(outer) + maxNoiseChunkBytes - 1) / maxNoiseChunkBytes)
+	}
+	g.wmu.Lock()
+	defer g.wmu.Unlock()
+	for i := uint32(0); i < total; i++ {
+		var slice []byte
+		if total == 1 {
+			slice = outer
+		} else {
+			start := int(i) * maxNoiseChunkBytes
+			end := min(start+maxNoiseChunkBytes, len(outer))
+			slice = outer[start:end]
+		}
+		tf := transportFrame{
+			chunkID: chunkID, chunkIndex: i, totalChunks: total, payload: slice,
+		}
+		if err := g.ws.writeBinary(g.noise.encrypt(tf.marshal())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // open registers a stream channel, sends one request frame, and
 // returns the channel receiving that stream's frames.
 func (g *gateway) open(r route, path string, body []byte) (chan serviceFrame, error) {
@@ -237,13 +269,7 @@ func (g *gateway) open(r route, path string, body []byte) (chan serviceFrame, er
 	g.mu.Unlock()
 	frame := serviceFrame{streamID: sid, request: &req}
 	outer := marshalServiceRequest(r.service, frame.marshal())
-	tf := transportFrame{
-		chunkID: randomChunkID(), chunkIndex: 0, totalChunks: 1, payload: outer,
-	}
-	g.wmu.Lock()
-	err := g.ws.writeBinary(g.noise.encrypt(tf.marshal()))
-	g.wmu.Unlock()
-	if err != nil {
+	if err := g.writeEnvelope(outer); err != nil {
 		g.unregister(sid)
 		return nil, err
 	}

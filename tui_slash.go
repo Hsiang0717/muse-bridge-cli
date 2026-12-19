@@ -49,10 +49,31 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 			fmt.Sprintf("待核准: %d · 其他 agent: hc send muse \"...\"", len(m.pending)),
 		}, nil, 0)
 	case "/attach":
-		if len(parts) < 2 {
+		arg := strings.TrimSpace(strings.TrimPrefix(text, "/attach"))
+		if arg == "" {
 			return m.openArgMenu("/attach ", "專案裡沒有可附加的檔案")
 		}
-		m.setNotice(attachInfo(parts[1]) + "（路徑會隨訊息送出）")
+		if strings.EqualFold(arg, "clear") {
+			m.pendingAttachments = nil
+			m.setNotice("已清除待上傳附件")
+			break
+		}
+		resolved, _, err := validateAttachmentPath(arg, currentProject())
+		if err != nil {
+			m.setNotice("無法附加: " + err.Error())
+			break
+		}
+		dup := false
+		for _, existing := range m.pendingAttachments {
+			if strings.EqualFold(existing, resolved) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			m.pendingAttachments = append(m.pendingAttachments, resolved)
+		}
+		m.setNotice(attachInfo(resolved) + "（將於下一則訊息上傳；/attach clear 清除）")
 	case "/history":
 		if len(m.history) == 0 {
 			m.setNotice("還沒有輸入歷史")

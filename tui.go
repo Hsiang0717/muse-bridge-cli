@@ -476,31 +476,13 @@ func attachInfo(path string) string {
 	return fmt.Sprintf("attached: %s (%d bytes)", filepath.Base(path), info.Size())
 }
 
-// expandMentions notes @path attachments. Bytes are not uploaded yet;
-// the path is included in the message so Muse can read it via file MCP.
-// @"path with spaces" is supported for completed paths with spaces.
+// expandMentions notes @path attachments using the shared mention parser.
+// Images and binary docs are auto-uploaded via chat.stream items / fs.write;
+// normal source files remain lightweight paths for Muse to read via file MCP.
 func expandMentions(text string) []string {
 	var notes []string
-	rest := text
-	for {
-		i := strings.Index(rest, "@\"")
-		if i < 0 {
-			break
-		}
-		rest = rest[i+2:]
-		j := strings.Index(rest, "\"")
-		if j < 0 {
-			break
-		}
-		if path := rest[:j]; path != "" {
-			notes = append(notes, attachInfo(path))
-		}
-		rest = rest[j+1:]
-	}
-	for _, field := range strings.Fields(text) {
-		if strings.HasPrefix(field, "@") && len(field) > 1 && !strings.HasPrefix(field, "@\"") {
-			notes = append(notes, attachInfo(strings.Trim(field[1:], "，。、；：")))
-		}
+	for _, p := range extractMentionPaths(text) {
+		notes = append(notes, attachInfo(p))
 	}
 	return notes
 }
@@ -518,8 +500,36 @@ func (m *tuiModel) submitTextDisplay(display, text string) tea.Cmd {
 	m.expireActiveOptions()
 	display = sanitizeDisplayText(display)
 	notes := expandMentions(display)
+
+	autoUploads, skippedSensitive := collectAutoUploadMentions(display, currentProject())
+	var attachPaths []string
+	seenAttach := map[string]bool{}
+	addAttach := func(p string) {
+		key := strings.ToLower(p)
+		if !seenAttach[key] {
+			seenAttach[key] = true
+			attachPaths = append(attachPaths, p)
+		}
+	}
+	for _, p := range m.pendingAttachments {
+		addAttach(p)
+		notes = append(notes, attachInfo(p)+"（上傳）")
+	}
+	m.pendingAttachments = nil
+	for _, p := range autoUploads {
+		addAttach(p)
+	}
+	for _, sp := range skippedSensitive {
+		notes = append(notes, "⚠ 跳過敏感檔案（不上傳）: "+sanitizeDisplayText(sp))
+	}
+
+	shownDisplay := display
+	if shownDisplay == "" && len(attachPaths) > 0 {
+		shownDisplay = "（送出附件）"
+	}
+
 	m.resetScrollToBottom()
-	m.lines = append(m.lines, renderUserHeader(""), display)
+	m.lines = append(m.lines, renderUserHeader(""), shownDisplay)
 	for _, n := range notes {
 		m.lines = append(m.lines, toolStyle.Render("  📎 "+n))
 	}
@@ -540,7 +550,7 @@ func (m *tuiModel) submitTextDisplay(display, text string) tea.Cmd {
 	m.rememberEcho("user", text)
 	full := outgoingMessage(text, false)
 	go func() {
-		reply, err := sender.SendStreamIn(sessionID, full,
+		reply, err := sender.SendStreamWithAttachmentsIn(sessionID, full, attachPaths, 600*time.Second,
 			func(partial string) {
 				if prog != nil {
 					prog.Send(partialMsg{gen: gen, text: partial})
@@ -682,6 +692,17 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case replyMsg:
 		return m, m.handleReplyMsg(msg)
+	case cancelReplyMsg:
+		switch {
+		case msg.err != nil:
+			m.setNotice("已中斷本機顯示（雲端中斷請求失敗）")
+		case msg.cancelled:
+			m.setNotice("已中斷雲端生成")
+		default:
+			m.setNotice("已中斷本機顯示（雲端無進行中回合）")
+		}
+		m.refresh()
+		return m, nil
 	case shellMsg:
 		if m.busy {
 			// Do not interleave into the streaming reply block
@@ -1049,6 +1070,16 @@ func (m *tuiModel) handleReplyMsg(msg replyMsg) tea.Cmd {
 		}
 	}
 	return tea.Batch(cmds...)
+}
+
+func cancelChatCmd(s *gatewaySender, sessionID string) tea.Cmd {
+	if s == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		cancelled, err := s.CancelChat(sessionID)
+		return cancelReplyMsg{cancelled: cancelled, err: err}
+	}
 }
 
 func runTUI() int {

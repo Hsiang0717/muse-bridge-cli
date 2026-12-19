@@ -266,10 +266,14 @@ func cmdStatus() int {
 func cmdSend(args []string) int {
 	wait := 300 * time.Second
 	sessionArg := ""
+	var attachPaths []string
 	var words []string
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--session" && i+1 < len(args) {
 			sessionArg = args[i+1]
+			i++
+		} else if args[i] == "--attach" && i+1 < len(args) {
+			attachPaths = append(attachPaths, args[i+1])
 			i++
 		} else if args[i] == "--wait" && i+1 < len(args) {
 			secs, err := strconv.Atoi(args[i+1])
@@ -284,8 +288,8 @@ func cmdSend(args []string) int {
 		}
 	}
 	text := strings.TrimSpace(strings.Join(words, " "))
-	if text == "" {
-		fmt.Fprintln(os.Stderr, `usage: muse send "message" [--wait seconds] [--session <name|main>]`)
+	if text == "" && len(attachPaths) == 0 {
+		fmt.Fprintln(os.Stderr, `usage: muse send "message" [--wait seconds] [--session <name|main>] [--attach <file>]`)
 		return 2
 	}
 	s := &gatewaySender{}
@@ -306,7 +310,7 @@ func cmdSend(args []string) int {
 			fmt.Fprintf(os.Stderr, "\r%s", lastLine(sanitizeStreamingText(partial)))
 		}
 	}
-	reply, err := s.SendStreamInWithWait(sessionID, text, wait, onPartial, nil)
+	reply, err := s.SendStreamWithAttachmentsIn(sessionID, text, attachPaths, wait, onPartial, nil)
 	if wait > 0 {
 		fmt.Fprintln(os.Stderr)
 	}
@@ -342,7 +346,7 @@ func usage() {
   muse serve [路徑]   只跑 file MCP（無介面）
   muse login          開瀏覽器登入，自動存 cookies
   muse status         登入、連線、專案狀態
-  muse send "訊息" [--session <名稱|main>]  送出並印出回覆（預設主對話）
+  muse send "訊息" [--session <名稱|main>] [--attach <檔案>]  送出並印出回覆（預設主對話）
   muse version        顯示建置版本（git hash）
   muse update <新exe> [--restart-terminal]  安全換版（驗證、備份、失敗回滾；不動 cookies/config/token）
   muse restart-terminal [--name muse]  重啟 Herdr hc terminal 並等 READY
