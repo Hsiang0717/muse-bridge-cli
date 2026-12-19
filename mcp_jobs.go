@@ -143,23 +143,29 @@ type managedJob struct {
 	exitCode        *int
 	startedAt       time.Time
 	finishedAt      time.Time
-	logPath         string
-	logWriter       *cappedLogWriter
-	proc            *procHandle
-	killedByUser    bool
-	stalled         bool
-	notify          bool
-	notifySession   string
-	notifyStatus    string
-	notifyError     string
+	logPath          string
+	logBytes         int64
+	truncated        bool
+	logWriter        *cappedLogWriter
+	proc             *procHandle
+	killedByUser     bool
+	shuttingDown     bool
+	stalled          bool
+	notify           bool
+	notifySession    string
+	notifyStatus     string
+	notifyError      string
 	terminalNotified bool
-	doneCh          chan struct{}
+	doneCh           chan struct{}
 }
 
 func (j *managedJob) snapshot() jobSnapshot {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	written, trunc, _ := j.logWriter.stats()
+	written, trunc := j.logBytes, j.truncated
+	if j.logWriter != nil {
+		written, trunc, _ = j.logWriter.stats()
+	}
 	end := time.Now()
 	if !j.finishedAt.IsZero() {
 		end = j.finishedAt
@@ -193,29 +199,33 @@ func (j *managedJob) snapshot() jobSnapshot {
 type jobNotifyFunc func(projectRoot, sessionTarget, text string) error
 
 type jobManager struct {
-	mu           sync.Mutex
-	jobs         map[string]*managedJob
-	logDir       string
-	notifyFn     jobNotifyFunc
-	notifyTTL    time.Duration
-	retryDelays  []time.Duration
-	senderMu     sync.Mutex
-	sender       *gatewaySender
-	stopCh       chan struct{}
-	stopOnce     sync.Once
+	mu          sync.Mutex
+	persistMu   sync.Mutex
+	jobs        map[string]*managedJob
+	logDir      string
+	loadedDir   string
+	notifyFn    jobNotifyFunc
+	notifyTTL   time.Duration
+	retryDelays []time.Duration
+	senderMu    sync.Mutex
+	sender      *gatewaySender
+	stopCh      chan struct{}
+	stopOnce    sync.Once
+	wg          sync.WaitGroup
 }
 
 func newJobManager(logDir string) *jobManager {
-	if logDir == "" {
-		logDir = filepath.Join(os.TempDir(), "muse-jobs")
-	}
-	return &jobManager{
+	jm := &jobManager{
 		jobs:        map[string]*managedJob{},
 		logDir:      logDir,
 		notifyTTL:   defaultJobNotifyTTL,
 		retryDelays: []time.Duration{5 * time.Second, 15 * time.Second, 45 * time.Second, 2 * time.Minute},
 		stopCh:      make(chan struct{}),
 	}
+	if logDir != "" {
+		jm.ensureLoaded()
+	}
+	return jm
 }
 
 var defaultJobManager = newJobManager("")
@@ -229,13 +239,15 @@ func generateJobID() string {
 }
 
 func (m *jobManager) Start(spec jobSpec) (jobSnapshot, error) {
+	m.ensureLoaded()
 	if spec.Timeout <= 0 {
 		spec.Timeout = defaultJobTimeout
 	}
 	if spec.Timeout > maxJobTimeout {
 		spec.Timeout = maxJobTimeout
 	}
-	if err := os.MkdirAll(m.logDir, 0o700); err != nil {
+	dir := m.stateDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return jobSnapshot{}, fmt.Errorf("create job log dir: %w", err)
 	}
 
@@ -245,7 +257,7 @@ func (m *jobManager) Start(spec jobSpec) (jobSnapshot, error) {
 	}
 
 	id := generateJobID()
-	logPath := filepath.Join(m.logDir, id+".log")
+	logPath := filepath.Join(dir, id+".log")
 	lw, err := newCappedLogWriter(logPath, maxJobLogBytes)
 	if err != nil {
 		cleanup()
@@ -286,9 +298,11 @@ func (m *jobManager) Start(spec jobSpec) (jobSnapshot, error) {
 	m.pruneLocked(time.Now())
 	m.jobs[id] = job
 	m.mu.Unlock()
+	m.save()
 
 	waitCh := make(chan error, 1)
 	go func() { waitCh <- cmd.Wait() }()
+	m.wg.Add(1)
 	go m.watchJob(job, waitCh, cleanup, spec.Timeout, spec.IdleTimeout)
 	return job.snapshot(), nil
 }
@@ -358,17 +372,19 @@ type adoptSpec struct {
 // Adopt transfers ownership of an already-running process (started by
 // muse.exec) into the job manager without killing or restarting it.
 func (m *jobManager) Adopt(a adoptSpec) (jobSnapshot, error) {
+	m.ensureLoaded()
 	if a.Timeout <= 0 {
 		a.Timeout = defaultJobTimeout
 	}
 	if a.Timeout > maxJobTimeout {
 		a.Timeout = maxJobTimeout
 	}
-	if err := os.MkdirAll(m.logDir, 0o700); err != nil {
+	dir := m.stateDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return jobSnapshot{}, fmt.Errorf("create job log dir: %w", err)
 	}
 	id := generateJobID()
-	logPath := filepath.Join(m.logDir, id+".log")
+	logPath := filepath.Join(dir, id+".log")
 	lw, err := newCappedLogWriter(logPath, maxJobLogBytes)
 	if err != nil {
 		return jobSnapshot{}, fmt.Errorf("create job log: %w", err)
@@ -408,6 +424,7 @@ func (m *jobManager) Adopt(a adoptSpec) (jobSnapshot, error) {
 	m.pruneLocked(time.Now())
 	m.jobs[id] = job
 	m.mu.Unlock()
+	m.save()
 
 	cleanup := a.Cleanup
 	if cleanup == nil {
@@ -417,11 +434,13 @@ func (m *jobManager) Adopt(a adoptSpec) (jobSnapshot, error) {
 	if rem < time.Second {
 		rem = time.Second
 	}
+	m.wg.Add(1)
 	go m.watchJob(job, a.WaitCh, cleanup, rem, a.IdleTimeout)
 	return job.snapshot(), nil
 }
 
 func (m *jobManager) watchJob(job *managedJob, waitCh <-chan error, cleanup func(), timeout, idleTimeout time.Duration) {
+	defer m.wg.Done()
 	defer close(job.doneCh)
 	defer cleanup()
 
@@ -448,6 +467,7 @@ func (m *jobManager) watchJob(job *managedJob, waitCh <-chan error, cleanup func
 	for {
 		select {
 		case waitErr := <-waitCh:
+			written, trunc, _ := job.logWriter.stats()
 			job.logWriter.Close()
 			job.proc.Close()
 			code := 0
@@ -460,23 +480,34 @@ func (m *jobManager) watchJob(job *managedJob, waitCh <-chan error, cleanup func
 				}
 			}
 			job.mu.Lock()
-			job.finishedAt = time.Now()
+			job.logBytes = written
+			job.truncated = trunc
+			if job.finishedAt.IsZero() {
+				job.finishedAt = time.Now()
+			}
 			job.exitCode = &code
+			shouldNotify := false
 			switch {
+			case job.shuttingDown:
+				job.status = "interrupted"
 			case job.killedByUser:
 				job.status = "killed"
+				shouldNotify = job.notify && !job.terminalNotified
 			case code == 0:
 				job.status = "done"
+				shouldNotify = job.notify && !job.terminalNotified
 			default:
 				job.status = "failed"
+				shouldNotify = job.notify && !job.terminalNotified
 			}
-			shouldNotify := job.notify && !job.terminalNotified
 			if shouldNotify {
 				job.terminalNotified = true
 			}
 			job.mu.Unlock()
+			m.save()
 
 			if shouldNotify {
+				m.wg.Add(1)
 				go m.deliverNotification(job, false)
 			}
 			return
@@ -487,24 +518,36 @@ func (m *jobManager) watchJob(job *managedJob, waitCh <-chan error, cleanup func
 			case <-waitCh:
 			case <-time.After(2 * time.Second):
 			}
+			written, trunc, _ := job.logWriter.stats()
 			job.logWriter.Close()
 			job.proc.Close()
 			code := -1
 			job.mu.Lock()
-			job.finishedAt = time.Now()
-			job.exitCode = &code
-			if job.killedByUser {
-				job.status = "killed"
-			} else {
-				job.status = "timeout"
+			job.logBytes = written
+			job.truncated = trunc
+			if job.finishedAt.IsZero() {
+				job.finishedAt = time.Now()
 			}
-			shouldNotify := job.notify && !job.terminalNotified
+			job.exitCode = &code
+			shouldNotify := false
+			switch {
+			case job.shuttingDown:
+				job.status = "interrupted"
+			case job.killedByUser:
+				job.status = "killed"
+				shouldNotify = job.notify && !job.terminalNotified
+			default:
+				job.status = "timeout"
+				shouldNotify = job.notify && !job.terminalNotified
+			}
 			if shouldNotify {
 				job.terminalNotified = true
 			}
 			job.mu.Unlock()
+			m.save()
 
 			if shouldNotify {
+				m.wg.Add(1)
 				go m.deliverNotification(job, false)
 			}
 			return
@@ -520,7 +563,9 @@ func (m *jobManager) watchJob(job *managedJob, waitCh <-chan error, cleanup func
 				job.stalled = true
 				shouldNotify := job.notify && job.status == "running"
 				job.mu.Unlock()
+				m.save()
 				if shouldNotify {
+					m.wg.Add(1)
 					go m.deliverNotification(job, true)
 				}
 			}
@@ -529,6 +574,7 @@ func (m *jobManager) watchJob(job *managedJob, waitCh <-chan error, cleanup func
 }
 
 func (m *jobManager) Get(id string) (jobSnapshot, bool) {
+	m.ensureLoaded()
 	m.mu.Lock()
 	job, ok := m.jobs[id]
 	m.mu.Unlock()
@@ -539,6 +585,7 @@ func (m *jobManager) Get(id string) (jobSnapshot, bool) {
 }
 
 func (m *jobManager) List(projectFilter, statusFilter string) []jobSnapshot {
+	m.ensureLoaded()
 	m.mu.Lock()
 	jobs := make([]*managedJob, 0, len(m.jobs))
 	for _, j := range m.jobs {
@@ -562,6 +609,7 @@ func (m *jobManager) List(projectFilter, statusFilter string) []jobSnapshot {
 }
 
 func (m *jobManager) Kill(id string) (jobSnapshot, error) {
+	m.ensureLoaded()
 	m.mu.Lock()
 	job, ok := m.jobs[id]
 	m.mu.Unlock()
@@ -596,6 +644,7 @@ type jobReadResult struct {
 }
 
 func (m *jobManager) ReadLog(id string, offset int64, limit int, tailLines int) (jobReadResult, error) {
+	m.ensureLoaded()
 	m.mu.Lock()
 	job, ok := m.jobs[id]
 	m.mu.Unlock()
@@ -603,6 +652,9 @@ func (m *jobManager) ReadLog(id string, offset int64, limit int, tailLines int) 
 		return jobReadResult{}, fmt.Errorf("job not found: %s", id)
 	}
 	snap := job.snapshot()
+	if !isWithinRoot(filepath.Clean(m.stateDir()), filepath.Clean(snap.LogPath)) {
+		return jobReadResult{}, fmt.Errorf("invalid job log path for %s", id)
+	}
 	if limit <= 0 {
 		limit = jobReadDefaultBytes
 	}
@@ -649,7 +701,7 @@ func (m *jobManager) ReadLog(id string, offset int64, limit int, tailLines int) 
 			NextOffset: total,
 			TotalBytes: total,
 			EOF:        true,
-			Content:    content,
+			Content:    redactSensitiveOutput(content),
 		}, nil
 	}
 
@@ -675,7 +727,7 @@ func (m *jobManager) ReadLog(id string, offset int64, limit int, tailLines int) 
 		NextOffset: next,
 		TotalBytes: total,
 		EOF:        next >= total,
-		Content:    string(buf[:n]),
+		Content:    redactSensitiveOutput(string(buf[:n])),
 	}, nil
 }
 
@@ -687,26 +739,47 @@ func (m *jobManager) stopAll() {
 		jobs = append(jobs, j)
 	}
 	m.mu.Unlock()
+	now := time.Now()
+	changed := false
+	var procs []*procHandle
 	for _, j := range jobs {
 		j.mu.Lock()
 		running := j.status == "running"
 		if running {
+			j.shuttingDown = true
 			j.killedByUser = true
-			j.notify = false // do not fire notifications during daemon shutdown
+			j.status = "interrupted"
+			j.finishedAt = now
+			changed = true
+			if j.proc != nil {
+				procs = append(procs, j.proc)
+			}
 		}
-		proc := j.proc
 		j.mu.Unlock()
-		if running && proc != nil {
-			_ = proc.Kill()
-		}
+	}
+	if changed {
+		m.save()
+	}
+	for _, proc := range procs {
+		_ = proc.Kill()
+	}
+	done := make(chan struct{})
+	go func() {
+		m.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
 	}
 }
 
-func (m *jobManager) pruneLocked(now time.Time) {
+func (m *jobManager) pruneLocked(now time.Time) bool {
 	type fin struct {
 		id string
 		at time.Time
 	}
+	pruned := false
 	var finished []fin
 	for id, j := range m.jobs {
 		j.mu.Lock()
@@ -720,20 +793,23 @@ func (m *jobManager) pruneLocked(now time.Time) {
 		if now.Sub(finAt) > jobRetainDuration {
 			delete(m.jobs, id)
 			_ = os.Remove(logPath)
+			pruned = true
 			continue
 		}
 		finished = append(finished, fin{id: id, at: finAt})
 	}
 	if len(finished) <= jobMaxRetained {
-		return
+		return pruned
 	}
 	sort.Slice(finished, func(i, j int) bool { return finished[i].at.Before(finished[j].at) })
 	for i := 0; i < len(finished)-jobMaxRetained; i++ {
 		if j, ok := m.jobs[finished[i].id]; ok {
 			delete(m.jobs, finished[i].id)
 			_ = os.Remove(j.logPath)
+			pruned = true
 		}
 	}
+	return pruned
 }
 
 func formatJobEventMessage(snap jobSnapshot, tail string, stalled bool) string {
@@ -763,7 +839,7 @@ func formatJobEventMessage(snap jobSnapshot, tail string, stalled bool) string {
 	}
 	parts = append(parts, "log="+snap.LogPath)
 	msg := strings.Join(parts, " ")
-	if compact := compactTailPreview(tail); compact != "" {
+	if compact := compactTailPreview(redactSensitiveOutput(tail)); compact != "" {
 		msg += " | tail: " + compact
 	}
 	return msg
@@ -814,6 +890,12 @@ func readJobTail(logPath string, maxBytes int64) string {
 }
 
 func (m *jobManager) deliverNotification(job *managedJob, stalled bool) {
+	defer m.wg.Done()
+	select {
+	case <-m.stopCh:
+		return
+	default:
+	}
 	snap := job.snapshot()
 	tail := readJobTail(snap.LogPath, 4096)
 	text := formatJobEventMessage(snap, tail, stalled)
@@ -826,13 +908,24 @@ func (m *jobManager) deliverNotification(job *managedJob, stalled bool) {
 	deadline := time.Now().Add(m.notifyTTL)
 	attempt := 0
 	for {
+		select {
+		case <-m.stopCh:
+			return
+		default:
+		}
 		err := notify(snap.Project, job.notifySession, text)
+		select {
+		case <-m.stopCh:
+			return
+		default:
+		}
 		if err == nil {
 			if !stalled {
 				job.mu.Lock()
 				job.notifyStatus = "sent"
 				job.notifyError = ""
 				job.mu.Unlock()
+				m.save()
 			}
 			audit("job.notify "+snap.JobID+" "+snap.Status, nil)
 			return
@@ -847,6 +940,7 @@ func (m *jobManager) deliverNotification(job *managedJob, stalled bool) {
 			job.notifyStatus = "expired"
 			job.notifyError = err.Error()
 			job.mu.Unlock()
+			m.save()
 			audit("job.notify "+snap.JobID+" expired", err)
 			return
 		}
@@ -854,6 +948,7 @@ func (m *jobManager) deliverNotification(job *managedJob, stalled bool) {
 		job.notifyStatus = "failed"
 		job.notifyError = err.Error()
 		job.mu.Unlock()
+		m.save()
 
 		delay := 5 * time.Second
 		if len(m.retryDelays) > 0 {

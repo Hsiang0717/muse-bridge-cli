@@ -22,18 +22,6 @@ const (
 	diffContext    = 2
 )
 
-// isSensitivePath reports whether a file's contents must never be
-// copied into the diff log.
-func isSensitivePath(path string) bool {
-	base := strings.ToLower(filepath.Base(path))
-	for _, frag := range []string{"cookie", "token", "secret", "credential", "password", ".env", "muse-config", "id_rsa", ".pem", ".key"} {
-		if strings.Contains(base, frag) {
-			return true
-		}
-	}
-	return false
-}
-
 // unifiedDiff renders a capped unified diff of old vs new content.
 // Returns "" when identical, binary, or too large to diff sanely
 // (then a one-line summary is returned instead).

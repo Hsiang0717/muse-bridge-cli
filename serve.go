@@ -283,6 +283,8 @@ func startFileMCP(rootDir string) (*fileMCPInfo, error) {
 	serveStopCh = make(chan struct{})
 	serveStateMu.Unlock()
 	go srv.Serve(ln)
+	defaultJobManager.Init(filepath.Join(ensureMuseHomeDir(), "jobs"))
+	defaultJobManager.ResumeNotifications()
 	setFileMCPState(fileMCPState{Attempted: true, Running: true, Root: abs})
 
 	tsCmd := exec.Command("tailscale", "serve", "--bg", "8765")

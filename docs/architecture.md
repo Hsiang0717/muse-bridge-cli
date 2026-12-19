@@ -35,7 +35,9 @@
 | `mcp_exec.go` | 路徑沙箱（`resolveInRoot`、`evalSymlinksOrAncestor`）與受控命令執行器（`argv`、`.bat/.cmd` 防呆、`shell:pwsh` UTF-16LE/長腳本處理、`stdin`/`cwd`、stdout/stderr 分離與結構化 JSON 結果） |
 | `mcp_proc_windows.go` / `mcp_proc_unix.go` | 跨平台行程樹控制（Windows Job Object `KILL_ON_JOB_CLOSE` + `taskkill /T /F` fallback；Unix PGID） |
 | `mcp_jobs.go` | 原生內建於 `muse serve` 的本機長任務 Harness（零 `hc` 依賴）：repo 外受控 log、事件阻塞監控、`timeout`/`idle_timeout` watchdog、終態 `SendFireAndForgetIn` 喚醒與斷線短暫重試 |
-| `mcp_batch.go` | `muse.batch` 單次往返多操作順序執行器（禁巢狀、總輸出上限、逐筆 audit） |
+| `mcp_jobs_store.go` | Job Harness `MUSE_HOME/jobs/jobs.json` 持久化、重啟後 `running` → `interrupted` 狀態對齊、未送達通知續傳/過期與孤兒 log 清理 |
+| `mcp_security.go` | 機密檔案硬防線（`isSensitivePath` / `checkSensitiveFileAccess`，共用至 `diff.go` 與 `muse.read`/`edit`/`write`）與 log/通知敏感字串遮罩（`redactSensitiveOutput`） |
+| `mcp_batch.go` | `muse.batch` 單次往返多操作執行器（預設順序；可選 `parallel: true` 僅限純唯讀工具，維持結果順序、總輸出上限與逐筆 audit） |
 | `project_isolation.go` | 工具層 `project` 參數白名單解析與 git worktree 雙向驗證 |
 | `daemon.go` / `daemon_windows.go` / `daemon_unix.go` | 背景 file MCP daemon 探活、啟動、優雅關閉與平台進程分離 |
 | `diff.go` | 本地 `muse.edit`/`muse.write` 變更 diff 記錄（`muse-diff.log`）與 TUI 摺疊/展開格式化 |

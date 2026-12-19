@@ -60,9 +60,10 @@ func toolDefs() []any {
 			"inputSchema": obj(map[string]any{"job_id": str, "project": proj}, "job_id")},
 		map[string]any{"name": "muse.job_list", "description": "List running and recent background jobs.",
 			"inputSchema": obj(map[string]any{"status": str, "project": proj})},
-		map[string]any{"name": "muse.batch", "description": "Run multiple MCP tool calls sequentially in a single round trip.",
+		map[string]any{"name": "muse.batch", "description": "Run multiple MCP tool calls in a single round trip (sequential by default; set parallel=true for pure read-only ops: muse.read, muse.job_status, muse.job_read, muse.job_list).",
 			"inputSchema": obj(map[string]any{
 				"ops":             map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+				"parallel":        boolean,
 				"stop_on_error":   boolean,
 				"timeout_seconds": num,
 				"project":         proj}, "ops")},
@@ -178,6 +179,9 @@ func toolRead(root string, args map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := checkSensitiveFileAccess(root, path, full); err != nil {
+		return "", err
+	}
 	info, err := os.Stat(full)
 	if err != nil {
 		return "", err
@@ -241,6 +245,9 @@ func toolEdit(root string, args map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := checkSensitiveFileAccess(root, path, full); err != nil {
+		return "", err
+	}
 	info, err := os.Stat(full)
 	if err != nil {
 		return "", err
@@ -293,6 +300,9 @@ func toolWrite(root string, args map[string]any) (string, error) {
 	path := strArg(args, "path")
 	full, err := resolveInRoot(root, path)
 	if err != nil {
+		return "", err
+	}
+	if err := checkSensitiveFileAccess(root, path, full); err != nil {
 		return "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
