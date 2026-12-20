@@ -203,6 +203,10 @@ type syncMessage struct {
 	// (caption + block lines), filled by prepareImageLines on the
 	// sync goroutine before the message reaches the TUI.
 	ImageLines []string
+	// PresentationLines is the generic fallback rendering of a
+	// non-image delta.presentation event (file, browser_task,
+	// unknown cards): title + link, never silently dropped.
+	PresentationLines []string
 }
 
 func eventMessageID(e map[string]any) string {
@@ -260,16 +264,19 @@ func syncMessages(events []map[string]any) []syncMessage {
 				continue // still being written; a later sync gets it whole
 			}
 		case "delta.presentation":
-			// Assistant image presentation: its own event, no text
-			// body (display_text is just the label). Other
-			// presentation kinds stay unrendered for now.
+			// Presentation events carry no text body (display_text
+			// is just the label): images render as half-block art,
+			// every other kind gets a title+link fallback so no
+			// card is silently dropped (tombstones render nil).
 			images := parsePresentationImages(e)
-			if len(images) == 0 {
+			lines := presentationFallbackLines(e)
+			if len(images) == 0 && len(lines) == 0 {
 				continue
 			}
 			out = append(out, syncMessage{
 				Seq: eventSeq(e), ID: eventMessageID(e), Role: "assistant",
 				Source: eventSource(e), Images: images,
+				PresentationLines: lines,
 			})
 			continue
 		default:

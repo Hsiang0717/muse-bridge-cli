@@ -335,6 +335,9 @@ func (m *tuiModel) renderSync(msgs []syncMessage) int {
 		// makes the prompt interactive only arrives here.
 		m.noteSyncMessageForOptions(msg)
 		fpText := msg.Text
+		if len(msg.PresentationLines) > 0 {
+			fpText = msg.ID + "\x00" + strings.Join(msg.PresentationLines, "\x00")
+		}
 		if len(msg.Images) > 0 {
 			// Image events carry no text; fingerprint by identity so
 			// distinct images never collide on the empty-text hash.
@@ -408,6 +411,9 @@ func (m *tuiModel) renderSync(msgs []syncMessage) int {
 			m.lines = append(m.lines, msg.ImageLines...)
 		} else if len(msg.Images) > 0 {
 			m.lines = append(m.lines, imageCaptionLines(msg.Images)...)
+		}
+		for _, l := range msg.PresentationLines {
+			m.lines = append(m.lines, statusStyle.Render(l))
 		}
 		m.lines = append(m.lines, "")
 		added++

@@ -61,14 +61,15 @@ func TestSyncMessagesAndDedupe(t *testing.T) {
 		histEvent(2, "message.assistant", "回覆", "complete"),
 		histEvent(1, "message.user", "問題", ""),
 		histEvent(3, "message.assistant", "寫一半", ""), // in progress: skipped
-		histEvent(4, "delta.presentation", "x", ""),
+		histEvent(4, "delta.presentation", "x", ""), // card: fallback line, never dropped
 	}
 	msgs := syncMessages(events)
-	if len(msgs) != 2 || msgs[0].Role != "user" || msgs[1].Role != "assistant" {
+	if len(msgs) != 3 || msgs[0].Role != "user" || msgs[1].Role != "assistant" ||
+		len(msgs[2].PresentationLines) != 1 {
 		t.Fatalf("sync extract: %+v", msgs)
 	}
 	seen := map[string]bool{}
-	if got := dedupeSync(msgs, seen); len(got) != 2 {
+	if got := dedupeSync(msgs, seen); len(got) != 3 {
 		t.Fatalf("first dedupe: %d", len(got))
 	}
 	if got := dedupeSync(msgs, seen); len(got) != 0 {
