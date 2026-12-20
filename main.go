@@ -381,6 +381,8 @@ func main() {
 		os.Exit(cmdSkills(args[1:]))
 	case "probe-subscribe":
 		os.Exit(cmdProbeSubscribe(args[1:]))
+	case "probe-history":
+		os.Exit(cmdProbeHistory(args[1:]))
 	case "help", "-h", "--help":
 		usage()
 	default:

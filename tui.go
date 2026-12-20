@@ -334,7 +334,16 @@ func (m *tuiModel) renderSync(msgs []syncMessage) int {
 		// rendering (own-reply echo), the widget payload that
 		// makes the prompt interactive only arrives here.
 		m.noteSyncMessageForOptions(msg)
-		fp := contentFingerprint(msg.Role, msg.Text)
+		fpText := msg.Text
+		if len(msg.Images) > 0 {
+			// Image events carry no text; fingerprint by identity so
+			// distinct images never collide on the empty-text hash.
+			fpText = msg.ID
+			for _, img := range msg.Images {
+				fpText += "\x00" + img.URLPath
+			}
+		}
+		fp := contentFingerprint(msg.Role, fpText)
 		if m.replacePartial(msg) {
 			m.renderedFP[fp] = true
 			m.maxSyncSeq = max(m.maxSyncSeq, msg.Seq)
@@ -394,6 +403,11 @@ func (m *tuiModel) renderSync(msgs []syncMessage) int {
 		}
 		for _, w := range msg.Widgets {
 			m.lines = append(m.lines, statusStyle.Render(widgetSummary(w)))
+		}
+		if len(msg.ImageLines) > 0 {
+			m.lines = append(m.lines, msg.ImageLines...)
+		} else if len(msg.Images) > 0 {
+			m.lines = append(m.lines, imageCaptionLines(msg.Images)...)
 		}
 		m.lines = append(m.lines, "")
 		added++

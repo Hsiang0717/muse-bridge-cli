@@ -198,6 +198,11 @@ type syncMessage struct {
 	Source  string // surface hint when the event carries one
 	Text    string
 	Widgets []displayWidget // payload.widgets (choice buttons, cards)
+	Images  []presentationImage
+	// ImageLines is the prepared half-block rendering of Images
+	// (caption + block lines), filled by prepareImageLines on the
+	// sync goroutine before the message reaches the TUI.
+	ImageLines []string
 }
 
 func eventMessageID(e map[string]any) string {
@@ -254,6 +259,19 @@ func syncMessages(events []map[string]any) []syncMessage {
 				eventSource(e) != "背景" {
 				continue // still being written; a later sync gets it whole
 			}
+		case "delta.presentation":
+			// Assistant image presentation: its own event, no text
+			// body (display_text is just the label). Other
+			// presentation kinds stay unrendered for now.
+			images := parsePresentationImages(e)
+			if len(images) == 0 {
+				continue
+			}
+			out = append(out, syncMessage{
+				Seq: eventSeq(e), ID: eventMessageID(e), Role: "assistant",
+				Source: eventSource(e), Images: images,
+			})
+			continue
 		default:
 			continue
 		}

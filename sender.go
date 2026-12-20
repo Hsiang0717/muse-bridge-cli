@@ -22,6 +22,7 @@ type gatewaySender struct {
 	sendItemsFn   func(sessionID, text string, attachPaths []string, onPartial, onTool func(string)) (string, error)
 	cancelFn      func(sessionID string) (bool, error)
 	historyFn     func(sessionID string, limit int) ([]map[string]any, error)
+	mediaFn       func(path string) ([]byte, error)
 	ensureNamedFn func(title string) (session, error)
 	startFn       func(title string) (session, error)
 	// AGENTS.md discovery roots; empty = current project / home.
@@ -147,7 +148,11 @@ func (s *gatewaySender) HistoryMessages(sessionID string, limit int) ([]syncMess
 	if err != nil {
 		return nil, err
 	}
-	return syncMessages(events), nil
+	msgs := syncMessages(events)
+	// Fetch/render presentation images here, on the sync
+	// goroutine, so the TUI update loop never blocks on media.
+	s.prepareImageLines(msgs)
+	return msgs, nil
 }
 
 // resolveProjectSession returns the current project's default agent

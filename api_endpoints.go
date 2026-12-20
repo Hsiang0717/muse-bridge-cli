@@ -8,6 +8,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"net/http"
 	"strings"
 	"time"
 )
@@ -49,6 +51,19 @@ var routes = map[string]route{
 func isMuseCookieHost(host string) bool {
 	h := strings.ToLower(strings.TrimSpace(host))
 	return h == museCookieDomain || h == "."+museCookieDomain
+}
+
+// fetchMediaRaw downloads one presentation media file through the
+// gateway tunnel. The payload variants.original URL points at the VM
+// host (<vm>.metaaivm.com/media/raw/<workspace path>), which does not
+// resolve publicly; replaying its path as a daemon GET returns the raw
+// bytes. Verified live 2026-12-20 (probe-history --fetch-media:
+// 6606 bytes, sha256 identical to the workspace file).
+func (g *gateway) fetchMediaRaw(path string) ([]byte, error) {
+	if !strings.HasPrefix(path, "/media/raw/") {
+		return nil, fmt.Errorf("refusing non-media path %q", path)
+	}
+	return g.callRoute(route{"media.raw", http.MethodGet, path, serviceDaemon}, "media.raw", nil, 30*time.Second)
 }
 
 func (g *gateway) openChatSubscribe() (chan serviceFrame, error) {
