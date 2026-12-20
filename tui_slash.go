@@ -111,6 +111,8 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 		} else {
 			m.setNotice(themeUsageText())
 		}
+	case "/jobs":
+		m.slashJobs(parts)
 	case "/diff":
 		m.slashDiff(parts)
 	case "/bell":

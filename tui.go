@@ -99,7 +99,7 @@ func (m tuiModel) Init() tea.Cmd {
 		sessCmd = switchSessionCmd(m.sender, *m.restoreSession)
 	}
 	return tea.Batch(textinput.Blink, fetchApprovalsCmd(m.sender), tickCmd(), startEventsCmd(m),
-		sessCmd, hcStatusCmd())
+		sessCmd, hcStatusCmd(), jobsCmd())
 }
 
 func hcStatusCmd() tea.Cmd {
@@ -671,6 +671,9 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tickMsg:
 		return m, m.handleTickMsg()
+	case jobsMsg:
+		m.applyJobsMsg(msg)
+		return m, nil
 	case activityTickMsg:
 		m.activityTick++
 		if m.busy {
@@ -758,7 +761,7 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *tuiModel) handleTickMsg() tea.Cmd {
-	cmds := []tea.Cmd{tickCmd(), auditCmd()}
+	cmds := []tea.Cmd{tickCmd(), auditCmd(), jobsCmd()}
 	if m.noticeTicks > 0 {
 		m.noticeTicks--
 		if m.noticeTicks == 0 {

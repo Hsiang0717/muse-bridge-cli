@@ -224,6 +224,7 @@ type tuiModel struct {
 	lines  []string
 	stream string
 	tools  []string
+	jobs   []tuiJob // background jobs from the persisted store (tui_jobs.go)
 	busy   bool
 	width  int
 	height int

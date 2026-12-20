@@ -30,6 +30,7 @@ var slashCommands = []slashCommand{
 	{"export", "匯出對話為 Markdown 檔", "[路徑]"},
 	{"copy", "複製上一則回覆到剪貼簿", ""},
 	{"theme", "切換深色/淺色主題", "[dark|light]"},
+	{"jobs", "背景長時間任務清單（Enter 看執行 log）", "[job-id]"},
 	{"diff", "檢視近期檔案修改 diff（預設摺疊，expand/collapse 切換）", "[expand|collapse]"},
 	{"bell", "回覆完成鈴聲開關", "[on|off]"},
 	{"agents", "顯示 AGENTS.md 常駐指令（reload 重新注入）", "[reload]"},

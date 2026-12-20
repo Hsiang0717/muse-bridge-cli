@@ -126,6 +126,9 @@ func (m tuiModel) buildStatusText() string {
 	if agents := agentsSummary(m.hc.Agents); agents != "" {
 		status += " · " + agents
 	}
+	if js := runningJobsSummary(m.jobs, now); js != "" {
+		status += " · " + js
+	}
 	if m.histSearch {
 		match := "（無符合）"
 		if m.histMatch >= 0 && m.histMatch < len(m.history) {
