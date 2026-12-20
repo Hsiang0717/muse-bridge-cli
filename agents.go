@@ -225,6 +225,8 @@ func agentsFingerprint(files []agentsFile) string {
 		return ""
 	}
 	h := sha256.New()
+	h.Write([]byte(sessionIdentityVersion))
+	h.Write([]byte{0})
 	for _, f := range files {
 		h.Write([]byte(f.Path))
 		h.Write([]byte{0})
@@ -260,7 +262,7 @@ const agentsIntroPrefix = "以下是本機的常駐指令"
 // to the end of the text.
 func stripAgentsBlockInfo(text string) (string, int) {
 	count := 0
-	rest := text
+	rest := stripSessionIdentityBlocks(text)
 	for {
 		start := strings.Index(rest, "<agents-md ")
 		if start < 0 {
@@ -386,7 +388,7 @@ func agentsInjection(sessionID, project, home, text string) (block, fingerprint 
 	if fp == "" || fp == agentsInjectedFingerprint(sessionID) {
 		return "", ""
 	}
-	return agentsBlock(files), fp
+	return agentsBlock(files) + sessionIdentityBlock(sessionID), fp
 }
 
 // agentsStatusLines describes loaded files for /agents and welcome.

@@ -41,13 +41,13 @@ func toolDefs() []any {
 				"project": proj}, "path", "old_text", "new_text")},
 		map[string]any{"name": "muse.write", "description": "Write a file (overwrite atomically or append), creating parent dirs.",
 			"inputSchema": obj(map[string]any{"path": str, "content": str, "mode": str, "project": proj}, "path", "content")},
-		map[string]any{"name": "muse.exec", "description": "Run a bounded command in the root. Pass either command (with optional shell: cmd|pwsh|sh) or argv array (no shell). Commands exceeding detach_after_seconds (default 20s; 0 disables) are seamlessly handed off to the local job harness and notify on completion. Set format=\"json\" for structured output.",
+		map[string]any{"name": "muse.exec", "description": "Run a bounded command in the root. Pass either command (with optional shell: cmd|pwsh|sh) or argv array (no shell). Commands exceeding detach_after_seconds (default 20s; 0 disables) are seamlessly handed off to the local job harness and notify on completion. Always pass notify_session with your own session id (declared in the resident-instruction identity block; \"main\" for the main chat), otherwise the completion event goes to the project default session, not necessarily you. Set format=\"json\" for structured output.",
 			"inputSchema": obj(map[string]any{
 				"command": str, "argv": strArr, "shell": str, "cwd": str, "stdin": str,
 				"timeout_seconds": num, "detach_after_seconds": num, "idle_timeout_seconds": num,
 				"notify": boolean, "notify_session": str, "label": str,
 				"format": str, "project": proj})},
-		map[string]any{"name": "muse.job_start", "description": "Start a long-running background job managed natively by muse serve (no hc required). Wakes the Muse session once on completion/failure/timeout/stall when notify=true (default).",
+		map[string]any{"name": "muse.job_start", "description": "Start a long-running background job managed natively by muse serve (no hc required). Wakes the Muse session once on completion/failure/timeout/stall when notify=true (default). Always pass notify_session with your own session id (declared in the resident-instruction identity block; \"main\" for the main chat), otherwise the completion event goes to the project default session, not necessarily you.",
 			"inputSchema": obj(map[string]any{
 				"command": str, "argv": strArr, "shell": str, "cwd": str, "stdin": str,
 				"label": str, "timeout_seconds": num, "idle_timeout_seconds": num,
@@ -410,8 +410,12 @@ func toolExec(root string, args map[string]any) (string, error) {
 		return string(b), nil
 	}
 	if res.Detached {
-		return fmt.Sprintf("[AUTO-DETACHED] job_id=%s notify=%v log=%s\n%s\nUse muse.job_status / muse.job_read / muse.job_kill if needed.",
-			res.JobID, res.Notify, res.LogPath, res.Message), nil
+		notifyTarget := strArg(args, "notify_session")
+		if notifyTarget == "" {
+			notifyTarget = "(unset: project default session)"
+		}
+		return fmt.Sprintf("[AUTO-DETACHED] job_id=%s notify=%v notify_session=%s log=%s\n%s\nUse muse.job_status / muse.job_read / muse.job_kill if needed.",
+			res.JobID, res.Notify, notifyTarget, res.LogPath, res.Message), nil
 	}
 	// Legacy plain-text mode: combine stdout + stderr and surface errors.
 	combined := res.Stdout

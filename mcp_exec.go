@@ -194,8 +194,10 @@ type execResult struct {
 	Detached   bool   `json:"detached,omitempty"`
 	JobID      string `json:"job_id,omitempty"`
 	LogPath    string `json:"log_path,omitempty"`
-	Notify     bool   `json:"notify,omitempty"`
-	Message    string `json:"message,omitempty"`
+	Notify        bool   `json:"notify,omitempty"`
+	NotifySession string `json:"notify_session,omitempty"`
+	NotifyWarning string `json:"notify_warning,omitempty"`
+	Message       string `json:"message,omitempty"`
 }
 
 const defaultExecDetachAfter = 20 * time.Second
@@ -464,7 +466,9 @@ func runExecSpecWithAutoDetach(spec execSpec, opts autoDetachOpts) (execResult, 
 				Detached:   true,
 				JobID:      snap.JobID,
 				LogPath:    snap.LogPath,
-				Notify:     snap.Notify,
+				Notify:        snap.Notify,
+				NotifySession: snap.NotifySession,
+				NotifyWarning: snap.NotifyWarning,
 				DurationMs: time.Since(start).Milliseconds(),
 				Message:    fmt.Sprintf("command exceeded %s and was automatically handed off to local job harness (%s); you will be notified on completion", opts.DetachAfter.Round(time.Second), snap.JobID),
 			}, nil

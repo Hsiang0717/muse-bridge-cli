@@ -64,9 +64,11 @@ type jobSnapshot struct {
 	LogBytes     int64  `json:"log_bytes"`
 	Truncated    bool   `json:"truncated,omitempty"`
 	Stalled      bool   `json:"stalled,omitempty"`
-	Notify       bool   `json:"notify"`
-	NotifyStatus string `json:"notify_status,omitempty"` // pending, sent, failed, expired, disabled
-	NotifyError  string `json:"notify_error,omitempty"`
+	Notify        bool   `json:"notify"`
+	NotifySession string `json:"notify_session,omitempty"`
+	NotifyStatus  string `json:"notify_status,omitempty"` // pending, sent, failed, expired, disabled
+	NotifyError   string `json:"notify_error,omitempty"`
+	NotifyWarning string `json:"notify_warning,omitempty"`
 }
 
 // cappedLogWriter writes command stdout/stderr into a bounded log file while
@@ -155,6 +157,7 @@ type managedJob struct {
 	notifySession    string
 	notifyStatus     string
 	notifyError      string
+	notifyWarning    string
 	terminalNotified bool
 	doneCh           chan struct{}
 }
@@ -182,9 +185,11 @@ func (j *managedJob) snapshot() jobSnapshot {
 		LogBytes:     written,
 		Truncated:    trunc,
 		Stalled:      j.stalled,
-		Notify:       j.notify,
-		NotifyStatus: j.notifyStatus,
-		NotifyError:  j.notifyError,
+		Notify:        j.notify,
+		NotifySession: j.notifySession,
+		NotifyStatus:  j.notifyStatus,
+		NotifyError:   j.notifyError,
+		NotifyWarning: j.notifyWarning,
 	}
 	if j.exitCode != nil {
 		c := *j.exitCode
@@ -291,6 +296,7 @@ func (m *jobManager) Start(spec jobSpec) (jobSnapshot, error) {
 		notify:        spec.Notify,
 		notifySession: strings.TrimSpace(spec.NotifySession),
 		notifyStatus:  notifyStatus,
+		notifyWarning: notifyWarningFor(spec.Notify, spec.NotifySession),
 		doneCh:        make(chan struct{}),
 	}
 
@@ -302,6 +308,7 @@ func (m *jobManager) Start(spec jobSpec) (jobSnapshot, error) {
 
 	waitCh := make(chan error, 1)
 	go func() { waitCh <- cmd.Wait() }()
+	m.validateNotifyTargetAsync(job)
 	m.wg.Add(1)
 	go m.watchJob(job, waitCh, cleanup, spec.Timeout, spec.IdleTimeout)
 	return job.snapshot(), nil
@@ -417,6 +424,7 @@ func (m *jobManager) Adopt(a adoptSpec) (jobSnapshot, error) {
 		notify:        a.Notify,
 		notifySession: strings.TrimSpace(a.NotifySession),
 		notifyStatus:  notifyStatus,
+		notifyWarning: notifyWarningFor(a.Notify, a.NotifySession),
 		doneCh:        make(chan struct{}),
 	}
 
@@ -434,6 +442,7 @@ func (m *jobManager) Adopt(a adoptSpec) (jobSnapshot, error) {
 	if rem < time.Second {
 		rem = time.Second
 	}
+	m.validateNotifyTargetAsync(job)
 	m.wg.Add(1)
 	go m.watchJob(job, a.WaitCh, cleanup, rem, a.IdleTimeout)
 	return job.snapshot(), nil
@@ -974,6 +983,32 @@ func (m *jobManager) getSender(projectRoot string) *gatewaySender {
 		m.sender = &gatewaySender{agentsProject: projectRoot}
 	}
 	return m.sender
+}
+
+// validateNotifyTargetAsync resolves a non-empty notify_session in
+// the background and records a warning when it matches no known
+// session, instead of silently treating a typo as a raw session id
+// at delivery time. The job itself is never blocked or failed by
+// this check; delivery still falls back to the raw value.
+func (m *jobManager) validateNotifyTargetAsync(job *managedJob) {
+	if m.notifyFn != nil || !job.notify {
+		return // test hook or notify off: nothing to resolve
+	}
+	target := strings.TrimSpace(job.notifySession)
+	if target == "" || strings.EqualFold(target, "main") {
+		return
+	}
+	go func() {
+		if _, err := loadCookiesOrErr(); err != nil {
+			return // cannot resolve offline; delivery reports its own error
+		}
+		if _, err := m.getSender(job.projectRoot).ResolveSession(target, false); err != nil {
+			job.mu.Lock()
+			job.notifyWarning = "notify_session " + target + " matches no known session; it will be treated as a raw session id"
+			job.mu.Unlock()
+			m.save()
+		}
+	}()
 }
 
 // defaultNotify wakes the cloud Muse Agent session via gatewaySender

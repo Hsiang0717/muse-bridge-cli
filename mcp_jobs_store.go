@@ -42,6 +42,7 @@ type persistedJob struct {
 	NotifySession    string `json:"notify_session,omitempty"`
 	NotifyStatus     string `json:"notify_status,omitempty"`
 	NotifyError      string `json:"notify_error,omitempty"`
+	NotifyWarning    string `json:"notify_warning,omitempty"`
 	TerminalNotified bool   `json:"terminal_notified,omitempty"`
 }
 
@@ -205,6 +206,7 @@ func (m *jobManager) loadFromDisk(dir string) {
 			notifySession:    pj.NotifySession,
 			notifyStatus:     notifyStatus,
 			notifyError:      notifyError,
+			notifyWarning:    pj.NotifyWarning,
 			terminalNotified: pj.TerminalNotified,
 			doneCh:           doneCh,
 		}
@@ -266,6 +268,7 @@ func snapshotPersistedJob(j *managedJob) persistedJob {
 		NotifySession:    j.notifySession,
 		NotifyStatus:     j.notifyStatus,
 		NotifyError:      j.notifyError,
+		NotifyWarning:    j.notifyWarning,
 		TerminalNotified: j.terminalNotified,
 	}
 	if j.exitCode != nil {

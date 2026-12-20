@@ -18,3 +18,7 @@
 
 - 原始碼同步採 git（fast-forward / merge commit，永不覆蓋）；語意衝突停下來確認，不猜。
 - 執行檔換版走 `muse update <新exe> --restart-terminal`（帶 `-ldflags "-X main.buildVersion=<git-short-hash>"`），不擅自關閉使用者使用中的 TUI；部署後核對 `muse version` 與原始碼 HEAD 一致。
+
+## 背景 job notify 路由
+
+- 經 file MCP 派背景 job（`muse.job_start` 或可能 auto-detach 的 `muse.exec`）時，必須帶 `notify_session` 為自己 session 的 id（常駐指令注入的身分區塊會宣告；主對話用 `"main"`）。MCP 請求不帶呼叫者身分，不帶的話完成事件送專案預設 session，不一定是派 job 的 session。
