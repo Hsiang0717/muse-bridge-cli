@@ -265,8 +265,9 @@ func activityTickCmd() tea.Cmd {
 // --- hc agents summary ---
 
 type hcAgent struct {
-	Name   string
-	Status string // idle/working/blocked/done or state fallback
+	Name    string
+	Address string
+	Status  string // idle/working/blocked/done or state fallback
 }
 
 // agentsSummary renders "t87:working · muse:live" compactly.
@@ -281,6 +282,34 @@ func agentsSummary(agents []hcAgent) string {
 			s += ":" + a.Status
 		}
 		parts = append(parts, s)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// activeAgentsSummary formats only non-self Herdr agents that are
+// currently active (working/blocked/error), filtering out idle
+// background daemons (like muse:idle) and the current TUI terminal.
+func activeAgentsSummary(agents []hcAgent, selfAddr string) string {
+	if len(agents) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, a := range agents {
+		if selfAddr != "" && (a.Address == selfAddr || a.Name == selfAddr) {
+			continue
+		}
+		var stLabel string
+		switch strings.ToLower(strings.TrimSpace(a.Status)) {
+		case "working", "running", "busy":
+			stLabel = "執行中"
+		case "blocked":
+			stLabel = "待處理"
+		case "error", "failed":
+			stLabel = "錯誤"
+		default:
+			continue // hide idle / done / live quiescent peers
+		}
+		parts = append(parts, a.Name+" "+stLabel)
 	}
 	return strings.Join(parts, " · ")
 }

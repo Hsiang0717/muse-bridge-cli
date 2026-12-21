@@ -363,6 +363,29 @@ func renderMuseHeader(streaming bool) string {
 	return museBarStyle.Render("▎") + " " + museStyle.Render("✦ Muse")
 }
 
+func renderMuseHeaderWithSuffix(suffix string) string {
+	if suffix == "" {
+		return renderMuseHeader(false)
+	}
+	return museBarStyle.Render("▎") + " " + museStyle.Render("✦ Muse"+suffix)
+}
+
+// indentMessageBody aligns plain-text message lines (user messages
+// and live streaming text) to column 2, matching glamour's 2-space
+// left margin so You and Muse bodies share one crisp vertical axis.
+func indentMessageBody(text string) string {
+	if text == "" {
+		return ""
+	}
+	lines := strings.Split(text, "\n")
+	for i, l := range lines {
+		if l != "" {
+			lines[i] = "  " + l
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 func renderShellHeader(cmd string) string {
 	return shellPromptStyle.Render("▎ ! ") + accentStyle.Render(cmd)
 }

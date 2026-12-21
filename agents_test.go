@@ -344,7 +344,7 @@ func TestRenderSyncAgentsIndicator(t *testing.T) {
 		strings.Contains(joined, "以下是本機的常駐指令") {
 		t.Fatalf("block rendered:\n%s", joined)
 	}
-	if !strings.Contains(joined, "[AGENTS.md 已載入: 1 檔]\nhello") ||
+	if !strings.Contains(joined, "  [AGENTS.md 已載入: 1 檔]\n  hello") ||
 		!strings.Contains(joined, "answer") {
 		t.Fatalf("indicator/question missing:\n%s", joined)
 	}

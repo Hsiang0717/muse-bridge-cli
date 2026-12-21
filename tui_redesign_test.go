@@ -87,7 +87,7 @@ func TestSidebarToggleAndLayout(t *testing.T) {
 	}
 	assertLayout(t, "sidebar-open-140x40", m, 140, 40)
 	view := stripANSI(m.View())
-	for _, want := range []string{"WORKSPACE", "RUNTIME", "JOBS", "EDITS", "go test", "tui_view.go", "subagent 2"} {
+	for _, want := range []string{"工作區", "連線狀態", "背景任務", "近期修改", "go test", "tui_view.go", "subagent 2"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("sidebar missing %q", want)
 		}
@@ -128,5 +128,37 @@ func TestFramedComposerAndFloatingSlashCardAcrossModes(t *testing.T) {
 		if mMenu.compFramed() && !strings.Contains(stripANSI(mMenu.View()), "╭") {
 			t.Errorf("[%dx%d] expected rounded floating slash card border", w, h)
 		}
+	}
+}
+
+func TestActiveAgentsSummaryAndDisplaySourceLabel(t *testing.T) {
+	agents := []hcAgent{
+		{Name: "muse", Address: "t9w", Status: "idle"},
+		{Name: "t100", Address: "t100", Status: "done"},
+		{Name: "t101", Address: "t101", Status: "working"},
+		{Name: "t102", Address: "t102", Status: "blocked"},
+	}
+	got := activeAgentsSummary(agents, "t100")
+	if got != "t101 執行中 · t102 待處理" {
+		t.Fatalf("activeAgentsSummary = %q, want %q", got, "t101 執行中 · t102 待處理")
+	}
+	if strings.Contains(got, "muse") || strings.Contains(got, "t100") {
+		t.Fatalf("should hide idle background muse and self terminal: %q", got)
+	}
+
+	// Opaque internal sources are suppressed; user-meaningful ones remain.
+	for _, hidden := range []string{"", "runtime", "Runtime", "gateway", "server", "agent", "api", "default"} {
+		if l := displaySourceLabel(hidden); l != "" {
+			t.Errorf("displaySourceLabel(%q) = %q, want empty", hidden, l)
+		}
+	}
+	if l := displaySourceLabel("背景"); l != "背景" {
+		t.Errorf("displaySourceLabel(背景) = %q", l)
+	}
+	if l := displaySourceLabel("web"); l != "Web" {
+		t.Errorf("displaySourceLabel(web) = %q", l)
+	}
+	if l := displaySourceLabel("ios"); l != "App" {
+		t.Errorf("displaySourceLabel(ios) = %q", l)
 	}
 }

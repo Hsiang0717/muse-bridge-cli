@@ -85,7 +85,11 @@ func parseHCList(out []byte) (hcStatus, error) {
 				status = strField(mm, "state")
 			}
 			if name != "" {
-				st.Agents = append(st.Agents, hcAgent{Name: name, Status: status})
+				st.Agents = append(st.Agents, hcAgent{
+					Name:    name,
+					Address: strField(mm, "address"),
+					Status:  status,
+				})
 			}
 		}
 	}

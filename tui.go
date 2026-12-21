@@ -447,14 +447,15 @@ func (m *tuiModel) renderSync(msgs []syncMessage) int {
 		// Central sanitizer for every synced message, either
 		// role: internal markers never render raw.
 		text, info := sanitizeDisplay(msg.Text, msg.Widgets)
+		srcLabel := displaySourceLabel(msg.Source)
 		var headerLine string
 		if msg.Role == "user" {
 			suffix := ""
 			if info.viaHC || wasSentViaHC(text) {
 				suffix += "（hc）"
 			}
-			if msg.Source != "" {
-				suffix += "（" + sanitizeDisplayText(msg.Source) + "）"
+			if srcLabel != "" {
+				suffix += "（" + srcLabel + "）"
 			}
 			headerLine = renderUserHeader(suffix)
 			if info.agentsFiles > 0 {
@@ -467,17 +468,20 @@ func (m *tuiModel) renderSync(msgs []syncMessage) int {
 				}
 			}
 		} else {
-			if msg.Source != "" {
-				label += "（" + sanitizeDisplayText(msg.Source) + "）"
+			suffix := ""
+			if srcLabel != "" {
+				suffix = "（" + srcLabel + "）"
 			}
 			if msg.Role == "assistant" {
-				headerLine = museStyle.Render("✦ " + label)
+				headerLine = renderMuseHeaderWithSuffix(suffix)
 			} else {
-				headerLine = style.Render(label)
+				headerLine = style.Render(label + suffix)
 			}
 		}
 		if msg.Role == "assistant" && text != "" {
 			text = m.renderMarkdown(text)
+		} else if msg.Role == "user" && text != "" {
+			text = indentMessageBody(text)
 		}
 		m.lines = append(m.lines, headerLine)
 		if text != "" {
@@ -631,7 +635,7 @@ func (m *tuiModel) submitTextDisplay(display, text string) tea.Cmd {
 	}
 
 	m.resetScrollToBottom()
-	m.lines = append(m.lines, renderUserHeader(""), shownDisplay)
+	m.lines = append(m.lines, renderUserHeader(""), indentMessageBody(shownDisplay))
 	for _, n := range notes {
 		m.lines = append(m.lines, toolStyle.Render("  📎 "+n))
 	}
@@ -677,7 +681,7 @@ func (m *tuiModel) refresh() {
 		for _, t := range m.tools {
 			content += renderToolLine(t) + "\n"
 		}
-		content += m.stream
+		content += indentMessageBody(m.stream)
 	}
 	if m.approvalActive() {
 		content += "\n" + m.approvalBox()

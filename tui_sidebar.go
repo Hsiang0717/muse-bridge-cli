@@ -7,6 +7,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -59,7 +60,7 @@ func (m tuiModel) renderSidebar(height int) string {
 	}
 
 	// 1. WORKSPACE
-	addHead("WORKSPACE")
+	addHead("工作區")
 	addRow(accentStyle.Render(projectDisplayName(proj)))
 	addRow(subtleStyle.Render(shortenPath(proj, inner)))
 	sessText := m.sess.label()
@@ -76,11 +77,11 @@ func (m tuiModel) renderSidebar(height int) string {
 	}
 
 	// 2. RUNTIME
-	addHead("RUNTIME")
+	addHead("連線狀態")
 	addRow(renderStatusDot(mcpOK) + " " + statusStyle.Render(fileMCPStatusText(false)))
 	addRow(renderStatusDot(m.hc.Found) + " " + statusStyle.Render("Herdr/"+m.hc.text(false)))
-	if agents := agentsSummary(m.hc.Agents); agents != "" {
-		addRow(subtleStyle.Render("hc: ") + statusStyle.Render(agents))
+	if agents := activeAgentsSummary(m.hc.Agents, os.Getenv("HC_TERMINAL_ID")); agents != "" {
+		addRow(subtleStyle.Render("協作: ") + statusStyle.Render(agents))
 	}
 	if m.activeSubagents > 0 {
 		addRow(pillAccentStyle.Render(fmt.Sprintf("⚡ subagent %d", m.activeSubagents)))
@@ -88,7 +89,7 @@ func (m tuiModel) renderSidebar(height int) string {
 
 	// 3. PENDING / QUEUE (only when active)
 	if len(m.pending) > 0 || len(m.queue) > 0 || len(m.pendingAttachments) > 0 {
-		addHead("QUEUE & STATE")
+		addHead("待處理")
 		if len(m.pending) > 0 {
 			addRow(warnStyle.Render(fmt.Sprintf("⚠ 待核准 %d（F2）", len(m.pending))))
 		}
@@ -101,7 +102,7 @@ func (m tuiModel) renderSidebar(height int) string {
 	}
 
 	// 4. JOBS
-	addHead("JOBS  " + subtleStyle.Render("/jobs"))
+	addHead("背景任務 " + subtleStyle.Render("/jobs"))
 	if len(m.jobs) == 0 {
 		addRow(subtleStyle.Render("無背景任務"))
 	} else {
@@ -128,7 +129,7 @@ func (m tuiModel) renderSidebar(height int) string {
 	}
 
 	// 5. RECENT EDITS
-	addHead("EDITS " + subtleStyle.Render("/diff"))
+	addHead("近期修改 " + subtleStyle.Render("/diff"))
 	if len(m.recentDiffs) == 0 {
 		addRow(subtleStyle.Render("尚無近期檔案變更"))
 	} else {

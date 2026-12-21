@@ -6,6 +6,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -199,7 +200,7 @@ func (m tuiModel) buildStatusText() string {
 	} else if len(m.pending) > 0 {
 		status = fmt.Sprintf("%d 個核准請求待處理，按 F2 開啟", len(m.pending))
 	}
-	if agents := agentsSummary(m.hc.Agents); agents != "" {
+	if agents := activeAgentsSummary(m.hc.Agents, os.Getenv("HC_TERMINAL_ID")); agents != "" {
 		status += " · " + agents
 	}
 	if js := runningJobsSummary(m.jobs, now); js != "" {

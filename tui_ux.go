@@ -52,6 +52,26 @@ func projectDisplayName(path string) string {
 	return filepath.Base(path)
 }
 
+// displaySourceLabel converts a gateway message source into a
+// user-facing badge, suppressing opaque internal transport tags
+// such as "runtime", "gateway", or "server".
+func displaySourceLabel(source string) string {
+	clean := strings.TrimSpace(sanitizeDisplayText(source))
+	if clean == "" {
+		return ""
+	}
+	switch strings.ToLower(clean) {
+	case "runtime", "gateway", "server", "agent", "api", "system", "default", "unknown", "chat":
+		return ""
+	case "web":
+		return "Web"
+	case "app", "mobile", "ios", "android":
+		return "App"
+	default:
+		return clean
+	}
+}
+
 func welcomeHCLine(hc hcStatus) string {
 	return cardBarStyle.Render("┃ ") + subtleStyle.Render("Herdr    ") +
 		renderStatusDot(hc.Found) + " " + statusStyle.Render("Herdr/"+hc.text(true))
