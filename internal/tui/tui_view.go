@@ -1,0 +1,413 @@
+package tui
+
+// TUI rendering layer: full-frame View composition, approval modal box,
+// completion menu, shortcut guide body, multiline draft preview, and
+// semantic status bar.
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/lipgloss"
+
+	"muse/internal/i18n"
+	"muse/internal/session"
+)
+
+// approvalBox renders the real picker: server options, ←/→ + Enter.
+// Inner width is capped to the viewport so the border never
+// overflows; long titles/details/options wrap inside the box.
+func (m *tuiModel) approvalBox() string {
+	a := m.pending[0]
+	inner := max(m.view.Width-4, 20) // border 2 + padding 2
+	var lines []string
+	lines = append(lines, wrapLine(warnStyle.Render(i18n.T("⚠ 核准請求: "))+accentStyle.Render(session.SanitizeDisplayText(a.Title)), inner)...)
+	if m.pickerDetail && a.Detail != "" {
+		for _, dl := range strings.Split(session.SanitizeDisplayText(a.Detail), "\n") {
+			lines = append(lines, wrapLine(dl, inner)...)
+		}
+	}
+	// Options flow onto multiple lines when they don't fit one row.
+	row := ""
+	for i, opt := range a.Options {
+		var seg string
+		num := fmt.Sprintf("[%d]", i+1)
+		if i == m.pickerIdx {
+			seg = selectedRowStyle.Render(" › " + num + " " + session.SanitizeDisplayText(opt.Label) + " ")
+		} else {
+			seg = optionNumStyle.Render(num) + " " + statusStyle.Render(session.SanitizeDisplayText(opt.Label))
+		}
+		if row != "" && lipgloss.Width(row)+2+lipgloss.Width(seg) > inner {
+			lines = append(lines, row)
+			row = ""
+		}
+		if row != "" {
+			row += "  "
+		}
+		row += seg
+	}
+	if row != "" {
+		lines = append(lines, wrapLine(row, inner)...)
+	}
+	lines = append(lines, wrapLine(subtleStyle.Render(
+		i18n.T("←/→/↑/↓/Tab 選 · 數字鍵直選 · Enter 送出 · PgUp/PgDn 細節 · Esc 返回/關閉（不決定）· F2 重開")), inner)...)
+	var b strings.Builder
+	b.WriteString(strings.Join(lines, "\n"))
+	if len(m.pending) > 1 {
+		b.WriteString("\n" + statusStyle.Render(fmt.Sprintf(i18n.T("還有 %d 個待核准"), len(m.pending)-1)))
+	}
+	return boxStyle.Width(inner).Render(b.String())
+}
+
+// completionMenu renders the floating rounded slash/@/submenu card
+// above the composer, with category badges and fuzzy match highlight.
+func (m tuiModel) completionMenu() string {
+	if !m.comp.Open {
+		return ""
+	}
+	if !m.compFramed() {
+		return m.completionMenuCompact()
+	}
+	w := max(m.width, 40)
+	innerW := max(w-4, 20) // "│ " + inner + " │"
+
+	// Top border with contextual title + match count.
+	title := i18n.T("menu.title.slash")
+	switch m.comp.Kind {
+	case compFile:
+		title = i18n.T("menu.title.file")
+	case compArg:
+		if m.comp.Title != "" {
+			title = "✦ " + m.comp.Title
+		} else {
+			title = i18n.T("menu.title.options")
+		}
+	}
+	if len(m.comp.Items) > 0 {
+		title = i18n.Tf("menu.count", title, len(m.comp.Items))
+	}
+	topLabel := " " + title + " "
+	topRem := max(w-2-2-lipgloss.Width(topLabel), 0)
+	topBorder := borderFocusStyle.Render("╭──") + accentStyle.Render(topLabel) +
+		borderFocusStyle.Render(strings.Repeat("─", topRem)+"╮")
+
+	var rows []string
+	rows = append(rows, truncateLine(topBorder, w))
+
+	if len(m.comp.Items) == 0 {
+		emptyMsg := i18n.T("menu.empty.cmd")
+		if m.comp.Kind == compFile && m.filesLoading {
+			emptyMsg = i18n.T("menu.loading.file")
+		} else if m.comp.Kind == compFile {
+			emptyMsg = i18n.T("menu.empty.file")
+		}
+		rows = append(rows, frameMenuCardRow(statusStyle.Render("  "+emptyMsg), innerW))
+	} else {
+		visible := m.compVisibleCount()
+		start := m.compVisibleStart()
+		end := min(start+visible, len(m.comp.Items))
+		labels := make([]string, 0, end-start)
+		for i := start; i < end; i++ {
+			labels = append(labels, m.comp.Items[i].Label)
+		}
+		colW := menuLabelColumnWidth(labels)
+		for i := start; i < end; i++ {
+			item := m.comp.Items[i]
+			row := renderAlignedMenuRowRich(item.Label, i18n.Category(item.Category), item.Desc, m.comp.Query, colW, i == m.comp.Idx, false, innerW)
+			rows = append(rows, frameMenuCardRow(row, innerW))
+		}
+	}
+
+	hintText := strings.TrimSpace(menuHint(m.comp, max(w-6, 12)))
+	hintLabel := " " + hintText + " "
+	if lipgloss.Width(hintLabel) > w-4 {
+		hintLabel = " " + truncateLine(hintText, max(w-6, 4)) + " "
+	}
+	botRem := max(w-2-1-lipgloss.Width(hintLabel), 0)
+	botBorder := borderStyle.Render("╰─") + subtleStyle.Render(hintLabel) +
+		borderStyle.Render(strings.Repeat("─", botRem)+"╯")
+	rows = append(rows, truncateLine(botBorder, w))
+	return strings.Join(rows, "\n")
+}
+
+func frameMenuCardRow(content string, innerW int) string {
+	c := truncateLine(content, innerW)
+	if pad := innerW - lipgloss.Width(c); pad > 0 {
+		c += strings.Repeat(" ", pad)
+	}
+	return borderStyle.Render("│") + " " + c + " " + borderStyle.Render("│")
+}
+
+// completionMenuCompact renders the borderless fallback for tiny terminals.
+func (m tuiModel) completionMenuCompact() string {
+	var b strings.Builder
+	if len(m.comp.Items) == 0 {
+		if m.comp.Kind == compFile && m.filesLoading {
+			b.WriteString(statusStyle.Render(i18n.T("  載入專案檔案清單…")))
+		} else if m.comp.Kind == compFile {
+			b.WriteString(statusStyle.Render(i18n.T("  沒有符合的檔案")))
+		} else {
+			b.WriteString(statusStyle.Render(i18n.T("  沒有符合的指令")))
+		}
+		b.WriteString("\n" + statusStyle.Render(menuHint(m.comp, m.width)))
+		return b.String()
+	}
+	visible := m.compVisibleCount()
+	start := m.compVisibleStart()
+	end := min(start+visible, len(m.comp.Items))
+	labels := make([]string, 0, end-start)
+	for i := start; i < end; i++ {
+		labels = append(labels, m.comp.Items[i].Label)
+	}
+	colW := menuLabelColumnWidth(labels)
+	for i := start; i < end; i++ {
+		item := m.comp.Items[i]
+		b.WriteString(renderAlignedMenuRowRich(item.Label, item.Category, item.Desc, m.comp.Query, colW, i == m.comp.Idx, false, m.width) + "\n")
+	}
+	b.WriteString(truncateLine(subtleStyle.Render(menuHint(m.comp, m.width)), m.width))
+	return b.String()
+}
+
+func (m tuiModel) renderShortcutsBody() string {
+	lines := shortcutLines()
+	h := max(m.view.Height, 1)
+	off := min(max(m.shortcutsOffset, 0), max(len(lines)-h, 0))
+	end := min(off+h, len(lines))
+	shown := make([]string, 0, h)
+	for _, l := range lines[off:end] {
+		shown = append(shown, truncateLine(l, m.width))
+	}
+	for len(shown) < h {
+		shown = append(shown, "")
+	}
+	return strings.Join(shown, "\n")
+}
+
+func (m tuiModel) buildStatusText() string {
+	now := time.Now()
+	label := effectiveActivityLabel(m.busy, m.stream, m.tools, len(m.pending), m.sessReady,
+		recentAuditLabel(m.auditEntries, now, 30*time.Second),
+		activeRemoteActivity(m.remoteActivity, m.remoteActivityAt, now))
+	status := activityLine(m.busy, label, time.Since(m.busySince), m.activityTick, len(m.queue))
+	if m.modelLocked {
+		if m.modelLockInfo != "" {
+			status += i18n.T(" · 模型鎖定(") + session.SanitizeDisplayText(m.modelLockInfo) + ")"
+		} else {
+			status += i18n.T(" · 模型鎖定")
+		}
+	}
+	if m.pickerOpen {
+		status = i18n.T("核准請求待決定（Esc 關閉、F2 重開）")
+	} else if len(m.pending) > 0 {
+		status = fmt.Sprintf(i18n.T("%d 個核准請求待處理，按 F2 開啟"), len(m.pending))
+	}
+	if agents := activeAgentsSummary(m.hc.Agents, os.Getenv("HC_TERMINAL_ID")); agents != "" {
+		status += " · " + agents
+	}
+	if js := runningJobsSummary(m.jobs, now); js != "" {
+		status += " · " + js
+	}
+	if m.activeSubagents > 0 {
+		status += fmt.Sprintf(" · subagent %d", m.activeSubagents)
+	}
+	if m.histSearch {
+		match := i18n.T("（無符合）")
+		if m.histMatch >= 0 && m.histMatch < len(m.history) {
+			match = session.SanitizeDisplayText(session.FirstLine(m.history[m.histMatch]))
+		}
+		status = fmt.Sprintf(i18n.T("歷史搜尋: %s → %s（↑↓/Ctrl+R 找 · PgUp/PgDn 跳 · Enter 選取 · Esc 取消）"), m.histQuery, match)
+	}
+	if len(m.pendingAttachments) > 0 {
+		status = fmt.Sprintf(i18n.T("附件 %d · "), len(m.pendingAttachments)) + status
+	}
+	if len(m.multiLines) > 0 {
+		status = fmt.Sprintf(i18n.T("多行草稿 %d 行 · "), len(m.multiLines)) + status
+	}
+	if m.notice != "" {
+		status = m.notice + " · " + status
+	}
+	if m.newBelow {
+		status = i18n.T("↓ 新訊息（End 或點此回到底部） · ") + status
+	}
+	if m.shellMode {
+		status = shellPromptStyle.Render(i18n.T("本機指令模式（!）· Esc 離開")) + " · " + status
+	}
+	return status
+}
+
+func (m tuiModel) renderStatusLeft(status string) string {
+	cleanStatus := session.SanitizeDisplayText(status)
+	switch {
+	case m.shellMode:
+		return "  " + cleanStatus
+	case m.notice != "":
+		return "  " + noticeStyle.Render("● "+cleanStatus)
+	case len(m.pending) > 0:
+		return "  " + warnStyle.Render("⚠ "+cleanStatus)
+	case m.busy:
+		return "  " + titleStyle.Render(cleanStatus)
+	case m.newBelow:
+		return "  " + noticeStyle.Render(cleanStatus)
+	default:
+		return "  " + renderStatusDot(m.sessReady) + " " + statusStyle.Render(cleanStatus)
+	}
+}
+
+func (m tuiModel) renderDraftSection() []string {
+	n := len(m.multiLines)
+	if n == 0 || !m.hasDraft() {
+		return nil
+	}
+	shown := m.multiLines
+	hidden := 0
+	if n > draftVisibleLines {
+		hidden = n - (draftVisibleLines - 1)
+		shown = m.multiLines[n-(draftVisibleLines-1):]
+	}
+	out := make([]string, 0, len(shown)+1)
+	if hidden > 0 {
+		out = append(out, truncateLine(subtleStyle.Render(
+			fmt.Sprintf(i18n.T("  …（多行草稿前 %d 行）"), hidden)), m.width))
+	}
+	for _, dl := range shown {
+		out = append(out, truncateLine(statusStyle.Render("  "+dl), m.width))
+	}
+	return out
+}
+
+// padBodyLeft adds horizontal centering margin to each viewport row.
+func padBodyLeft(body string, leftPad int) string {
+	if leftPad <= 0 {
+		return body
+	}
+	pad := strings.Repeat(" ", leftPad)
+	lines := strings.Split(body, "\n")
+	for i, l := range lines {
+		lines[i] = pad + l
+	}
+	return strings.Join(lines, "\n")
+}
+
+// renderFramedComposer wraps draft lines + input line in a rounded
+// border card whose stroke color reflects the active Muse mode.
+func (m tuiModel) renderFramedComposer(mode string, draftLines []string, inputLine string) []string {
+	w := max(m.width, 36)
+	innerW := max(w-4, 16)
+	bStyle := borderStyle
+	tag := ""
+	switch mode {
+	case "shell":
+		bStyle = borderShellStyle
+		tag = i18n.T("mode.shell")
+	case "approval":
+		bStyle = borderWarnStyle
+		tag = i18n.T("mode.approval")
+	case "busy":
+		bStyle = borderBusyStyle
+		tag = i18n.T("mode.busy")
+	default:
+		if m.input.Focused() {
+			bStyle = borderFocusStyle
+		}
+	}
+	if tag == "" && len(m.pendingAttachments) > 0 {
+		tag = i18n.Tf("mode.attach", len(m.pendingAttachments))
+	} else if tag == "" && len(m.multiLines) > 0 && m.hasDraft() {
+		tag = i18n.Tf("mode.multiline", len(m.multiLines))
+	}
+
+	var top string
+	if tag != "" && w > lipgloss.Width(tag)+6 {
+		rem := max(w-2-2-lipgloss.Width(tag), 0)
+		top = bStyle.Render("╭──" + tag + strings.Repeat("─", rem) + "╮")
+	} else {
+		top = bStyle.Render("╭" + strings.Repeat("─", max(w-2, 1)) + "╮")
+	}
+
+	wrapRow := func(s string) string {
+		c := truncateLine(s, innerW)
+		if pad := innerW - lipgloss.Width(c); pad > 0 {
+			c += strings.Repeat(" ", pad)
+		}
+		return bStyle.Render("│") + " " + c + " " + bStyle.Render("│")
+	}
+
+	out := make([]string, 0, len(draftLines)+3)
+	out = append(out, truncateLine(top, w))
+	for _, dl := range draftLines {
+		out = append(out, wrapRow(dl))
+	}
+	out = append(out, wrapRow(m.promptGlyph()+inputLine))
+	bot := bStyle.Render("╰" + strings.Repeat("─", max(w-2, 1)) + "╯")
+	out = append(out, truncateLine(bot, w))
+	return out
+}
+
+func (m tuiModel) View() string {
+	if !m.ready {
+		return "loading..."
+	}
+	header := headerLines(m.sess, m.sessReady, m.hc, m.width)
+	for i := range header {
+		header[i] = session.SanitizeDisplayText(header[i])
+	}
+	chatPaneW := m.chatAreaWidth()
+	rawBody := applySelectionHighlight(m.view.View(), m.sel, m.view.YOffset, m.view.Width)
+	rawBody = padBodyLeft(rawBody, m.chatLeftOffset())
+	body := renderWithScrollbar(
+		rawBody,
+		max(chatPaneW-scrollbarCols, 10), m.view.Height,
+		m.view.TotalLineCount(), m.view.YOffset)
+	if m.panel.Open {
+		body = m.panelView()
+	} else if m.showShortcuts {
+		body = m.renderShortcutsBody()
+	}
+	if m.sidebarVisible() {
+		body = joinSideBySide(body, m.renderSidebar(m.view.Height), chatPaneW, sidebarWidth, m.view.Height)
+	}
+	parts := []string{header[0], header[1]}
+	if m.updateBanner != "" {
+		parts = append(parts, truncateLine(toolStyle.Render("  "+m.updateBanner), m.width))
+	}
+	parts = append(parts, body)
+	if menu := m.completionMenu(); menu != "" {
+		parts = append(parts, menu)
+	}
+	if menu := m.optionMenu(); menu != "" {
+		parts = append(parts, menu)
+	}
+	dividerMode := "idle"
+	switch {
+	case m.shellMode:
+		dividerMode = "shell"
+	case len(m.pending) > 0:
+		dividerMode = "approval"
+	case m.busy:
+		dividerMode = "busy"
+	}
+	draftLines := m.renderDraftSection()
+	inputLine := strings.Split(m.input.View(), "\n")[0]
+	statusLeft := m.renderStatusLeft(m.buildStatusText())
+	keyHints := renderKeyHint("?", i18n.T("hint.shortcuts")) + subtleStyle.Render(" · ") +
+		renderKeyHint("/", i18n.T("hint.slash")) + subtleStyle.Render(" · ") +
+		renderKeyHint("@", i18n.T("hint.files"))
+	if m.width >= sidebarMinTerminalWidth {
+		keyHints += subtleStyle.Render(" · ") + renderKeyHint("Ctrl+B", i18n.T("hint.sidebar"))
+	}
+	keyHints += subtleStyle.Render(" · ") + renderKeyHint("Esc", i18n.T("hint.interrupt"))
+	if m.composerFramed() {
+		parts = append(parts, m.renderFramedComposer(dividerMode, draftLines, inputLine)...)
+		parts = append(parts, renderFooterBar(statusLeft, keyHints, m.width))
+	} else {
+		parts = append(parts, renderComposerDivider(m.width, dividerMode))
+		parts = append(parts, draftLines...)
+		parts = append(parts,
+			truncateLine(m.promptGlyph()+inputLine, m.width),
+			renderFooterBar(statusLeft, keyHints, m.width),
+		)
+	}
+	return fitFrame(parts, m.width, m.height)
+}

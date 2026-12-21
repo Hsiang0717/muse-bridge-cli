@@ -29,13 +29,13 @@ case "$mode" in
     fi
     tmp="$(mktemp /tmp/muse-build-check.XXXXXX.exe)"
     trap 'rm -f "$tmp"' EXIT
-    GOOS=windows GOARCH=amd64 go build -buildvcs=false -ldflags "-X main.buildVersion=verify-check" -o "$tmp" .
+    GOOS=windows GOARCH=amd64 go build -buildvcs=false -ldflags "-X main.buildVersion=verify-check" -o "$tmp" ./cmd/muse
     echo "full ok (linux+windows vet, race tests, windows build)"
     ;;
   smoke)
     tmp="$(mktemp /tmp/muse-smoke.XXXXXX)"
     trap 'rm -f "$tmp"' EXIT
-    go build -buildvcs=false -ldflags "-X main.buildVersion=smoke-test" -o "$tmp" .
+    go build -buildvcs=false -ldflags "-X main.buildVersion=smoke-test" -o "$tmp" ./cmd/muse
     ver="$("$tmp" version)"
     if [ "$ver" != "muse smoke-test" ]; then
       echo "unexpected version output: $ver" >&2

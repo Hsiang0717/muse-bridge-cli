@@ -61,7 +61,7 @@ function Invoke-NativeGo {
                 $tmpExe = Join-Path ([IO.Path]::GetTempPath()) ("muse-build-check-" + $PID + ".exe")
                 try {
                     $env:GOOS = "windows"; $env:GOARCH = "amd64"
-                    go build -ldflags "-X main.buildVersion=verify-check" -o $tmpExe .
+                    go build -ldflags "-X main.buildVersion=verify-check" -o $tmpExe ./cmd/muse
                     exit $LASTEXITCODE
                 } finally {
                     $env:GOOS = $prevOS; $env:GOARCH = $prevArch
@@ -71,7 +71,7 @@ function Invoke-NativeGo {
             "smoke" {
                 $tmpExe = Join-Path ([IO.Path]::GetTempPath()) ("muse-smoke-" + $PID + ".exe")
                 try {
-                    go build -ldflags "-X main.buildVersion=smoke-test" -o $tmpExe .
+                    go build -ldflags "-X main.buildVersion=smoke-test" -o $tmpExe ./cmd/muse
                     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                     $ver = & $tmpExe version
                     if ($LASTEXITCODE -ne 0 -or $ver -notmatch "muse smoke-test") {
