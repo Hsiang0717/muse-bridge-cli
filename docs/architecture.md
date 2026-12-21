@@ -25,7 +25,7 @@ internal/i18n ➔ internal/config ➔ internal/protocol ➔ internal/session ➔
 | `internal/config/config.go` | `muse-config.json` 讀寫、多進程磁碟優先合併（`mergeDiskConfigLocked`）、專案註冊與回呼 hooks（`OnProjectChanged`、`ServeRootFunc`、`ServeTokenFunc`） |
 | `internal/config/security.go` | 機密檔案硬防線（`IsSensitivePath`/`CheckSensitiveFileAccess`）與敏感字串遮罩（`RedactSensitiveOutput`） |
 | `internal/config/isolation.go` | 工具層 `project` 白名單解析與 git worktree 雙向驗證（`IsGitWorktreeOfAny`） |
-| `internal/config/restart.go` | TUI `/restart` 草稿與 session 狀態原子保存與就地重啟 |
+| `internal/config/restart.go` / `restart_*.go` | TUI `/restart` 草稿與 session 狀態原子保存與扁平重啟（Unix `syscall.Exec`；Windows 單層 supervisor loop，`MUSE_RESTART_CHILD=1` / `RestartExitCode = 75`） |
 
 ### 上游協定層 / Anti-Corruption Layer（`internal/protocol`）
 | 檔案 | 職責 |
@@ -70,7 +70,7 @@ internal/i18n ➔ internal/config ➔ internal/protocol ➔ internal/session ➔
 
 ## 2. TUI 狀態所有權與鍵盤焦點優先權
 
-### 嵌入式子狀態（`tui_state.go`）
+### 嵌入式子狀態（`internal/tui/tui_state.go`）
 `tuiModel` 透過匿名嵌入將狀態劃分為 7 個明確職責區塊：
 - `tuiScrollState`：捲動跟隨、wrapped 行座標與文字選取（`resetScrollToBottom()`）
 - `tuiComposeState`：歷史紀錄、多行草稿、busy 佇列、Ctrl+R 搜尋、shell mode
@@ -82,11 +82,11 @@ internal/i18n ➔ internal/config ➔ internal/protocol ➔ internal/session ➔
 
 切換或初始化 session 時統一呼叫 `m.clearSelection()`、`m.resetOptions()`、`m.resetSessionSync(now)`，避免漏清跨 session 殘留狀態。
 
-### 鍵盤焦點優先權鏈（`tui_keys.go`）
+### 鍵盤焦點優先權鏈（`internal/tui/tui_keys.go`）
 所有 `tea.KeyMsg` 嚴格依下列順序流經分派鏈，高優先權 modal 攔截後不向下洩漏：
 
 1. `handleApprovalKey`（核准 picker modal，最高優先）
-2. `handlePanelKey`（覆蓋面板，見 `tui_panel.go`）
+2. `handlePanelKey`（覆蓋面板，見 `internal/tui/tui_panel.go`）
 3. `handleShortcutsKey`（`?` 快捷鍵說明）
 4. `handleHistSearchKey`（`Ctrl+R` 反向歷史搜尋）
 5. `handleOptionPromptKey`（未回答的互動選項列，僅在空草稿且無選單時接管導航/確認）
@@ -99,11 +99,11 @@ internal/i18n ➔ internal/config ➔ internal/protocol ➔ internal/session ➔
 
 ## 3. 核心安全與一致性不變量
 
-- **路徑與 Symlink 沙箱**（`mcp_exec.go`）：所有檔案讀寫編輯皆先經 `resolveProjectRoot` 驗證專案白名單，再經 `resolveInRoot` + `evalSymlinksOrAncestor` 阻止 `..` 穿越與不存在路徑的祖先 symlink 逃逸。
-- **Git Worktree 雙向驗證**（`project_isolation.go`）：外部目錄必須同時滿足 `.git` 指向白名單專案 `.git/worktrees/<name>` 且其 `gitdir` 反向指向該目錄，防止偽造 `.git` 檔越權。
-- **Bearer Token 執行緒安全**（`serve.go`）：`serveToken` 一律經 `getServeToken`/`setServeToken`（由 `serveRootMu` 保護）存取，所有 `/mcp` 與 `/admin/*` 端點共用常數時間比較 `requireBearerAuth`。
-- **多進程設定合併**（`config.go`）：寫回 `muse-config.json` 前經 `mergeDiskConfigLocked` 合併磁碟變更，其中 `AgentsInjected` 以磁碟紀錄為共享真相，避免背景/前景進程互蓋注入紀錄。
-- **測試隔離**（`test_helpers_test.go`）：測試禁止直接裸改 `cfgVal`/`serveToken`；請使用 `withTempConfig`（自動將 `configPathOverride` 隔離至 `t.TempDir()`）、`withServeToken`、`withServeRoot`、`withFileMCPState`。
+- **路徑與 Symlink 沙箱**（`internal/mcp/exec.go`）：所有檔案讀寫編輯皆先經 `resolveProjectRoot` 驗證專案白名單，再經 `resolveInRoot` + `evalSymlinksOrAncestor` 阻止 `..` 穿越與不存在路徑的祖先 symlink 逃逸。
+- **Git Worktree 雙向驗證**（`internal/config/isolation.go`）：外部目錄必須同時滿足 `.git` 指向白名單專案 `.git/worktrees/<name>` 且其 `gitdir` 反向指向該目錄，防止偽造 `.git` 檔越權。
+- **Bearer Token 執行緒安全**（`internal/mcp/serve.go`）：`serveToken` 一律經 `GetServeToken`/`setServeToken`（由 `serveRootMu` 保護）存取，所有 `/mcp` 與 `/admin/*` 端點共用常數時間比較 `requireBearerAuth`。
+- **多進程設定合併與鎖範圍**（`internal/config/config.go`）：寫回 `muse-config.json` 前經 `mergeDiskConfigLocked` 合併磁碟變更，其中 `AgentsInjected` 以磁碟紀錄為共享真相，避免背景/前景進程互蓋注入紀錄；`SetProject` 在釋放 `cfgMu` 後才呼叫 `OnProjectChanged`，避免 HTTP 同步 root 或 callback 重入造成 deadlock。
+- **測試隔離**（`internal/{mcp,tui,session}/test_helpers_test.go`）：測試禁止直接裸改 `cfgVal`/`serveToken`；請使用 `withTempConfig`（自動將 `configPathOverride` 隔離至 `t.TempDir()`）、`withServeToken`、`withServeRoot`、`withFileMCPState`。
 
 ---
 

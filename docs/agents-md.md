@@ -12,11 +12,11 @@ muse.exe 讀取本機的 AGENTS.md / CLAUDE.md 作為常駐指令，session
 | 1 | `~/.codex/AGENTS.md` | Codex 全域（相容） |
 | 2 | `~/.claude/CLAUDE.md` | Claude Code 全域（相容） |
 | 3 | `~/.agents/AGENTS.md` | `.agents/` 通用全域 |
-| 4 | `~/.muse/AGENTS.md`（`AGENTS.override.md` 優先） | muse 全域 |
+| 4 | `~/.muse/AGENTS.md`（`AGENTS.override.md` 優先）及 `~/.muse/MUSE.md` | muse 全域 |
 | 5 | `<專案>/.agents/AGENTS.md` | `.agents/` 專案基底 |
 | 6 | `<專案>/AGENTS.md`（`AGENTS.override.md` 優先） | 專案 |
 | 7 | `<專案>/CLAUDE.md` 或 `.claude/CLAUDE.md`，再 `CLAUDE.local.md` | 專案（Claude 相容） |
-| 8 | 巢狀目錄同上（`.agents/AGENTS.md` 基底 + 根檔） | `@檔案` 提及路徑沿途目錄，由淺到深 |
+| 8 | `<專案>/MUSE.md` 與巢狀目錄同上（`.agents/AGENTS.md` 基底 + 根檔） | 專案（Muse 專用）與 `@檔案` 提及沿途目錄，由淺到深 |
 
 規則：
 

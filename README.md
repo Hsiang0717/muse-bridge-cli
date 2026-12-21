@@ -11,6 +11,7 @@
 <p align="center">
   <a href="README_zh-TW.md">繁體中文版 README</a> ·
   <a href="#architecture">Architecture</a> ·
+  <a href="#tui-preview">TUI Preview</a> ·
   <a href="#performance--latency-trends">Latency Trends</a> ·
   <a href="#mcp-tool-suite">MCP Tools</a> ·
   <a href="#tui-commands--shortcuts">TUI Commands</a> ·
@@ -64,6 +65,16 @@ flowchart LR
     Daemon -.-> Home
     TUI -.-> Home
 ```
+
+---
+
+## TUI Preview
+
+<p align="center">
+  <img src="docs/assets/tui-preview.png" alt="muse-bridge-cli Editorial Studio TUI Screenshot (Tokyo Midnight)" width="100%" />
+</p>
+
+<sub>Rendered directly from the <code>v0.1.0-beta.1</code> Bubble Tea TUI with synthetic demo data (Tokyo Midnight theme, live sidebar via <code>Ctrl+B</code>, semantic <code>You</code> / <code>Muse</code> / <code>System Event</code> turns, and running Job Harness telemetry).</sub>
 
 ---
 

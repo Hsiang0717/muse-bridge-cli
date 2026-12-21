@@ -1,5 +1,7 @@
 # 非同步協作協定（雲端 Muse × 本機使用者/agent）
 
+> **狀態註記（`v0.1.0-beta.1`）**：專案現已啟用 GitHub `origin` remote（`https://github.com/Hsiang0717/muse-bridge-cli.git`）、6 層 `cmd/` + `internal/` 架構（詳見 [architecture.md](architecture.md)）及 SemVer 發行腳本 `scripts/release.{ps1,sh}`。下方保留的 `git bundle` 流程與 2026-12-18 合併案例（當時的根目錄檔名如 `config.go`、`main.go`、`tui.go`）仍適用於離線同步情境。
+
 2026-12-18 雙方同時改同一份原始碼（雲端做 skills/session recovery/ack，
 本機做 hardening/自訂指令）後合併的教訓：**沒有約定就會分岔，分岔本身
 不可怕，可怕的是覆蓋掉對方的改動還不知道。** 本文件是之後共同開發的

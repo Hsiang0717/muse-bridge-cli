@@ -11,6 +11,7 @@
 <p align="center">
   <a href="README.md">English README</a> ·
   <a href="#系統架構">系統架構</a> ·
+  <a href="#tui-介面預覽">介面預覽</a> ·
   <a href="#延遲與長任務趨勢對照">趨勢對照</a> ·
   <a href="#mcp-工具清單">MCP 工具</a> ·
   <a href="#tui-指令與快捷鍵">TUI 指令</a> ·
@@ -64,6 +65,16 @@ flowchart LR
     Daemon -.-> Home
     TUI -.-> Home
 ```
+
+---
+
+## TUI 介面預覽
+
+<p align="center">
+  <img src="docs/assets/tui-preview-zh.png" alt="muse-bridge-cli Editorial Studio TUI 截圖（Tokyo Midnight 深色主題）" width="100%" />
+</p>
+
+<sub>由 <code>v0.1.0-beta.1</code> 實際 Bubble Tea TUI 輸出渲染而成（使用去敏示範資料；包含漸層 ASCII Hero、<code>Ctrl+B</code> 即時側欄、<code>You</code> / <code>Muse</code> / <code>系統事件</code> 語意回合與背景任務狀態）。</sub>
 
 ---
 

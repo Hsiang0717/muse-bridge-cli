@@ -32,17 +32,20 @@ Gemini CLI（google-gemini/gemini-cli）、Crush（charmbracelet/crush，Bubble 
 | Session 列出/切換/續聊 | ✓ | ✓ resume | ✓ resume | ✓ | — | ✓ /session（專案綁定） |
 | Session fork | ✓ | ✓ | ✓ chat save | — | — | 待做（gateway 有 session.start，fork 語意待驗） |
 | 核准 picker | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ 真實 gateway 語意 |
-| Diff 檢視器 | ✓ | ✓ | — | ✓ | ✓ | 待做（核准 detail 已有文字版） |
+| Diff 檢視器 | ✓ | ✓ | — | ✓ | ✓ | ✓ `/diff [expand\|collapse]` |
 | Undo/redo 編輯（checkpoint） | ✓ snapshot | — | ✓ restore | — | ✓ git | 不適用（編輯在雲端 Muse 手上；本機 file MCP 無 checkpoint） |
 | 換模型/agent | ✓ | ✓ | ✓ | ✓ | ✓ | 不適用（個人 Muse 無本機模型選擇） |
 | Token/context/成本顯示 | ✓ | ✓ | ✓ /stats | ✓ sidebar | ✓ | 不適用（gateway 未暴露用量；有暴露再接） |
 | Vim 模式 | — | ✓ | ✓ /vim | — | ✓ | 待做（低優先） |
 | 自訂 keybindings | ✓ | ✓ | ✓ | ✓ | — | 待做 |
-| 自訂 slash 指令（檔案定義） | ✓ | ✓ | ✓ toml | ✓ skills | — | ✓ Agent Skills（見下） |
+| 自訂 slash 指令（檔案定義） | ✓ | ✓ | ✓ toml | ✓ skills | — | ✓ `.muse/commands/*.md` + Agent Skills |
 | Agent Skills（SKILL.md） | ✓ .claude/skills | ✓ .codex/skills | ✓ | ✓ | — | ✓ 本輪（.muse/.claude/.agents 相容） |
 | 圖片貼上 | ✓ | ✓ | ✓ | ✓ | — | 待做（剪貼簿圖片 → 上傳路徑待驗） |
 | Bracketed paste | ✓ | ✓ | ✓ | ✓ | ✓ | 部分（終端機貼上進 textinput；大段貼上摺疊待做） |
-| 側欄（檔案變更/LSP/MCP） | ✓ | — | — | ✓ | — | 待做（可顯示專案 git 變更） |
+| 側欄（工作區 / 任務 / diff） | ✓ | — | — | ✓ | — | ✓ Editorial Studio 側欄（`Ctrl+B` / `/sidebar`） |
+| 背景任務面板（`/jobs`） | — | — | — | — | — | ✓ 即時狀態與 log tail |
+| 圖片顯示（half-block art） | — | — | — | — | — | ✓ 回覆圖片終端機渲染 |
+| 多國語介面（`zh-TW` / `en`） | — | — | — | — | — | ✓ `/lang`（`tui_i18n_guard_test.go` 守衛） |
 | 整合終端 pane | ✓ | — | — | ✓ | — | 不適用（Herdr 已是終端多工器） |
 | 計畫模式 plan | ✓ | ✓ | ✓ | ✓ | — | 不適用（Muse 本身行為，非 TUI 開關） |
 | 語音輸入 | — | — | — | — | ✓ | 不適用（桌面 TUI 無麥克風管線） |
@@ -76,13 +79,13 @@ Gemini CLI（google-gemini/gemini-cli）、Crush（charmbracelet/crush，Bubble 
   （description 觸發）——背後是雲端 Muse，呼叫時整份內文送出是目前的誠實作法。
   Terminal（hc）協定不變。
 
-## 待做（依價值排序）
+## 後續可選（依價值排序）
 
-1. 自訂 slash 指令：專案 `.muse/commands/*.md`，`$ARGUMENTS` 代入（skills 已涵蓋多數需求）。
-2. Diff 檢視：核准 detail 與 file MCP 編輯的紅綠 diff 捲動檢視。
-3. 大段貼上摺疊（bracketed paste 偵測，顯示 `[貼上 N 行]`）。
-4. Session fork；側欄顯示 git 變更檔案。
-5. Vim 模式、自訂 keybindings、圖片貼上。
+1. 大段貼上摺疊（bracketed paste 偵測，顯示 `[貼上 N 行]`）。
+2. Session fork；側欄顯示專案 git 變更檔案。
+3. Vim 模式、自訂 keybindings、圖片貼上（剪貼簿圖片 → 上傳路徑待驗）。
+
+> *註*：自訂 `.muse/commands/*.md`、`/diff` 檢視器、Editorial Studio 側欄（`Ctrl+B` / `/sidebar`）、`/jobs` 面板、half-block 圖片顯示與 `/lang` 多國語已於 `v0.1.0-beta.1` 完成實作。
 
 ## 不適用原因
 
