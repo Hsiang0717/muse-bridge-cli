@@ -8,7 +8,6 @@ package tui
 import (
 	"time"
 
-	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 
 	"muse/internal/mcp"
@@ -100,12 +99,11 @@ func (s *tuiScrollState) resetScrollToBottom() {
 type tuiComposeState struct {
 	history     []string
 	histIdx     int
-	queue       []string // messages queued while busy
-	multiLines  []string // committed lines of a multiline draft
-	histSearch  bool     // Ctrl+R reverse history search active
-	histQuery   string
-	histMatch   int
-	histSaved   string // draft saved when search started
+	queue              []string  // messages queued while busy
+	histSearch         bool      // Ctrl+R reverse history search active
+	histQuery          string
+	histMatch          int
+	histSaved          string // draft saved when search started
 	lastReply          string // for /copy
 	bellOnReply        bool
 	shellMode          bool      // bash mode: prompt !, input is a local command
@@ -113,6 +111,8 @@ type tuiComposeState struct {
 	enterPending       bool      // waiting briefly to confirm Enter is not a paste newline
 	enterSeq           int       // generation counter for enterConfirmMsg
 	pasteBurstUntil    time.Time // active paste-burst window (treats Enter as newline)
+	pasteBurstActive   bool      // true while accumulating a rapid paste burst
+	pasteBurstStart    int       // cell offset where active paste burst started
 }
 
 // tuiSyncState owns session binding, multi-layer deduplication, and
@@ -236,8 +236,8 @@ type tuiOverlayState struct {
 type tuiModel struct {
 	sender *session.GatewaySender
 
-	input  textinput.Model
-	view   viewport.Model
+	composer composerBuffer
+	view     viewport.Model
 	lines  []string
 	stream string
 	tools  []string

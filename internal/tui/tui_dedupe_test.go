@@ -147,14 +147,14 @@ func TestMergeDeltaNoDuplication(t *testing.T) {
 func TestPlaceholderSingleLineAndFrame(t *testing.T) {
 	for _, sz := range [][2]int{{200, 50}, {140, 40}, {80, 24}} {
 		m := layoutModel(t, sz[0], sz[1])
-		m.multiLines = []string{""} // accidental Ctrl+J on empty input
+		m.composer.SetValue("") // empty draft
 		m.layout()
 		m.refresh()
 		for tick := 0; tick < 24; tick++ {
 			m.placeholderTick = tick
 			m.updatePlaceholder()
-			if strings.Contains(m.input.Placeholder, "\n") {
-				t.Fatalf("placeholder has newline: %q", m.input.Placeholder)
+			if strings.Contains(m.composer.placeholder, "\n") {
+				t.Fatalf("placeholder has newline: %q", m.composer.placeholder)
 			}
 		}
 		view := m.View().Content

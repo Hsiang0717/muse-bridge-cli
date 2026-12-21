@@ -102,15 +102,16 @@ func TestTUILayoutFitsTerminal(t *testing.T) {
 		}
 
 		m5 := layoutModel(t, w, h)
+		var dlines []string
 		for i := 0; i < 10; i++ {
-			m5.multiLines = append(m5.multiLines,
-				fmt.Sprintf("第 %d 行草稿內容很長很長很長很長很長很長很長很長", i))
+			dlines = append(dlines, fmt.Sprintf("第 %d 行草稿內容很長很長很長很長很長很長很長很長", i))
 		}
-		m5.input.SetValue(strings.Repeat("輸入中的長文字", 10))
+		dlines = append(dlines, strings.Repeat("輸入中的長文字", 10))
+		m5.composer.SetValue(strings.Join(dlines, "\n"))
 		m5.layout()
 		m5.refresh()
 		assertLayout(t, "multiline", m5, w, h)
-		if !strings.Contains(m5.View().Content, "多行草稿前") {
+		if !strings.Contains(m5.View().Content, "▲ +") {
 			t.Errorf("[multiline %dx%d] draft lines not shown:\n%s", w, h, m5.View().Content)
 		}
 

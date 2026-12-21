@@ -231,17 +231,17 @@ func TestTUISlashMenuStateMachine(t *testing.T) {
 		t.Fatalf("filter failed: %+v", m.comp)
 	}
 	m = pressKey(m, tea.KeyTab)
-	if m.input.Value() != "/project " || !m.comp.Open || m.comp.Kind != compArg {
-		t.Fatalf("tab should open project submenu: %q %+v", m.input.Value(), m.comp)
+	if m.expandedDraft() != "/project " || !m.comp.Open || m.comp.Kind != compArg {
+		t.Fatalf("tab should open project submenu: %q %+v", m.expandedDraft(), m.comp)
 	}
 	// Esc returns to the parent menu, then closes keeping input.
 	m = pressKey(m, tea.KeyEsc)
-	if m.input.Value() != "/project" || m.comp.Kind != compSlash {
-		t.Fatalf("esc back to parent: %q %+v", m.input.Value(), m.comp)
+	if m.expandedDraft() != "/project" || m.comp.Kind != compSlash {
+		t.Fatalf("esc back to parent: %q %+v", m.expandedDraft(), m.comp)
 	}
 	m = pressKey(m, tea.KeyEsc)
-	if m.comp.Open || m.input.Value() != "/project" {
-		t.Fatalf("esc should close menu, keep input: %q open=%v", m.input.Value(), m.comp.Open)
+	if m.comp.Open || m.expandedDraft() != "/project" {
+		t.Fatalf("esc should close menu, keep input: %q open=%v", m.expandedDraft(), m.comp.Open)
 	}
 	m = pressKey(m, tea.KeyEsc) // clears input (menu already closed)
 	m = typeText(m, "/se")
@@ -249,8 +249,8 @@ func TestTUISlashMenuStateMachine(t *testing.T) {
 		t.Fatal("menu did not reopen")
 	}
 	m = pressKey(m, tea.KeyEsc)
-	if m.comp.Open || m.input.Value() != "/se" {
-		t.Fatalf("esc should close menu, keep input: %q open=%v", m.input.Value(), m.comp.Open)
+	if m.comp.Open || m.expandedDraft() != "/se" {
+		t.Fatalf("esc should close menu, keep input: %q open=%v", m.expandedDraft(), m.comp.Open)
 	}
 	m = typeText(m, "s")
 	if !m.comp.Open {
@@ -258,8 +258,8 @@ func TestTUISlashMenuStateMachine(t *testing.T) {
 	}
 	// Enter completes a partial command instead of executing it.
 	m = pressKey(m, tea.KeyEnter)
-	if m.input.Value() != "/session " {
-		t.Fatalf("enter complete failed: %q", m.input.Value())
+	if m.expandedDraft() != "/session " {
+		t.Fatalf("enter complete failed: %q", m.expandedDraft())
 	}
 }
 
@@ -272,8 +272,8 @@ func TestTUIFileMenuAndShortcutOverlay(t *testing.T) {
 		t.Fatalf("file menu did not open: %+v", m.comp)
 	}
 	m = pressKey(m, tea.KeyTab)
-	if m.input.Value() != "@README.md " {
-		t.Fatalf("file tab complete failed: %q", m.input.Value())
+	if m.expandedDraft() != "@README.md " {
+		t.Fatalf("file tab complete failed: %q", m.expandedDraft())
 	}
 	// ? overlay only from empty input.
 	m = pressKey(m, tea.KeyEsc)
@@ -308,12 +308,12 @@ func TestTUIWelcomeHeaderFooterVisible(t *testing.T) {
 		}
 	}
 	// Placeholder rotates via tick.
-	before := m.input.Placeholder
+	before := m.composer.placeholder
 	for i := 0; i < 3; i++ {
 		m2, _ := m.Update(tickMsg{})
 		m = m2.(tuiModel)
 	}
-	if m.input.Placeholder == before {
+	if m.composer.placeholder == before {
 		t.Fatalf("placeholder did not rotate: %q", before)
 	}
 }

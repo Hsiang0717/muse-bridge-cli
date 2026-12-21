@@ -61,8 +61,8 @@ func TestFocusPriorityShortcutsSwallowsTyping(t *testing.T) {
 	// Typing 'x' while shortcuts overlay is open must not enter composer.
 	m3, _ := got.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
 	got = m3.(tuiModel)
-	if got.input.Value() != "" {
-		t.Fatalf("shortcuts overlay leaked key to input: %q", got.input.Value())
+	if got.expandedDraft() != "" {
+		t.Fatalf("shortcuts overlay leaked key to input: %q", got.expandedDraft())
 	}
 
 	// Esc closes shortcuts overlay cleanly.
@@ -78,9 +78,9 @@ func TestCtrlPOpensPaletteWhenClosedAndMovesUpWhenOpen(t *testing.T) {
 	// Closed menu: Ctrl+P opens slash command palette.
 	m2, _ := m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
 	got := m2.(tuiModel)
-	if !got.comp.Open || got.comp.Kind != compSlash || got.input.Value() != "/" {
+	if !got.comp.Open || got.comp.Kind != compSlash || got.expandedDraft() != "/" {
 		t.Fatalf("Ctrl+P did not open command palette: open=%v kind=%v val=%q",
-			got.comp.Open, got.comp.Kind, got.input.Value())
+			got.comp.Open, got.comp.Kind, got.expandedDraft())
 	}
 	if got.comp.Idx != 0 {
 		t.Fatalf("initial comp.Idx = %d, want 0", got.comp.Idx)
@@ -131,14 +131,14 @@ func TestSubstateResetHelpersClearAllSessionFields(t *testing.T) {
 
 func TestMultiLinePasteStaysInComposer(t *testing.T) {
 	m := testModel(t)
-	m.input.SetValue("prefix ")
+	m.composer.SetValue("prefix ")
 	m2, _ := m.Update(tea.PasteMsg{Content: "line1\r\nline2\nline3"})
 	got := m2.(tuiModel)
-	if len(got.multiLines) != 2 || got.multiLines[0] != "prefix line1" || got.multiLines[1] != "line2" {
-		t.Fatalf("multiLines = %q", got.multiLines)
+	if got.expandedDraft() != "prefix line1\nline2\nline3" {
+		t.Fatalf("draft = %q", got.expandedDraft())
 	}
-	if got.input.Value() != "line3" {
-		t.Fatalf("input = %q, want line3", got.input.Value())
+	if got.expandedDraft() != "prefix line1\nline2\nline3" {
+		t.Fatalf("input = %q, want line3", got.expandedDraft())
 	}
 }
 
@@ -162,11 +162,8 @@ func TestPasteBurstEnterKeepsLinesInComposer(t *testing.T) {
 	if m.enterPending {
 		t.Fatal("follow-up rune should cancel pending Enter submit")
 	}
-	if len(m.multiLines) != 1 || m.multiLines[0] != "line1" {
-		t.Fatalf("multiLines after line2 = %q, want [line1]", m.multiLines)
-	}
-	if m.input.Value() != "line2" {
-		t.Fatalf("input after line2 = %q, want line2", m.input.Value())
+	if m.expandedDraft() != "line1\nline2" {
+		t.Fatalf("draft after line2 = %q, want line1\\nline2", m.expandedDraft())
 	}
 
 	// Trailing Enter arriving inside the burst window stays a newline.
@@ -175,8 +172,8 @@ func TestPasteBurstEnterKeepsLinesInComposer(t *testing.T) {
 	if cmd2 != nil {
 		t.Fatal("Enter inside active paste burst must not schedule submit")
 	}
-	if len(m.multiLines) != 2 || m.multiLines[1] != "line2" || m.input.Value() != "" {
-		t.Fatalf("after trailing Enter: multi=%q input=%q", m.multiLines, m.input.Value())
+	if m.expandedDraft() != "line1\nline2\n" {
+		t.Fatalf("after trailing Enter: draft=%q", m.expandedDraft())
 	}
 
 	// Stale confirm message from Enter #1 must be ignored.
@@ -199,8 +196,8 @@ func TestPasteBurstDoubleEnterPreservesBlankLine(t *testing.T) {
 		t.Fatalf("second Enter inside window should convert to newline: pending=%v cmd=%v", m.enterPending, cmd != nil)
 	}
 	m = typeText(m, "line3")
-	if len(m.multiLines) != 2 || m.multiLines[0] != "line1" || m.multiLines[1] != "" || m.input.Value() != "line3" {
-		t.Fatalf("multi=%q input=%q", m.multiLines, m.input.Value())
+	if m.expandedDraft() != "line1\n\nline3" {
+		t.Fatalf("draft=%q", m.expandedDraft())
 	}
 	if len(m.queue) != 0 {
 		t.Fatalf("double Enter burst submitted: queue=%q", m.queue)
@@ -272,8 +269,8 @@ func TestPasteBurstInShellModeStaysInComposer(t *testing.T) {
 	if !m.shellMode {
 		t.Fatal("shellMode should remain active across burst newline")
 	}
-	if len(m.multiLines) != 1 || m.multiLines[0] != "echo 1" || m.input.Value() != "echo 2" {
-		t.Fatalf("shell burst: multi=%q input=%q", m.multiLines, m.input.Value())
+	if m.expandedDraft() != "echo 1\necho 2" {
+		t.Fatalf("shell burst: draft=%q", m.expandedDraft())
 	}
 }
 
@@ -282,8 +279,8 @@ func TestShiftEnterAndDeclarativeCursor(t *testing.T) {
 	m = typeText(m, "hello")
 	m2, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift})
 	m = m2.(tuiModel)
-	if len(m.multiLines) != 1 || m.multiLines[0] != "hello" || m.input.Value() != "" {
-		t.Fatalf("shift+enter: multi=%q input=%q", m.multiLines, m.input.Value())
+	if m.expandedDraft() != "hello\n" {
+		t.Fatalf("shift+enter: draft=%q", m.expandedDraft())
 	}
 	v := m.View()
 	if !v.AltScreen || v.MouseMode != tea.MouseModeCellMotion {

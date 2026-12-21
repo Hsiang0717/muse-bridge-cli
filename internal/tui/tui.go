@@ -28,7 +28,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/glamour/v2"
@@ -68,15 +67,12 @@ func WireSessionHooks() {
 
 func initialTUIModel(sender *session.GatewaySender) tuiModel {
 	i18n.InitFromConfig(config.LoadConfig().Lang)
-	ti := textinput.New()
-	ti.Prompt = ""
-	ti.Placeholder = placeholderFor(false, 0, false, 0)
-	ti.SetVirtualCursor(false)
-	ti.Focus()
-	ti.CharLimit = 8000
+	cb := newComposerBuffer()
+	cb.placeholder = placeholderFor(false, 0, false, 0)
+	cb.Focus()
 	m := tuiModel{
-		sender: sender,
-		input:  ti,
+		sender:   sender,
+		composer: cb,
 		tuiScrollState: tuiScrollState{
 			followBottom: true,
 		},
@@ -90,12 +86,13 @@ func initialTUIModel(sender *session.GatewaySender) tuiModel {
 	m.lines = welcomeLines(m.sess, false, m.hc)
 	m.updateBanner = mcp.UpdateBannerText(config.BuildVersion, mcp.DiskVersion(config.ExeDir()))
 	if st, ok := config.ConsumeRestartState(config.MuseHomeDir(), 5*time.Minute); ok {
-		if st.Input != "" {
-			m.input.SetValue(st.Input)
-			m.input.CursorEnd()
-		}
+		var restored []string
 		if len(st.MultiLines) > 0 {
-			m.multiLines = st.MultiLines
+			restored = append(restored, st.MultiLines...)
+		}
+		if st.Input != "" || len(restored) > 0 {
+			restored = append(restored, st.Input)
+			m.composer.SetValue(strings.Join(restored, "\n"))
 		}
 		if st.HasSession {
 			m.restoreSession = &session.Session{
@@ -118,7 +115,7 @@ func (m tuiModel) Init() tea.Cmd {
 	if m.restoreSession != nil {
 		sessCmd = switchSessionCmd(m.sender, *m.restoreSession)
 	}
-	return tea.Batch(textinput.Blink, fetchApprovalsCmd(m.sender), tickCmd(), startEventsCmd(m),
+	return tea.Batch(fetchApprovalsCmd(m.sender), tickCmd(), startEventsCmd(m),
 		sessCmd, hcStatusCmd(), jobsCmd())
 }
 
@@ -132,27 +129,44 @@ func fileListCmd(root string) tea.Cmd {
 	}
 }
 
-// draftVisibleLines caps how many committed multiline-draft lines
-// show above the input; the rest collapse into a count line.
-const draftVisibleLines = 3
-
-// hasDraft reports whether committed multiline-draft lines have
-// any visible content. An accidental Ctrl+J on an empty input must
-// not reserve a blank draft row above the input.
+// hasDraft reports whether the composer contains more than one line or any
+// folded paste chip.
 func (m *tuiModel) hasDraft() bool {
-	for _, l := range m.multiLines {
-		if strings.TrimSpace(l) != "" {
-			return true
-		}
-	}
-	return false
+	return m.composer.LineCount() > 1 || m.composer.HasPaste()
 }
 
-func (m *tuiModel) draftRowCount() int {
-	if !m.hasDraft() {
-		return 0
+// composerInputWidth is the available text width inside the composer.
+func (m tuiModel) composerInputWidth() int {
+	margin := 2 // compact: "> "
+	if m.composerFramed() {
+		margin = 6 // framed: "│ > " + " │"
 	}
-	return min(len(m.multiLines), draftVisibleLines)
+	return max(m.width-margin, 10)
+}
+
+// composerRows is the visible row count of the composer (1..maxRows),
+// clamped so the viewport always retains at least 1 row.
+// Must not depend on compMenuRows/optionMenuRows (they subtract draftRowCount).
+func (m tuiModel) composerRows() int {
+	maxRows := composerMaxRows(m.height)
+	chrome := 2 + m.composerChromeRows() + m.bannerRows()
+	if avail := m.height - chrome; avail < maxRows {
+		maxRows = max(avail, 1)
+	}
+	return m.composer.VisibleRowCount(m.composerInputWidth(), maxRows)
+}
+
+// draftRowCount returns the extra rows occupied by the composer beyond the
+// single baseline input row already counted in composerChromeRows().
+func (m *tuiModel) draftRowCount() int {
+	return max(m.composerRows()-1, 0)
+}
+
+// expandedDraft is the SINGLE exit boundary expanding all structured paste
+// chips back to raw text. Every outbound path (submitText, queue, history,
+// shellCmd, Ctrl+G editor, /restart RestartState) MUST route through it.
+func (m tuiModel) expandedDraft() string {
+	return m.composer.ExpandAll()
 }
 
 // bannerRows is 1 while the update banner shows, else 0.
@@ -262,11 +276,8 @@ func (m *tuiModel) layout() {
 	}
 	m.view.SetWidth(m.chatContentWidth())
 	m.view.SetHeight(h)
-	inputMargin := 4
-	if m.composerFramed() {
-		inputMargin = 8 // "│ " + prompt + " │"
-	}
-	m.input.SetWidth(max(m.width-inputMargin, 10))
+	m.composer.SetWidth(m.composerInputWidth())
+	m.composer.SetMaxRows(m.composerRows())
 }
 
 func (m *tuiModel) compVisibleCount() int {
@@ -319,7 +330,7 @@ func (m *tuiModel) updatePlaceholder() {
 	if m.width > 0 {
 		ph = truncateLine(ph, max(m.width-4, 10))
 	}
-	m.input.Placeholder = ph
+	m.composer.placeholder = ph
 }
 
 // refreshCompletion recomputes the menu from the current input.
@@ -330,7 +341,7 @@ func (m *tuiModel) refreshCompletion() tea.Cmd {
 		m.layout()
 		return nil
 	}
-	value := m.input.Value()
+	lineIdx, value, cursorRune, _ := m.composer.CurrentLineCompletionCtx()
 	if value == m.compDismissed {
 		m.comp = completionState{}
 		m.layout()
@@ -340,11 +351,15 @@ func (m *tuiModel) refreshCompletion() tea.Cmd {
 	prevKind, prevQuery, prevIdx := m.comp.Kind, m.comp.Query, m.comp.Idx
 	m.ensureSkills()
 	projects, currentProj := config.ListProjects()
-	st := detectCompletionCtx(value, m.input.Position(), m.files, m.skills, menuContext{
+	st := detectCompletionCtx(value, cursorRune, m.files, m.skills, menuContext{
 		projects: projects, currentProj: currentProj,
 		sessions: m.knownSessions, currentSess: m.sess.ID,
 		bellOn: m.bellOnReply,
 	})
+	// Slash completion only applies on a single-line buffer starting at line 0.
+	if st.Open && st.Kind == compSlash && (lineIdx > 0 || m.composer.HasNewline()) {
+		st = completionState{}
+	}
 	if st.Open && st.Kind == prevKind && st.Query == prevQuery && prevIdx < len(st.Items) {
 		st.Idx = prevIdx
 	}
@@ -363,9 +378,21 @@ func (m *tuiModel) applySelectedCompletion() {
 		return
 	}
 	item := m.comp.Items[m.comp.Idx]
-	value, cursor := applyCompletion(m.input.Value(), m.comp, item)
-	m.input.SetValue(value)
-	m.input.SetCursor(cursor)
+	_, lineText, _, _ := m.composer.CurrentLineCompletionCtx()
+	insert := item.Insert
+	if m.comp.Kind == compFile && strings.Contains(insert, " ") &&
+		!strings.HasSuffix(insert, "/") {
+		insert = "@\"" + strings.TrimPrefix(insert, "@") + "\""
+	}
+	if m.comp.Kind == compFile && !strings.HasSuffix(insert, "/") {
+		insert += " "
+	}
+	if !m.composer.ReplaceLineRuneSpan(m.comp.Start, m.comp.End, insert) {
+		// Fallback when no chip conflicts.
+		value, cursor := applyCompletion(lineText, m.comp, item)
+		m.composer.SetValue(value)
+		m.composer.SetCursor(cursor)
+	}
 	m.compDismissed = ""
 	m.refreshCompletion()
 }
@@ -866,13 +893,11 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.lines = append(m.lines, toolStyle.Render(i18n.T("編輯器失敗: ")+msg.err.Error()))
 		} else {
-			parts := strings.Split(msg.text, "\n")
-			m.multiLines = parts[:len(parts)-1]
-			m.input.SetValue(parts[len(parts)-1])
-			m.input.CursorEnd()
+			m.composer.SetValue(msg.text)
 			m.notice = i18n.T("已從編輯器載入草稿")
 			m.noticeTicks = 6
 		}
+		m.layout()
 		m.refresh()
 		return m, m.refreshCompletion()
 	case enterConfirmMsg:
@@ -885,24 +910,14 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.approvalActive() || m.panel.Open || m.showShortcuts || m.histSearch {
 			return m, nil
 		}
-		if handled, cmd := m.handlePaste(msg); handled {
-			return m, cmd
-		}
-		var cmd tea.Cmd
-		m.input, cmd = m.input.Update(msg)
-		m.syncShellFromValue()
-		if c := m.refreshCompletion(); c != nil {
-			return m, tea.Batch(cmd, c)
-		}
+		_, cmd := m.handlePaste(msg)
 		return m, cmd
 	case tea.MouseMsg:
 		return m, m.handleMouse(msg)
 	case tea.KeyPressMsg:
 		return m.handleKeyMsg(msg)
 	}
-	var cmd tea.Cmd
-	m.input, cmd = m.input.Update(msg)
-	return m, cmd
+	return m, nil
 }
 
 func (m *tuiModel) handleTickMsg() tea.Cmd {

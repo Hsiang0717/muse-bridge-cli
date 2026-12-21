@@ -348,13 +348,13 @@ func historyStep(history []string, query string, from, delta int) int {
 func (m *tuiModel) backToParentMenu() tea.Cmd {
 	parent := m.comp.Parent
 	if parent == "" {
-		m.compDismissed = m.input.Value()
+		_, lineText, _, _ := m.composer.CurrentLineCompletionCtx()
+		m.compDismissed = lineText
 		m.comp = completionState{}
 		m.layout()
 		return nil
 	}
-	m.input.SetValue("/" + parent)
-	m.input.CursorEnd()
+	m.composer.SetValue("/" + parent)
 	cmd := m.refreshCompletion()
 	for i, it := range m.comp.Items {
 		if strings.HasPrefix(it.Insert, "/"+parent) {
@@ -374,7 +374,7 @@ func (m *tuiModel) activateSelectedCompletion() tea.Cmd {
 	}
 	item := m.comp.Items[m.comp.Idx]
 	if m.comp.Kind == compArg && item.Action != "" {
-		m.input.Reset()
+		m.composer.Reset()
 		m.comp = completionState{}
 		m.compDismissed = ""
 		m.layout()

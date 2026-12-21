@@ -189,7 +189,7 @@ func (m *tuiModel) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	overMenu := menuStart >= 0 && ev.Y >= menuTop && ev.Y < menuEnd
 	optStart, optEnd := m.optionRowRange()
 	overOptions := optStart >= 0 && ev.Y >= optStart && ev.Y < optEnd
-	composerStart := m.height - m.composerChromeRows()
+	composerStart := m.height - m.composerChromeRows() - m.draftRowCount()
 	footerRow := m.height - 1
 
 	switch ev.Button {
@@ -259,7 +259,7 @@ func (m *tuiModel) handleMouse(msg tea.MouseMsg) tea.Cmd {
 		case ev.Y == footerRow && m.newBelow:
 			m.gotoBottom()
 		case ev.Y >= composerStart && ev.Y <= footerRow:
-			return m.input.Focus()
+			return m.composer.Focus()
 		}
 		return nil
 	}

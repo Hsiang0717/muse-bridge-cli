@@ -17,8 +17,8 @@ func TestTUISlashRestartSavesDraftAndRequestsQuit(t *testing.T) {
 	m := initialTUIModel(&session.GatewaySender{})
 	m.sess = session.Session{ID: "sub-1", Title: "reviewer", IsThread: true}
 	m.sessReady = true
-	m.multiLines = []string{"line 1", "line 2"}
-	m.input.SetValue("/restart")
+	m.composer.SetValue("line 1\nline 2")
+	m.slash("/restart")
 
 	cmd := m.slash("/restart")
 	if cmd == nil {
@@ -29,11 +29,8 @@ func TestTUISlashRestartSavesDraftAndRequestsQuit(t *testing.T) {
 	}
 
 	m2 := initialTUIModel(&session.GatewaySender{})
-	if len(m2.multiLines) != 2 || m2.multiLines[0] != "line 1" || m2.multiLines[1] != "line 2" {
-		t.Fatalf("multiLines not restored: %+v", m2.multiLines)
-	}
-	if m2.input.Value() != "" {
-		t.Fatalf("/restart command itself should not be restored into input, got %q", m2.input.Value())
+	if got := m2.expandedDraft(); got != "line 1\nline 2\n" && got != "line 1\nline 2" {
+		t.Fatalf("draft not restored: %q", got)
 	}
 	if m2.restoreSession == nil || m2.restoreSession.ID != "sub-1" || m2.restoreSession.Title != "reviewer" {
 		t.Fatalf("session not restored: %+v", m2.restoreSession)

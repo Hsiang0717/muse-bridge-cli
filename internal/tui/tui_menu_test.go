@@ -102,8 +102,8 @@ func TestSubmenuKeyboardStateMachine(t *testing.T) {
 		t.Fatalf("slash menu: %+v", m.comp)
 	}
 	m = pressKey(m, tea.KeyRight)
-	if m.input.Value() != "/theme " || m.comp.Kind != compArg || len(m.comp.Items) != len(tuiThemeOrder) {
-		t.Fatalf("right into submenu: %q %+v", m.input.Value(), m.comp)
+	if m.expandedDraft() != "/theme " || m.comp.Kind != compArg || len(m.comp.Items) != len(tuiThemeOrder) {
+		t.Fatalf("right into submenu: %q %+v", m.expandedDraft(), m.comp)
 	}
 	if view := m.View().Content; !strings.Contains(view, "子選單") || !strings.Contains(view, "Esc 返回") {
 		t.Fatalf("submenu hint missing:\n%s", view)
@@ -120,8 +120,8 @@ func TestSubmenuKeyboardStateMachine(t *testing.T) {
 	}
 	// Esc returns to the parent slash menu, not fully closed.
 	m = pressKey(m, tea.KeyEsc)
-	if m.input.Value() != "/theme" || m.comp.Kind != compSlash || !m.comp.Open {
-		t.Fatalf("esc back to parent: %q %+v", m.input.Value(), m.comp)
+	if m.expandedDraft() != "/theme" || m.comp.Kind != compSlash || !m.comp.Open {
+		t.Fatalf("esc back to parent: %q %+v", m.expandedDraft(), m.comp)
 	}
 	if got := m.comp.Items[m.comp.Idx].Insert; !strings.HasPrefix(got, "/theme") {
 		t.Fatalf("parent selection = %q, want /theme", got)
@@ -134,8 +134,8 @@ func TestSubmenuKeyboardStateMachine(t *testing.T) {
 	}
 	m = pressKey(m, tea.KeyDown)
 	m = pressKey(m, tea.KeyEnter)
-	if glamourStyle != "light" || m.input.Value() != "" || m.comp.Open {
-		t.Fatalf("submenu execute: theme=%s input=%q open=%v", glamourStyle, m.input.Value(), m.comp.Open)
+	if glamourStyle != "light" || m.expandedDraft() != "" || m.comp.Open {
+		t.Fatalf("submenu execute: theme=%s input=%q open=%v", glamourStyle, m.expandedDraft(), m.comp.Open)
 	}
 	// ← and Shift+Tab also go back one level.
 	m = typeText(m, "/bell ")
@@ -143,8 +143,8 @@ func TestSubmenuKeyboardStateMachine(t *testing.T) {
 		t.Fatalf("bell submenu: %+v", m.comp)
 	}
 	m = pressKey(m, tea.KeyLeft)
-	if m.comp.Kind != compSlash || m.input.Value() != "/bell" {
-		t.Fatalf("left back: %q %+v", m.input.Value(), m.comp)
+	if m.comp.Kind != compSlash || m.expandedDraft() != "/bell" {
+		t.Fatalf("left back: %q %+v", m.expandedDraft(), m.comp)
 	}
 	m = pressKey(m, tea.KeyRight)
 	m = func(m tuiModel) tuiModel { m2, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}); return m2.(tuiModel) }(m)
@@ -154,8 +154,8 @@ func TestSubmenuKeyboardStateMachine(t *testing.T) {
 	// Tab fills in without executing.
 	m = pressKey(m, tea.KeyRight)
 	m = pressKey(m, tea.KeyTab)
-	if m.input.Value() != "/bell off" { // preselected: current state
-		t.Fatalf("tab fill: %q", m.input.Value())
+	if m.expandedDraft() != "/bell off" { // preselected: current state
+		t.Fatalf("tab fill: %q", m.expandedDraft())
 	}
 }
 
@@ -210,13 +210,13 @@ func TestFileMenuFolderNavigation(t *testing.T) {
 		}
 	}
 	m = pressKey(m, tea.KeyRight)
-	if m.input.Value() != "@src/" || m.comp.Kind != compFile {
-		t.Fatalf("right into folder: %q %+v", m.input.Value(), m.comp)
+	if m.expandedDraft() != "@src/" || m.comp.Kind != compFile {
+		t.Fatalf("right into folder: %q %+v", m.expandedDraft(), m.comp)
 	}
 	// ← goes back up one level.
 	m = pressKey(m, tea.KeyLeft)
-	if m.input.Value() != "@" || m.comp.Kind != compFile {
-		t.Fatalf("left up a level: %q %+v", m.input.Value(), m.comp)
+	if m.expandedDraft() != "@" || m.comp.Kind != compFile {
+		t.Fatalf("left up a level: %q %+v", m.expandedDraft(), m.comp)
 	}
 }
 
@@ -251,8 +251,8 @@ func TestHistorySearchNavigation(t *testing.T) {
 		t.Fatalf("pgup clamp oldest %d want 0", m.histMatch)
 	}
 	m = pressKey(m, tea.KeyTab) // accept like Enter
-	if m.histSearch || m.input.Value() != "git a" {
-		t.Fatalf("tab accept: search=%v input=%q", m.histSearch, m.input.Value())
+	if m.histSearch || m.expandedDraft() != "git a" {
+		t.Fatalf("tab accept: search=%v input=%q", m.histSearch, m.expandedDraft())
 	}
 }
 

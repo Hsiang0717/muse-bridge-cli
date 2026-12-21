@@ -58,14 +58,20 @@ func (m tuiModel) handleKeyMsg(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if handled, cmd := m.handleComposerKey(msg); handled {
 		return m, cmd
 	}
-	var cmd tea.Cmd
-	m.input, cmd = m.input.Update(msg)
-	// Pasted/typed leading ! converts to bash mode.
-	m.syncShellFromValue()
-	if c := m.refreshCompletion(); c != nil {
-		return m, tea.Batch(cmd, c)
+	text := msg.Text
+	if text == "" && msg.Code == tea.KeySpace && msg.Mod&(tea.ModCtrl|tea.ModAlt) == 0 {
+		text = " "
 	}
-	return m, cmd
+	if text != "" && msg.Mod&(tea.ModCtrl|tea.ModAlt) == 0 {
+		m.composer.Insert(text)
+		// Pasted/typed leading ! converts to bash mode.
+		m.syncShellFromValue()
+		m.layout()
+		if c := m.refreshCompletion(); c != nil {
+			return m, c
+		}
+	}
+	return m, nil
 }
 
 func isPasteBurstFollowUp(msg tea.KeyPressMsg) bool {
@@ -88,23 +94,42 @@ func (m *tuiModel) cancelPendingEnter() {
 }
 
 func (m *tuiModel) commitComposerNewline() {
-	m.multiLines = append(m.multiLines, m.input.Value())
-	m.input.Reset()
+	m.composer.InsertNewline()
 	m.comp = completionState{}
 	m.layout()
-	m.notice = fmt.Sprintf(i18n.T("多行輸入中（%d 行，Enter 送出）"), len(m.multiLines))
+	m.notice = fmt.Sprintf(i18n.T("多行輸入中（%d 行，Enter 送出）"), m.composer.LineCount())
 	m.noticeTicks = 6
+}
+
+func (m *tuiModel) foldActivePasteBurst() {
+	if !m.pasteBurstActive {
+		return
+	}
+	m.pasteBurstActive = false
+	if folded, ch := m.composer.FoldRange(m.pasteBurstStart, m.composer.Cursor()); folded {
+		if ch.lines >= pasteFoldLines {
+			m.notice = i18n.Tf("已摺疊貼上內容（%d 行，Ctrl+O 展開）", ch.lines)
+		} else {
+			m.notice = i18n.Tf("已摺疊貼上內容（%d 字，Ctrl+O 展開）", ch.runes)
+		}
+		m.noticeTicks = 6
+		m.layout()
+	}
 }
 
 // handlePasteBurst detects terminals (such as Herdr panes) that do not
 // forward bracketed paste and instead emit pasted lines as rapid key
 // events. While an Enter confirmation timer is pending or a burst window
-// is active, follow-up input turns Enter into a newline in multiLines
+// is active, follow-up input turns Enter into a newline in composerBuffer
 // instead of submitting line by line.
 func (m *tuiModel) handlePasteBurst(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	now := time.Now()
 	if m.enterPending {
 		if msg.Code == tea.KeyEnter {
+			if !m.pasteBurstActive {
+				m.pasteBurstActive = true
+				m.pasteBurstStart = 0
+			}
 			m.cancelPendingEnter()
 			m.pasteBurstUntil = now.Add(pasteBurstWindow)
 			m.commitComposerNewline()
@@ -112,6 +137,10 @@ func (m *tuiModel) handlePasteBurst(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 			return true, nil
 		}
 		if isPasteBurstFollowUp(msg) {
+			if !m.pasteBurstActive {
+				m.pasteBurstActive = true
+				m.pasteBurstStart = 0
+			}
 			m.cancelPendingEnter()
 			m.pasteBurstUntil = now.Add(pasteBurstWindow)
 			m.commitComposerNewline()
@@ -132,29 +161,33 @@ func (m *tuiModel) handlePasteBurst(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		if isPasteBurstFollowUp(msg) {
 			m.pasteBurstUntil = now.Add(pasteBurstWindow)
 		}
+		return false, nil
+	}
+	if m.pasteBurstActive {
+		m.foldActivePasteBurst()
 	}
 	return false, nil
 }
 
-// handlePaste keeps multi-line bracketed paste in the composer as
-// multiLines instead of letting each newline act as Enter/submit.
+// handlePaste inserts bracketed paste directly into composerBuffer, folding
+// large pastes (>= 8 lines or >= 800 runes) into atomic placeholder chips.
 func (m *tuiModel) handlePaste(msg tea.PasteMsg) (bool, tea.Cmd) {
-	text := strings.ReplaceAll(msg.Content, "\r\n", "\n")
-	text = strings.ReplaceAll(text, "\r", "\n")
-	if !strings.Contains(text, "\n") {
-		return false, nil // single-line paste: normal textinput path
-	}
-	parts := strings.Split(text, "\n")
-	parts[0] = m.input.Value() + parts[0]
-	m.multiLines = append(m.multiLines, parts[:len(parts)-1]...)
-	m.input.SetValue(parts[len(parts)-1])
-	m.input.CursorEnd()
+	folded, ch := m.composer.InsertPaste(msg.Content)
 	m.comp = completionState{}
 	m.syncShellFromValue()
 	m.layout()
-	m.notice = fmt.Sprintf(i18n.T("多行輸入中（%d 行，Enter 送出）"), len(m.multiLines))
-	m.noticeTicks = 6
-	return true, nil
+	if folded {
+		if ch.lines >= pasteFoldLines {
+			m.notice = i18n.Tf("已摺疊貼上內容（%d 行，Ctrl+O 展開）", ch.lines)
+		} else {
+			m.notice = i18n.Tf("已摺疊貼上內容（%d 字，Ctrl+O 展開）", ch.runes)
+		}
+		m.noticeTicks = 6
+	} else if m.composer.LineCount() > 1 {
+		m.notice = fmt.Sprintf(i18n.T("多行輸入中（%d 行，Enter 送出）"), m.composer.LineCount())
+		m.noticeTicks = 6
+	}
+	return true, m.refreshCompletion()
 }
 
 func (m *tuiModel) handleApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
@@ -312,7 +345,7 @@ func (m *tuiModel) handleOptionPromptKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	if m.activeOptions == nil || m.comp.Open || m.shellMode {
 		return false, nil
 	}
-	emptyDraft := strings.TrimSpace(m.input.Value()) == "" && len(m.multiLines) == 0
+	emptyDraft := m.composer.IsEmpty()
 	switch msg.String() {
 	case "ctrl+p", "ctrl+n":
 		if m.moveActiveOption(msg.String()) {
@@ -339,15 +372,22 @@ func (m *tuiModel) handleGlobalComposeShortcut(msg tea.KeyPressMsg) (bool, tea.C
 	switch msg.String() {
 	case "ctrl+r":
 		m.histSearch = true
-		m.histSaved = m.input.Value()
+		m.histSaved = m.expandedDraft()
 		m.histQuery = ""
 		m.histMatch = searchHistory(m.history, "", len(m.history)-1)
 		m.comp = completionState{}
 		m.layout()
 		return true, nil
 	case "ctrl+g":
-		draft := strings.Join(append(append([]string{}, m.multiLines...), m.input.Value()), "\n")
-		return true, openEditorCmd(draft)
+		return true, openEditorCmd(m.expandedDraft())
+	case "ctrl+o":
+		if ok, ch := m.composer.ExpandNearest(); ok {
+			m.notice = i18n.Tf("已展開貼上區塊 #%d", ch.id)
+			m.noticeTicks = 6
+			m.layout()
+			return true, m.refreshCompletion()
+		}
+		return true, nil
 	case "ctrl+b":
 		m.toggleSidebar()
 		return true, nil
@@ -357,8 +397,8 @@ func (m *tuiModel) handleGlobalComposeShortcut(msg tea.KeyPressMsg) (bool, tea.C
 		}
 		// Command palette: slash menu over all commands.
 		m.setShellMode(false)
-		m.input.SetValue("/")
-		m.input.CursorEnd()
+		m.composer.SetValue("/")
+		m.layout()
 		return true, m.refreshCompletion()
 	case "ctrl+j", "alt+enter", "shift+enter":
 		// Multiline compose: commit current line, keep typing.
@@ -404,9 +444,8 @@ func (m *tuiModel) handleCompletionKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 				m.applySelectedCompletion()
 				// /skills inserts "/skills" (no trailing space needed
 				// for bare list); add one so its submenu opens.
-				if !strings.HasSuffix(m.input.Value(), " ") {
-					m.input.SetValue(m.input.Value() + " ")
-					m.input.CursorEnd()
+				if !strings.HasSuffix(m.composer.DisplayText(), " ") {
+					m.composer.Insert(" ")
 				}
 				return true, m.refreshCompletion()
 			}
@@ -424,10 +463,7 @@ func (m *tuiModel) handleCompletionKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 			} else {
 				q = ""
 			}
-			runes := []rune(m.input.Value())
-			value := string(runes[:m.comp.Start]) + "@" + q + string(runes[m.comp.End:])
-			m.input.SetValue(value)
-			m.input.SetCursor(m.comp.Start + 1 + len([]rune(q)))
+			m.composer.ReplaceLineRuneSpan(m.comp.Start, m.comp.End, "@"+q)
 			return true, m.refreshCompletion()
 		}
 		return false, nil // fall through: cursor moves left
@@ -435,7 +471,8 @@ func (m *tuiModel) handleCompletionKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		if m.comp.Kind == compArg {
 			return true, m.backToParentMenu()
 		}
-		m.compDismissed = m.input.Value()
+		_, lineText, _, _ := m.composer.CurrentLineCompletionCtx()
+		m.compDismissed = lineText
 		m.comp = completionState{}
 		m.layout()
 		return true, nil
@@ -443,7 +480,7 @@ func (m *tuiModel) handleCompletionKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		if m.comp.Kind == compArg {
 			return true, m.activateSelectedCompletion()
 		}
-		if m.comp.Kind == compSlash && !m.isExactNoArgSlash(strings.TrimSpace(m.input.Value())) {
+		if m.comp.Kind == compSlash && !m.isExactNoArgSlash(strings.TrimSpace(m.composer.DisplayText())) {
 			m.applySelectedCompletion()
 			return true, m.refreshCompletion()
 		}
@@ -505,19 +542,50 @@ func (m *tuiModel) handleComposerKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	case "!":
 		// Bash mode: ! on an empty input switches the prompt glyph to !;
 		// the ! itself is not part of the command.
-		if !m.shellMode && m.input.Value() == "" && len(m.multiLines) == 0 {
+		if !m.shellMode && m.composer.IsEmpty() {
 			m.setShellMode(true)
 			return true, nil
 		}
 	case "backspace":
 		// Backspace on an empty bash command exits bash mode (deleting
 		// the !), back to the > prompt.
-		if m.shellMode && m.input.Value() == "" && len(m.multiLines) == 0 {
+		if m.shellMode && m.composer.IsEmpty() {
 			m.setShellMode(false)
 			return true, nil
 		}
+		m.composer.Backspace()
+		m.layout()
+		return true, m.refreshCompletion()
+	case "delete":
+		m.composer.Delete()
+		m.layout()
+		return true, m.refreshCompletion()
+	case "left":
+		m.composer.MoveLeft()
+		return true, m.refreshCompletion()
+	case "right":
+		m.composer.MoveRight()
+		return true, m.refreshCompletion()
+	case "ctrl+a":
+		m.composer.MoveLineHome()
+		return true, m.refreshCompletion()
+	case "ctrl+e":
+		m.composer.MoveLineEnd()
+		return true, m.refreshCompletion()
+	case "ctrl+u":
+		m.composer.DeleteToLineStart()
+		m.layout()
+		return true, m.refreshCompletion()
+	case "ctrl+k":
+		m.composer.DeleteToLineEnd()
+		m.layout()
+		return true, m.refreshCompletion()
+	case "ctrl+w":
+		m.composer.DeleteWordLeft()
+		m.layout()
+		return true, m.refreshCompletion()
 	case "?":
-		if !m.shellMode && strings.TrimSpace(m.input.Value()) == "" {
+		if !m.shellMode && !m.composer.HasVisibleContent() {
 			m.showShortcuts = true
 			m.comp = completionState{}
 			m.layout()
@@ -538,34 +606,45 @@ func (m *tuiModel) handleComposerKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		m.gotoBottom()
 		return true, nil
 	case "home":
-		if strings.TrimSpace(m.input.Value()) == "" {
+		if !m.composer.HasVisibleContent() {
 			m.gotoTop()
 			return true, nil
 		}
+		m.composer.MoveLineHome()
+		return true, m.refreshCompletion()
 	case "end":
-		if m.newBelow || !m.view.AtBottom() ||
-			strings.TrimSpace(m.input.Value()) == "" {
+		if m.newBelow || !m.view.AtBottom() || !m.composer.HasVisibleContent() {
 			m.gotoBottom()
 			return true, nil
 		}
+		m.composer.MoveLineEnd()
+		return true, m.refreshCompletion()
 	case "esc":
 		return true, m.handleComposerEsc()
 	case "up":
+		if m.composer.MoveUp(m.composerInputWidth()) {
+			return true, m.refreshCompletion()
+		}
 		if len(m.history) > 0 && m.histIdx > 0 {
 			m.histIdx--
 			m.applyHistoryValue(m.history[m.histIdx])
+			m.layout()
 			return true, m.refreshCompletion()
 		}
 		return true, nil
 	case "down":
+		if m.composer.MoveDown(m.composerInputWidth()) {
+			return true, m.refreshCompletion()
+		}
 		if m.histIdx < len(m.history) {
 			m.histIdx++
 			if m.histIdx == len(m.history) {
-				m.input.Reset()
+				m.composer.Reset()
 				m.setShellMode(false)
 			} else {
 				m.applyHistoryValue(m.history[m.histIdx])
 			}
+			m.layout()
 			return true, m.refreshCompletion()
 		}
 		return true, nil
@@ -588,18 +667,16 @@ func (m *tuiModel) handleComposerEsc() tea.Cmd {
 	if m.busy {
 		return m.interruptActiveTurn()
 	}
-	if strings.TrimSpace(m.input.Value()) == "" && len(m.multiLines) == 0 && len(m.queue) > 0 {
+	if !m.composer.HasVisibleContent() && len(m.queue) > 0 {
 		// Retract newest queued message back to composer.
-		parts := strings.Split(m.queue[len(m.queue)-1], "\n")
-		m.multiLines = parts[:len(parts)-1]
-		m.input.SetValue(parts[len(parts)-1])
+		m.composer.SetValue(m.queue[len(m.queue)-1])
 		m.queue = m.queue[:len(m.queue)-1]
-		m.input.CursorEnd()
+		m.layout()
 		m.refresh()
 		return m.refreshCompletion()
 	}
-	m.input.Reset()
-	m.multiLines = nil
+	m.composer.Reset()
+	m.pasteBurstActive = false
 	m.compDismissed = ""
 	m.comp = completionState{}
 	m.layout()
@@ -635,16 +712,15 @@ func (m *tuiModel) interruptActiveTurn() tea.Cmd {
 // shouldSubmitImmediately bypasses the paste-burst confirmation delay for
 // exact no-arg slash commands when composing a single-line chat command.
 func (m *tuiModel) shouldSubmitImmediately() bool {
-	return !m.shellMode && len(m.multiLines) == 0 &&
-		m.isExactNoArgSlash(strings.TrimSpace(m.input.Value()))
+	return !m.shellMode && !m.composer.HasNewline() && !m.composer.HasPaste() &&
+		m.isExactNoArgSlash(strings.TrimSpace(m.expandedDraft()))
 }
 
 func (m *tuiModel) scheduleOrSubmitEnter() tea.Cmd {
 	if m.shouldSubmitImmediately() {
 		return m.handleSubmitEnter()
 	}
-	text := strings.TrimSpace(strings.Join(
-		append(append([]string{}, m.multiLines...), m.input.Value()), "\n"))
+	text := strings.TrimSpace(m.expandedDraft())
 	if text == "" && len(m.pendingAttachments) == 0 {
 		return nil
 	}
@@ -657,13 +733,12 @@ func (m *tuiModel) scheduleOrSubmitEnter() tea.Cmd {
 }
 
 func (m *tuiModel) handleSubmitEnter() tea.Cmd {
-	text := strings.TrimSpace(strings.Join(
-		append(append([]string{}, m.multiLines...), m.input.Value()), "\n"))
+	m.foldActivePasteBurst()
+	text := strings.TrimSpace(m.expandedDraft())
 	if text == "" && len(m.pendingAttachments) == 0 {
 		return nil
 	}
-	m.input.Reset()
-	m.multiLines = nil
+	m.composer.Reset()
 	m.comp = completionState{}
 	m.compDismissed = ""
 	m.layout()

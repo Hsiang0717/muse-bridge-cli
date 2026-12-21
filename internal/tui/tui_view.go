@@ -223,8 +223,8 @@ func (m tuiModel) buildStatusText() string {
 	if len(m.pendingAttachments) > 0 {
 		status = fmt.Sprintf(i18n.T("附件 %d · "), len(m.pendingAttachments)) + status
 	}
-	if len(m.multiLines) > 0 {
-		status = fmt.Sprintf(i18n.T("多行草稿 %d 行 · "), len(m.multiLines)) + status
+	if n := m.composer.LineCount(); n > 1 {
+		status = fmt.Sprintf(i18n.T("多行草稿 %d 行 · "), n) + status
 	}
 	if m.notice != "" {
 		status = m.notice + " · " + status
@@ -256,28 +256,6 @@ func (m tuiModel) renderStatusLeft(status string) string {
 	}
 }
 
-func (m tuiModel) renderDraftSection() []string {
-	n := len(m.multiLines)
-	if n == 0 || !m.hasDraft() {
-		return nil
-	}
-	shown := m.multiLines
-	hidden := 0
-	if n > draftVisibleLines {
-		hidden = n - (draftVisibleLines - 1)
-		shown = m.multiLines[n-(draftVisibleLines-1):]
-	}
-	out := make([]string, 0, len(shown)+1)
-	if hidden > 0 {
-		out = append(out, truncateLine(subtleStyle.Render(
-			fmt.Sprintf(i18n.T("  …（多行草稿前 %d 行）"), hidden)), m.width))
-	}
-	for _, dl := range shown {
-		out = append(out, truncateLine(statusStyle.Render("  "+dl), m.width))
-	}
-	return out
-}
-
 // padBodyLeft adds horizontal centering margin to each viewport row.
 func padBodyLeft(body string, leftPad int) string {
 	if leftPad <= 0 {
@@ -291,9 +269,9 @@ func padBodyLeft(body string, leftPad int) string {
 	return strings.Join(lines, "\n")
 }
 
-// renderFramedComposer wraps draft lines + input line in a rounded
-// border card whose stroke color reflects the active Muse mode.
-func (m tuiModel) renderFramedComposer(mode string, draftLines []string, inputLine string) []string {
+// renderFramedComposer wraps rendered composer rows in a rounded border card
+// whose stroke color reflects the active Muse mode and shows scroll indicators.
+func (m tuiModel) renderFramedComposer(mode string, cr composerRender) []string {
 	w := max(m.width, 36)
 	innerW := max(w-4, 16)
 	bStyle := borderStyle
@@ -309,14 +287,22 @@ func (m tuiModel) renderFramedComposer(mode string, draftLines []string, inputLi
 		bStyle = borderBusyStyle
 		tag = i18n.T("mode.busy")
 	default:
-		if m.input.Focused() {
+		if m.composer.Focused() {
 			bStyle = borderFocusStyle
 		}
 	}
 	if tag == "" && len(m.pendingAttachments) > 0 {
 		tag = i18n.Tf("mode.attach", len(m.pendingAttachments))
-	} else if tag == "" && len(m.multiLines) > 0 && m.hasDraft() {
-		tag = i18n.Tf("mode.multiline", len(m.multiLines))
+	} else if tag == "" && m.composer.LineCount() > 1 {
+		tag = i18n.Tf("mode.multiline", m.composer.LineCount())
+	}
+	if cr.HiddenAbove > 0 {
+		above := " " + fmt.Sprintf(i18n.T("▲ +%d 行"), cr.HiddenAbove) + " "
+		if tag != "" {
+			tag = tag + above
+		} else {
+			tag = above
+		}
 	}
 
 	var top string
@@ -335,13 +321,27 @@ func (m tuiModel) renderFramedComposer(mode string, draftLines []string, inputLi
 		return bStyle.Render("│") + " " + c + " " + bStyle.Render("│")
 	}
 
-	out := make([]string, 0, len(draftLines)+3)
+	out := make([]string, 0, len(cr.Rows)+2)
 	out = append(out, truncateLine(top, w))
-	for _, dl := range draftLines {
-		out = append(out, wrapRow(dl))
+	for i, row := range cr.Rows {
+		prefix := "  "
+		if i == 0 {
+			prefix = m.promptGlyph()
+		}
+		out = append(out, wrapRow(prefix+row))
 	}
-	out = append(out, wrapRow(m.promptGlyph()+inputLine))
-	bot := bStyle.Render("╰" + strings.Repeat("─", max(w-2, 1)) + "╯")
+	var bot string
+	if cr.HiddenBelow > 0 {
+		below := " " + fmt.Sprintf(i18n.T("▼ +%d 行"), cr.HiddenBelow) + " "
+		if w > lipgloss.Width(below)+6 {
+			rem := max(w-2-2-lipgloss.Width(below), 0)
+			bot = bStyle.Render("╰──" + below + strings.Repeat("─", rem) + "╯")
+		} else {
+			bot = bStyle.Render("╰" + strings.Repeat("─", max(w-2, 1)) + "╯")
+		}
+	} else {
+		bot = bStyle.Render("╰" + strings.Repeat("─", max(w-2, 1)) + "╯")
+	}
 	out = append(out, truncateLine(bot, w))
 	return out
 }
@@ -392,8 +392,8 @@ func (m tuiModel) View() tea.View {
 	case m.busy:
 		dividerMode = "busy"
 	}
-	draftLines := m.renderDraftSection()
-	inputLine := strings.Split(m.input.View(), "\n")[0]
+	compRows := m.composerRows()
+	cr := m.composer.Render(m.composerInputWidth(), compRows)
 	statusLeft := m.renderStatusLeft(m.buildStatusText())
 	keyHints := renderKeyHint("?", i18n.T("hint.shortcuts")) + subtleStyle.Render(" · ") +
 		renderKeyHint("/", i18n.T("hint.slash")) + subtleStyle.Render(" · ") +
@@ -403,31 +403,37 @@ func (m tuiModel) View() tea.View {
 	}
 	keyHints += subtleStyle.Render(" · ") + renderKeyHint("Esc", i18n.T("hint.interrupt"))
 	if m.composerFramed() {
-		parts = append(parts, m.renderFramedComposer(dividerMode, draftLines, inputLine)...)
+		parts = append(parts, m.renderFramedComposer(dividerMode, cr)...)
 		parts = append(parts, renderFooterBar(statusLeft, keyHints, m.width))
 	} else {
-		parts = append(parts, renderComposerDivider(m.width, dividerMode))
-		parts = append(parts, draftLines...)
-		parts = append(parts,
-			truncateLine(m.promptGlyph()+inputLine, m.width),
-			renderFooterBar(statusLeft, keyHints, m.width),
-		)
+		div := renderComposerDivider(m.width, dividerMode)
+		if cr.HiddenAbove > 0 {
+			above := " " + fmt.Sprintf(i18n.T("▲ +%d 行"), cr.HiddenAbove) + " "
+			div = truncateLine(subtleStyle.Render(above)+div, m.width)
+		}
+		parts = append(parts, div)
+		for i, row := range cr.Rows {
+			prefix := "  "
+			if i == 0 {
+				prefix = m.promptGlyph()
+			}
+			parts = append(parts, truncateLine(prefix+row, m.width))
+		}
+		parts = append(parts, renderFooterBar(statusLeft, keyHints, m.width))
 	}
 	v := tea.NewView(fitFrame(parts, m.width, m.height))
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
-	if !m.panel.Open && !m.showShortcuts && !m.approvalActive() {
-		if c := m.input.Cursor(); c != nil {
-			inputRow := m.height - 2
-			offsetX := lipgloss.Width(m.promptGlyph())
-			if m.composerFramed() {
-				inputRow = m.height - 3
-				offsetX += 2 // "│ "
-			}
-			c.X = min(max(c.X+offsetX, 0), max(m.width-1, 0))
-			c.Y = min(max(c.Y+inputRow, 0), max(m.height-1, 0))
-			v.Cursor = c
+	if m.composer.Focused() && !m.panel.Open && !m.showShortcuts && !m.approvalActive() {
+		firstInputRow := m.height - 1 - len(cr.Rows)
+		offsetX := lipgloss.Width(m.promptGlyph())
+		if m.composerFramed() {
+			firstInputRow-- // bottom border
+			offsetX += 2    // "│ "
 		}
+		cx := min(max(offsetX+cr.CursorCol, 0), max(m.width-1, 0))
+		cy := min(max(firstInputRow+cr.CursorRow, 0), max(m.height-1, 0))
+		v.Cursor = tea.NewCursor(cx, cy)
 	}
 	return v
 }

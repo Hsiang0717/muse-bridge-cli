@@ -104,15 +104,15 @@ func TestMultilineAndQueue(t *testing.T) {
 	m := initialTUIModel(&session.GatewaySender{})
 	m.ready, m.width, m.height = true, 100, 40
 	m.layout()
-	m.input.SetValue("第一行")
+	m.composer.SetValue("第一行")
 	next, _ := m.Update(keyMsg("ctrl+j"))
 	m = next.(tuiModel)
-	if len(m.multiLines) != 1 || m.input.Value() != "" {
-		t.Fatalf("multiline commit failed: %v %q", m.multiLines, m.input.Value())
+	if m.expandedDraft() != "第一行\n" {
+		t.Fatalf("multiline commit failed: %q", m.expandedDraft())
 	}
 	// Busy: Enter queues after paste-burst confirm tick instead of dropping.
 	m.busy = true
-	m.input.SetValue("第二行")
+	m.composer.Insert("第二行")
 	next, cmd := m.Update(keyMsg("enter"))
 	m = next.(tuiModel)
 	if cmd == nil || !m.enterPending {
@@ -127,9 +127,8 @@ func TestMultilineAndQueue(t *testing.T) {
 	m.busy = false
 	next, _ = m.Update(keyMsg("esc"))
 	m = next.(tuiModel)
-	if len(m.queue) != 0 || m.input.Value() != "第二行" ||
-		len(m.multiLines) != 1 || m.multiLines[0] != "第一行" {
-		t.Fatalf("retract failed: queue=%v input=%q multi=%v", m.queue, m.input.Value(), m.multiLines)
+	if len(m.queue) != 0 || m.expandedDraft() != "第一行\n第二行" {
+		t.Fatalf("retract failed: queue=%v draft=%q", m.queue, m.expandedDraft())
 	}
 }
 
@@ -158,7 +157,7 @@ func TestHistorySearchMode(t *testing.T) {
 	}
 	next, _ = m.Update(keyMsg("enter"))
 	m = next.(tuiModel)
-	if m.histSearch || m.input.Value() != "git status" {
-		t.Fatalf("accept failed: search=%v input=%q", m.histSearch, m.input.Value())
+	if m.histSearch || m.expandedDraft() != "git status" {
+		t.Fatalf("accept failed: search=%v input=%q", m.histSearch, m.expandedDraft())
 	}
 }

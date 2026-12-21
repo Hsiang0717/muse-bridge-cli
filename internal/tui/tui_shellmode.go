@@ -33,12 +33,14 @@ func (m *tuiModel) promptGlyph() string {
 // text, history recall, editor draft) into bash mode, stripping
 // the !. Returns true when it converted.
 func (m *tuiModel) syncShellFromValue() bool {
-	v := m.input.Value()
-	if m.shellMode || len(m.multiLines) > 0 || !strings.HasPrefix(v, "!") {
+	if m.shellMode || m.composer.HasNewline() || m.composer.HasPaste() {
 		return false
 	}
-	m.input.SetValue(v[1:])
-	m.input.CursorEnd()
+	v := m.expandedDraft()
+	if !strings.HasPrefix(v, "!") {
+		return false
+	}
+	m.composer.SetValue(v[1:])
 	m.setShellMode(true)
 	return true
 }
@@ -46,8 +48,7 @@ func (m *tuiModel) syncShellFromValue() bool {
 // applyHistoryValue loads a history entry into the input,
 // entering bash mode for !commands and leaving it otherwise.
 func (m *tuiModel) applyHistoryValue(v string) {
-	m.input.SetValue(v)
-	m.input.CursorEnd()
+	m.composer.SetValue(v)
 	if !m.syncShellFromValue() && m.shellMode {
 		m.setShellMode(false)
 	}

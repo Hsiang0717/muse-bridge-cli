@@ -117,14 +117,14 @@ func TestFramedComposerAndFloatingSlashCardAcrossModes(t *testing.T) {
 		// Busy mode with multiline draft + attachments
 		m.shellMode = false
 		m.busy = true
-		m.multiLines = []string{"line 1", "line 2"}
+		m.composer.SetValue("line 1\nline 2")
 		m.pendingAttachments = []string{"a.go"}
 		m.layout()
 		assertLayout(t, "busy-draft", m, w, h)
 
 		// Slash menu with fuzzy query + category badges
 		m.busy = false
-		m.multiLines = nil
+		m.composer.Reset()
 		m.pendingAttachments = nil
 		m.layout()
 		mMenu := typeText(m, "/th")

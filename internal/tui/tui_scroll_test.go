@@ -220,8 +220,8 @@ func TestWheelOverMenuScrollsSelection(t *testing.T) {
 	// Clicking a menu item applies it.
 	m2, _ := m.Update(tea.MouseClickMsg{X: 5, Y: menuStart + 1, Button: tea.MouseLeft})
 	m = m2.(tuiModel)
-	if m.input.Value() != "/project " {
-		t.Fatalf("menu click apply failed: %q", m.input.Value())
+	if m.expandedDraft() != "/project " {
+		t.Fatalf("menu click apply failed: %q", m.expandedDraft())
 	}
 }
 
@@ -240,10 +240,10 @@ func TestScrollbarClickJumpAndInputClick(t *testing.T) {
 		t.Fatal("scrollbar bottom click did not go to bottom")
 	}
 	// Click input row focuses input (stays focused; hardware cursor in v2 needs no blink cmd).
-	m.input.Blur()
+	m.composer.Blur()
 	m2, _ = m.Update(tea.MouseClickMsg{X: 5, Y: m.height - 2, Button: tea.MouseLeft})
 	m = m2.(tuiModel)
-	if !m.input.Focused() {
+	if !m.composer.Focused() {
 		t.Fatal("input click did not focus input")
 	}
 	if m.View().Cursor == nil {

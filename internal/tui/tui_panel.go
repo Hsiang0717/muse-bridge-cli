@@ -53,12 +53,11 @@ func (m *tuiModel) openPanel(title string, lines []string, items []panelItem, pr
 // submenu has no items, say so in the footer instead of leaving
 // a dangling half-typed command with no explanation.
 func (m *tuiModel) openArgMenu(text, emptyNotice string) tea.Cmd {
-	m.input.SetValue(text)
-	m.input.CursorEnd()
+	m.composer.SetValue(text)
 	m.compDismissed = ""
 	cmd := m.refreshCompletion()
 	if !m.comp.Open {
-		m.input.Reset()
+		m.composer.Reset()
 		m.setNotice(emptyNotice)
 		m.layout()
 	}
@@ -173,8 +172,8 @@ func (m *tuiModel) activatePanelItem() tea.Cmd {
 		m.histIdx = len(m.history)
 		return m.slash(it.Action)
 	case it.Insert != "":
-		m.input.SetValue(it.Insert)
-		m.input.CursorEnd()
+		m.composer.SetValue(it.Insert)
+		m.layout()
 		return m.refreshCompletion()
 	default:
 		return nil
@@ -212,8 +211,8 @@ func (m *tuiModel) handlePanelKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 				fill = it.Action
 			}
 			if fill != "" {
-				m.input.SetValue(fill)
-				m.input.CursorEnd()
+				m.composer.SetValue(fill)
+				m.layout()
 				return true, m.refreshCompletion()
 			}
 		}

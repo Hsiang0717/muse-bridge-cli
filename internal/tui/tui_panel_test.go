@@ -95,8 +95,8 @@ func TestPanelScrollAndFilter(t *testing.T) {
 		t.Fatalf("history filter: %+v", got)
 	}
 	m = pressKey(m, tea.KeyEnter)
-	if m.panel.Open || m.input.Value() != "beta task" {
-		t.Fatalf("history enter fill: panel=%v input=%q", m.panel.Open, m.input.Value())
+	if m.panel.Open || m.expandedDraft() != "beta task" {
+		t.Fatalf("history enter fill: panel=%v input=%q", m.panel.Open, m.expandedDraft())
 	}
 }
 

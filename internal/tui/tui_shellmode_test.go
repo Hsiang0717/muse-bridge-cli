@@ -30,14 +30,14 @@ func TestShellModeEnterExit(t *testing.T) {
 	}
 	// ! on empty input enters bash mode, glyph switches, ! not in value.
 	m, _ = sendKey(m, keyMsg("!"))
-	if !m.shellMode || m.input.Value() != "" {
-		t.Fatalf("! should enter shell mode empty: mode=%v value=%q", m.shellMode, m.input.Value())
+	if !m.shellMode || m.expandedDraft() != "" {
+		t.Fatalf("! should enter shell mode empty: mode=%v value=%q", m.shellMode, m.expandedDraft())
 	}
 	if stripANSI(m.promptGlyph()) != "! " {
 		t.Fatalf("glyph = %q", stripANSI(m.promptGlyph()))
 	}
-	if !strings.Contains(m.input.Placeholder, "本機指令") {
-		t.Fatalf("placeholder = %q", m.input.Placeholder)
+	if !strings.Contains(m.composer.placeholder, "本機指令") {
+		t.Fatalf("placeholder = %q", m.composer.placeholder)
 	}
 	if view := stripANSI(m.View().Content); !strings.Contains(view, "本機指令模式") ||
 		!strings.Contains(view, "! 輸入本機指令") {
@@ -53,12 +53,12 @@ func TestShellModeEnterExit(t *testing.T) {
 	for _, r := range "git status" {
 		m, _ = sendKey(m, keyMsg(string(r)))
 	}
-	if m.input.Value() != "git status" {
-		t.Fatalf("command value = %q", m.input.Value())
+	if m.expandedDraft() != "git status" {
+		t.Fatalf("command value = %q", m.expandedDraft())
 	}
 	m, _ = sendKey(m, keyMsg("esc"))
-	if m.shellMode || m.input.Value() != "git status" {
-		t.Fatalf("esc should exit keeping draft: mode=%v value=%q", m.shellMode, m.input.Value())
+	if m.shellMode || m.expandedDraft() != "git status" {
+		t.Fatalf("esc should exit keeping draft: mode=%v value=%q", m.shellMode, m.expandedDraft())
 	}
 }
 
@@ -74,8 +74,8 @@ func TestShellModeExecuteReturnsToNormal(t *testing.T) {
 	}
 	mm, cmd := m.Update(cmd())
 	m = mm.(tuiModel)
-	if m.shellMode || m.input.Value() != "" {
-		t.Fatalf("after execute: mode=%v value=%q", m.shellMode, m.input.Value())
+	if m.shellMode || m.expandedDraft() != "" {
+		t.Fatalf("after execute: mode=%v value=%q", m.shellMode, m.expandedDraft())
 	}
 	if cmd == nil {
 		t.Fatal("enter should return shell command")
@@ -90,8 +90,8 @@ func TestShellModeExecuteReturnsToNormal(t *testing.T) {
 	}
 	// History recall re-enters bash mode without the ! in value.
 	m, _ = sendKey(m, tea.KeyPressMsg{Code: tea.KeyUp})
-	if !m.shellMode || m.input.Value() != "echo hi" {
-		t.Fatalf("recall: mode=%v value=%q", m.shellMode, m.input.Value())
+	if !m.shellMode || m.expandedDraft() != "echo hi" {
+		t.Fatalf("recall: mode=%v value=%q", m.shellMode, m.expandedDraft())
 	}
 }
 
@@ -99,19 +99,19 @@ func TestShellModePasteAndLiteralBang(t *testing.T) {
 	m := shellTestModel()
 	// Pasting !cmd converts to bash mode.
 	m, _ = sendKey(m, tea.PasteMsg{Content: "!ls -la"})
-	if !m.shellMode || m.input.Value() != "ls -la" {
-		t.Fatalf("paste: mode=%v value=%q", m.shellMode, m.input.Value())
+	if !m.shellMode || m.expandedDraft() != "ls -la" {
+		t.Fatalf("paste: mode=%v value=%q", m.shellMode, m.expandedDraft())
 	}
 	// ! inside a command stays literal.
 	m, _ = sendKey(m, keyMsg("!"))
-	if !strings.HasSuffix(m.input.Value(), "!") {
-		t.Fatalf("literal ! lost: %q", m.input.Value())
+	if !strings.HasSuffix(m.expandedDraft(), "!") {
+		t.Fatalf("literal ! lost: %q", m.expandedDraft())
 	}
 	// ! in normal non-empty chat text stays literal.
 	m2 := shellTestModel()
-	m2.input.SetValue("hello")
+	m2.composer.SetValue("hello")
 	m2, _ = sendKey(m2, keyMsg("!"))
-	if m2.shellMode || m2.input.Value() != "hello!" {
-		t.Fatalf("chat !: mode=%v value=%q", m2.shellMode, m2.input.Value())
+	if m2.shellMode || m2.expandedDraft() != "hello!" {
+		t.Fatalf("chat !: mode=%v value=%q", m2.shellMode, m2.expandedDraft())
 	}
 }

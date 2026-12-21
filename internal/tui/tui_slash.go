@@ -168,9 +168,10 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 		}
 		return m.invokeSkill(sk, strings.Join(parts[2:], " "))
 	case "/restart":
+		parts := strings.Split(m.expandedDraft(), "\n")
 		st := config.RestartState{
-			Input:        config.RestartDraftInput(m.input.Value()),
-			MultiLines:   append([]string(nil), m.multiLines...),
+			Input:        config.RestartDraftInput(parts[len(parts)-1]),
+			MultiLines:   parts[:len(parts)-1],
 			Project:      config.CurrentProject(),
 			SessionID:    m.sess.ID,
 			SessionTitle: m.sess.Title,
@@ -207,8 +208,8 @@ func (m *tuiModel) slashHelp() {
 
 func (m *tuiModel) slashSearch(parts []string) {
 	if len(parts) < 2 {
-		m.input.SetValue("/search ")
-		m.input.CursorEnd()
+		m.composer.SetValue("/search ")
+		m.layout()
 		m.setNotice(i18n.T("輸入關鍵字後 Enter 搜尋目前畫面"))
 		return
 	}
@@ -355,8 +356,8 @@ func (m *tuiModel) sessionSlash(parts []string) tea.Cmd {
 	if parts[1] == "new" {
 		name := strings.Join(parts[2:], " ")
 		if name == "" {
-			m.input.SetValue("/session new ")
-			m.input.CursorEnd()
+			m.composer.SetValue("/session new ")
+			m.layout()
 			m.setNotice(i18n.T("輸入 sub-agent 名稱後 Enter 建立"))
 			m.refresh()
 			return nil
