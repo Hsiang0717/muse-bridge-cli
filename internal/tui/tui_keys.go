@@ -41,6 +41,9 @@ func (m tuiModel) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if handled, cmd := m.handleOptionPromptKey(msg); handled {
 		return m, cmd
 	}
+	if handled, cmd := m.handlePaste(msg); handled {
+		return m, cmd
+	}
 	if handled, cmd := m.handleGlobalComposeShortcut(msg); handled {
 		return m, cmd
 	}
@@ -58,6 +61,30 @@ func (m tuiModel) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(cmd, c)
 	}
 	return m, cmd
+}
+
+// handlePaste keeps multi-line bracketed paste in the composer as
+// multiLines instead of letting each newline act as Enter/submit.
+func (m *tuiModel) handlePaste(msg tea.KeyMsg) (bool, tea.Cmd) {
+	if !msg.Paste {
+		return false, nil
+	}
+	text := strings.ReplaceAll(string(msg.Runes), "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	if !strings.Contains(text, "\n") {
+		return false, nil // single-line paste: normal textinput path
+	}
+	parts := strings.Split(text, "\n")
+	parts[0] = m.input.Value() + parts[0]
+	m.multiLines = append(m.multiLines, parts[:len(parts)-1]...)
+	m.input.SetValue(parts[len(parts)-1])
+	m.input.CursorEnd()
+	m.comp = completionState{}
+	m.syncShellFromValue()
+	m.layout()
+	m.notice = fmt.Sprintf(i18n.T("多行輸入中（%d 行，Enter 送出）"), len(m.multiLines))
+	m.noticeTicks = 6
+	return true, nil
 }
 
 func (m *tuiModel) handleApprovalKey(msg tea.KeyMsg) (bool, tea.Cmd) {
@@ -263,7 +290,7 @@ func (m *tuiModel) handleGlobalComposeShortcut(msg tea.KeyMsg) (bool, tea.Cmd) {
 		m.input.SetValue("/")
 		m.input.CursorEnd()
 		return true, m.refreshCompletion()
-	case "ctrl+j", "alt+enter":
+	case "ctrl+j", "alt+enter", "shift+enter":
 		// Multiline compose: commit current line, keep typing.
 		m.multiLines = append(m.multiLines, m.input.Value())
 		m.input.Reset()

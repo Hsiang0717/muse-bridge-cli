@@ -128,3 +128,16 @@ func TestSubstateResetHelpersClearAllSessionFields(t *testing.T) {
 		t.Fatalf("resetOptions left stale state: %+v", optSt)
 	}
 }
+
+func TestMultiLinePasteStaysInComposer(t *testing.T) {
+	m := testModel(t)
+	m.input.SetValue("prefix ")
+	m2, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("line1\r\nline2\nline3"), Paste: true})
+	got := m2.(tuiModel)
+	if len(got.multiLines) != 2 || got.multiLines[0] != "prefix line1" || got.multiLines[1] != "line2" {
+		t.Fatalf("multiLines = %q", got.multiLines)
+	}
+	if got.input.Value() != "line3" {
+		t.Fatalf("input = %q, want line3", got.input.Value())
+	}
+}

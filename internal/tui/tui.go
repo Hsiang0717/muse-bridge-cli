@@ -117,7 +117,7 @@ func (m tuiModel) Init() tea.Cmd {
 	if m.restoreSession != nil {
 		sessCmd = switchSessionCmd(m.sender, *m.restoreSession)
 	}
-	return tea.Batch(textinput.Blink, fetchApprovalsCmd(m.sender), tickCmd(), startEventsCmd(m),
+	return tea.Batch(tea.EnableBracketedPaste, textinput.Blink, fetchApprovalsCmd(m.sender), tickCmd(), startEventsCmd(m),
 		sessCmd, hcStatusCmd(), jobsCmd())
 }
 
