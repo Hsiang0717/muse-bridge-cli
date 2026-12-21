@@ -92,6 +92,16 @@ func (s *GatewaySender) Reset(failed *protocol.Gateway) {
 	}
 }
 
+// Close closes the active gateway connection, if any.
+func (s *GatewaySender) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gw != nil {
+		s.gw.Close()
+		s.gw = nil
+	}
+}
+
 func (s *GatewaySender) Ensure() error {
 	_, _, err := s.Get()
 	return err

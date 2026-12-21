@@ -92,6 +92,7 @@ func cmdWizard(projectArg string) int {
 	}
 	fmt.Println(i18n.T("開啟聊天介面…（/project 切換專案，Ctrl+C 離開，離開後背景 file MCP daemon 繼續執行）"))
 	sender := &session.GatewaySender{}
+	defer sender.Close()
 	if err := sender.Ensure(); err != nil {
 		fmt.Println(i18n.T("連線失敗:"), err)
 		pauseIfInteractive()
@@ -99,6 +100,8 @@ func cmdWizard(projectArg string) int {
 	}
 	if err := tui.Run(sender); err != nil {
 		if errors.Is(err, tui.ErrRestartRequested) {
+			// Release live gateway connection before replacing/supervising.
+			sender.Close()
 			return config.ReexecMuse(mcp.CurrentExePath(), nil)
 		}
 		fmt.Println("error:", err)
