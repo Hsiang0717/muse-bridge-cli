@@ -320,6 +320,27 @@ func usage() {
 聊天介面裡 /project 列出專案，/project <路徑|名稱> 切換專案。`))
 }
 
+func resolveProbeSession(sessionArg string) (*protocol.Gateway, string, string, error) {
+	s := &session.GatewaySender{}
+	sid := sessionArg
+	title := ""
+	switch sessionArg {
+	case "":
+		sess, err := s.ResolveProjectSession()
+		if err != nil {
+			return nil, "", "", err
+		}
+		sid, title = sess.ID, sess.Title
+	case "main":
+		sid = ""
+	}
+	gw, _, err := s.Get()
+	if err != nil {
+		return nil, "", "", err
+	}
+	return gw, sid, title, nil
+}
+
 func main() {
 	args := os.Args[1:]
 	if len(args) == 0 {
@@ -354,9 +375,9 @@ func main() {
 	case "skills":
 		os.Exit(tui.CmdSkills(args[1:]))
 	case "probe-subscribe":
-		os.Exit(session.CmdProbeSubscribe(args[1:]))
+		os.Exit(protocol.CmdProbeSubscribe(args[1:], resolveProbeSession))
 	case "probe-history":
-		os.Exit(session.CmdProbeHistory(args[1:]))
+		os.Exit(protocol.CmdProbeHistory(args[1:], resolveProbeSession))
 	case "help", "-h", "--help":
 		usage()
 	default:

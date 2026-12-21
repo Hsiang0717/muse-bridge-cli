@@ -27,10 +27,17 @@ internal/i18n ➔ internal/config ➔ internal/protocol ➔ internal/session ➔
 | `internal/config/isolation.go` | 工具層 `project` 白名單解析與 git worktree 雙向驗證（`IsGitWorktreeOfAny`） |
 | `internal/config/restart.go` | TUI `/restart` 草稿與 session 狀態原子保存與就地重啟 |
 
-### 上游協定層（`internal/protocol`）
+### 上游協定層 / Anti-Corruption Layer（`internal/protocol`）
 | 檔案 | 職責 |
 |---|---|
-| `internal/protocol/endpoints.go` | 官方逆向 Web/Gateway 端點常數、路由總表（`Routes`）、`chat.subscribe` 事件解析與通用 JSON 欄位取值器 |
+| `internal/protocol/endpoints.go` | 官方逆向 Web/Gateway 端點常數、路由總表（`routes`）、`chat.subscribe` 事件解析與通用 JSON 欄位取值器 |
+| `internal/protocol/wire_markers.go` | 上游內嵌標記常數與正則（`[[hatch_widget:...]]`、`[Choices shown...]`）與萃取/偵測 helper |
+| `internal/protocol/wire_events.go` | `DeltaEvent`、`EventText`、`IsProactiveAssistantEvent`、`IsReplyEvent`、`PartialReplyText` 與型別化 RPC 入口（`FetchChatHistory`、`OpenChatStream`、`WriteFSChunk`） |
+| `internal/protocol/wire_history.go` | 歷史事件強型別解碼（`DisplayWidget`、`HistoryAttachment`、`PresentationImage`、`BrowserTaskDetail`、`PresentationCard`、`HistoryRecord`、`DecodeHistoryEvents`、`ExtractEventSource`） |
+| `internal/protocol/probe.go` / `probe_history.go` | 即時訂閱與歷史事件結構探針（上游改版診斷用，透過 `ProbeSessionResolver` 回呼與 `internal/session` 解耦） |
+| `internal/protocol/testdata/` | 真實上游歷史事件契約 fixtures（`history_messages.json`，涵蓋 `hatch-web`、數字 Android `client_app_id`、自引用背景推播、`payload.widgets`、附件與各類 `delta.presentation`） |
+| `internal/protocol/wire_contract_test.go` | 針對 `testdata/` fixtures 驗證強型別解碼與標記 helper 的契約測試 |
+| `internal/protocol/acl_guard_test.go` | AST 邊界守衛測試：掃描 `cmd/`、`internal/session`、`internal/mcp`、`internal/terminal`、`internal/tui` 非測試 Go 檔，禁止出現任何未隔離的上游 wire 字面值 |
 | `internal/protocol/auth.go` / `login.go` | Chrome TLS 指紋 HTTP client、cookie 讀寫、瀏覽器登入流程 |
 | `internal/protocol/ws.go` / `noise.go` / `proto.go` / `gateway.go` | WebSocket、Noise XX 加密通道、frame 序列化與多工串流 RPC |
 | `internal/protocol/approvals.go` | 核准請求解析與決定（`Approval`、`ParseApprovals`） |
@@ -39,12 +46,11 @@ internal/i18n ➔ internal/config ➔ internal/protocol ➔ internal/session ➔
 | 檔案 | 職責 |
 |---|---|
 | `internal/session/sender.go` | `GatewaySender`：長連線管理、單次重連、過期 session（404）自癒、`AGENTS.md` 首次注入與歷史讀取 |
-| `internal/session/sessions.go` / `session_recovery.go` / `chat.go` | Session 模型、歷史事件轉 `SyncMessage`、404 失效重建、串流 delta 收集與中斷 |
-| `internal/session/attachments.go` / `presentation.go` | 圖片／附件上傳與下載、`delta.presentation`（檔案與 `browser_task` 卡片）純解析器 |
+| `internal/session/sessions.go` / `session_recovery.go` / `chat.go` | Session 模型、消費 `protocol.DecodeHistoryEvents` 轉 `SyncMessage`、404 失效重建、串流 delta 收集與中斷 |
+| `internal/session/attachments.go` / `presentation.go` | 圖片／附件上傳與下載、消費 `protocol.PresentationCard`／`BrowserTaskDetail` 做本地化與淨化渲染 |
 | `internal/session/agents.go` / `skills.go` / `notify_identity.go` | `AGENTS.md` 常駐指令掃描/指紋、Agent Skills (`SKILL.md`) 與非預設 session 通知身份注入 |
 | `internal/session/hc_sent.go` / `herdr.go` / `hc_status.go` | `muse-hc-sent.jsonl` 來源指紋、OSC 7501 狀態轉發、`<hc from="...">` 歸因與 `hc ls` 探測 |
-| `internal/session/sanitize.go` | 中央顯示淨化管線（`SanitizeDisplay`、`SanitizeDisplayText`、widget 解析） |
-| `internal/session/probe.go` / `probe_history.go` | 即時訂閱與歷史事件結構探針（上游改版診斷用） |
+| `internal/session/sanitize.go` | 中央顯示淨化管線（`SanitizeDisplay`、`SanitizeDisplayText`，消費 `internal/protocol/wire_markers.go`） |
 
 ### File MCP Server、長任務與 Daemon（`internal/mcp`）
 | 檔案 | 職責 |

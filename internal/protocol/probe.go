@@ -1,4 +1,4 @@
-package session
+package protocol
 
 // Temporary diagnostic: open chat.subscribe and print raw ndjson
 // records, to verify whether side (project) sessions push live
@@ -16,7 +16,11 @@ import (
 	"time"
 )
 
-func CmdProbeSubscribe(args []string) int {
+// ProbeSessionResolver resolves the gateway and target session for probe
+// commands, keeping internal/protocol decoupled from internal/session.
+type ProbeSessionResolver func(sessionArg string) (gw *Gateway, sessionID, title string, err error)
+
+func CmdProbeSubscribe(args []string, resolve ProbeSessionResolver) int {
 	seconds := 60
 	withSessionID := false
 	for i := 0; i < len(args); i++ {
@@ -37,29 +41,21 @@ func CmdProbeSubscribe(args []string) int {
 		}
 	}
 
-	s := &GatewaySender{}
-	sess, err := s.ResolveProjectSession()
+	gw, sessionID, title, err := resolve("")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error: resolve project session:", err)
 		return 1
 	}
-	fmt.Printf("project session: %s (id %s…)\n", sess.Title, sess.ID[:min(8, len(sess.ID))])
+	fmt.Printf("project session: %s (id %s…)\n", title, sessionID[:min(8, len(sessionID))])
 
-	gw, _, err := s.Get()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "error: gateway:", err)
-		return 1
-	}
-	params := map[string]any{
-		"capabilities": []any{"chat_cancel", "delta_stream"},
-	}
+	subID := ""
 	if withSessionID {
-		params["session_id"] = sess.ID
+		subID = sessionID
 		fmt.Println("subscribe params: capabilities + session_id")
 	} else {
 		fmt.Println("subscribe params: capabilities only")
 	}
-	ch, err := gw.OpenStream("chat.subscribe", params)
+	ch, err := gw.OpenChatSubscribeSession(subID)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error: open subscribe:", err)
 		return 1

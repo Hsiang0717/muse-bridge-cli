@@ -22,65 +22,51 @@ package session
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"muse/internal/i18n"
 	"muse/internal/protocol"
 )
 
-var presentationLinkRe = regexp.MustCompile(`\[([^\]]*)\]\(([^)\s]+)\)`)
-
 // PresentationFallbackLines returns display lines for one
 // non-image delta.presentation event, or nil when the event is
 // not a presentation, is an image, or is a tombstone.
 func PresentationFallbackLines(e map[string]any) []string {
-	if e["event_name"] != "delta.presentation" {
+	return RenderPresentationCard(protocol.ParsePresentationCard(e))
+}
+
+// RenderPresentationCard formats a decoded non-image presentation card
+// into localized, sanitized transcript lines.
+func RenderPresentationCard(card *protocol.PresentationCard) []string {
+	if card == nil {
 		return nil
 	}
-	p := protocol.EventPayload(e)
-	kind := protocol.StrField(p, "kind")
-	if kind == "image" {
-		return nil
-	}
-	if strings.Contains(protocol.EventMessageID(e), "tombstone") ||
-		strings.Contains(protocol.StrField(p, "id"), "tombstone") {
-		return nil
-	}
-	title := SanitizeDisplayText(protocol.StrField(p, "display_text"))
-	fallback := strings.TrimSpace(protocol.StrField(p, "fallback_text"))
-	link := ""
-	if m := presentationLinkRe.FindStringSubmatch(fallback); m != nil {
-		link = m[2]
-		if title == "" {
-			title = SanitizeDisplayText(m[1])
-		}
-	}
+	title := SanitizeDisplayText(card.Title)
+	fallback := card.Fallback
+	link := card.Link
 	label := i18n.T("卡片")
-	switch kind {
-	case "file":
+	switch card.Kind {
+	case protocol.PresentationKindFile:
 		label = i18n.T("檔案")
-	case "browser_task":
+	case protocol.PresentationKindBrowserTask:
 		label = i18n.T("瀏覽器任務")
 	case "":
 		// Unknown shape: still show whatever text exists.
 	default:
-		label = i18n.T("卡片:") + SanitizeDisplayText(kind)
+		label = i18n.T("卡片:") + SanitizeDisplayText(card.Kind)
 	}
 	if title == "" {
 		title = SanitizeDisplayText(FirstLine(fallback))
 	}
-	if title == "" && kind == "browser_task" {
-		if data, ok := p["data"].(map[string]any); ok {
-			title = SanitizeDisplayText(protocol.FirstStringField(data, "title", "activity_title"))
-		}
+	if title == "" && card.BrowserTask != nil {
+		title = SanitizeDisplayText(card.BrowserTask.Title)
 	}
 	if title == "" && link == "" {
 		return []string{"[" + label + i18n.T("，請在 App 查看]")}
 	}
 	lines := []string{"[" + label + "] " + title}
-	if kind == "browser_task" {
-		lines = append(lines, browserTaskDetailLines(p)...)
+	if card.Kind == protocol.PresentationKindBrowserTask {
+		lines = append(lines, browserTaskDetailLines(card.BrowserTask)...)
 	}
 	if link != "" {
 		lines = append(lines, "  "+SanitizeDisplayText(link))
@@ -95,68 +81,57 @@ func PresentationFallbackLines(e map[string]any) []string {
 }
 
 // browserTaskDetailLines renders the verified browser_task
-// payload.data fields as indented detail lines: localized status
+// detail fields as indented detail lines: localized status
 // and step count, current site, page URL, and screenshot size.
-// Missing fields simply omit their segment; a payload without
-// data yields no lines (the title line still renders).
-func browserTaskDetailLines(p map[string]any) []string {
-	data, ok := p["data"].(map[string]any)
-	if !ok {
+// Missing fields simply omit their segment; a nil detail
+// yields no lines (the title line still renders).
+func browserTaskDetailLines(bt *protocol.BrowserTaskDetail) []string {
+	if bt == nil {
 		return nil
 	}
 	var lines []string
 	var head []string
-	if s := SanitizeDisplayText(protocol.FirstStringField(data, "display_status", "status")); s != "" {
+	if s := SanitizeDisplayText(bt.DisplayStatus); s != "" {
 		head = append(head, s)
 	}
-	if n, ok := data["step_count"].(float64); ok && n > 0 {
-		head = append(head, fmt.Sprintf(i18n.T("%d 步"), int(n)))
+	if bt.StepCount > 0 {
+		head = append(head, fmt.Sprintf(i18n.T("%d 步"), bt.StepCount))
 	}
-	if node := SanitizeDisplayText(protocol.StrField(data, "node_name")); node != "" {
+	if node := SanitizeDisplayText(bt.NodeName); node != "" {
 		head = append(head, node)
 	}
 	if len(head) > 0 {
 		lines = append(lines, "  "+strings.Join(head, " · "))
 	}
-	site, _ := data["current_site"].(map[string]any)
-	if site != nil {
-		domain := SanitizeDisplayText(protocol.StrField(site, "domain"))
-		pageTitle := strings.Join(strings.Fields(SanitizeDisplayText(protocol.StrField(site, "page_title"))), " ")
-		if r := []rune(pageTitle); len(r) > 60 {
-			pageTitle = string(r[:60]) + "…"
-		}
-		switch {
-		case domain != "" && pageTitle != "":
-			lines = append(lines, "  "+domain+" — "+pageTitle)
-		case domain != "":
-			lines = append(lines, "  "+domain)
-		case pageTitle != "":
-			lines = append(lines, "  "+pageTitle)
-		}
+	domain := SanitizeDisplayText(bt.SiteDomain)
+	pageTitle := strings.Join(strings.Fields(SanitizeDisplayText(bt.SitePageTitle)), " ")
+	if r := []rune(pageTitle); len(r) > 60 {
+		pageTitle = string(r[:60]) + "…"
 	}
-	url := ""
-	if tab, ok := data["latest_tab"].(map[string]any); ok {
-		url = protocol.StrField(tab, "url")
+	switch {
+	case domain != "" && pageTitle != "":
+		lines = append(lines, "  "+domain+" — "+pageTitle)
+	case domain != "":
+		lines = append(lines, "  "+domain)
+	case pageTitle != "":
+		lines = append(lines, "  "+pageTitle)
 	}
-	if url == "" && site != nil {
-		url = protocol.StrField(site, "url")
+	url := bt.TabURL
+	if url == "" {
+		url = bt.SiteURL
 	}
 	if url = SanitizeDisplayText(url); url != "" {
 		lines = append(lines, "  "+url)
 	}
-	if shot, ok := data["latest_screenshot"].(map[string]any); ok {
-		var meta []string
-		w, wok := shot["width"].(float64)
-		h, hok := shot["height"].(float64)
-		if wok && hok && w > 0 && h > 0 {
-			meta = append(meta, fmt.Sprintf("%dx%d", int(w), int(h)))
-		}
-		if n, ok := shot["bytes"].(float64); ok && n > 0 {
-			meta = append(meta, HumanBytes(int64(n)))
-		}
-		if len(meta) > 0 {
-			lines = append(lines, i18n.T("  截圖 ")+strings.Join(meta, ", "))
-		}
+	var meta []string
+	if bt.ScreenshotWidth > 0 && bt.ScreenshotHeight > 0 {
+		meta = append(meta, fmt.Sprintf("%dx%d", bt.ScreenshotWidth, bt.ScreenshotHeight))
+	}
+	if bt.ScreenshotBytes > 0 {
+		meta = append(meta, HumanBytes(bt.ScreenshotBytes))
+	}
+	if len(meta) > 0 {
+		lines = append(lines, i18n.T("  截圖 ")+strings.Join(meta, ", "))
 	}
 	return lines
 }

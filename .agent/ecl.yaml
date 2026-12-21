@@ -19,10 +19,10 @@ clusters:
       - node: internal/session/hc_sent.go#L137-153
         symbol: HCSentSender
         effect: Matches synced user message fingerprints against muse-hc-sent.jsonl (7-day window) to recover viaHC and <hc from="..."> sender identity.
-      - node: internal/session/sanitize.go#L158-165
+      - node: internal/session/sanitize.go#L117-124
         symbol: SanitizeDisplay
         effect: Central sanitizer stripping <agents-md>, <muse-session-identity>, <hc>, [hc-target], [[hatch_widget:...]], [Choices shown...], and <<<MUSE-*>>> markers across all surfaces.
-      - node: internal/session/sanitize.go#L290-295
+      - node: internal/session/sanitize.go#L244-249
         symbol: SanitizeStreamingText
         effect: Applies holdBackPartialMarker before SanitizeDisplayText so truncated marker prefixes never flash raw during streaming deltas.
       - node: internal/session/hc_sent.go#L31-45
@@ -38,7 +38,7 @@ clusters:
       - "session.RecordHCSent MUST execute before s.Send in internal/terminal/terminal.go:RunTerminal so concurrent TUI history sync finds the fingerprint on disk."
       - "HCSentSender and NormalizeForDedupe share ContentFingerprint('user', text) in internal/session/hc_sent.go; changing marker stripping in internal/session/sanitize.go or normalization in hc_sent.go silently breaks cross-process hc attribution and echo deduplication."
       - "RunTerminal MUST write <<<MUSE-REPLY-BEGIN>>>..<<<MUSE-REPLY-END>>> and <<<MUSE-READY>>> in one mutex-locked write with session.SanitizeDisplayText(reply) so async <<<MUSE-RECEIVED #N>>> acks or internal markers never corrupt Herdr framing."
-      - "Every new internal marker stripped by SanitizeDisplay MUST also be added to markerPrefixes (for streaming hold-back) and ContainsInternalMarker (for leak tests)."
+      - "Every new internal marker stripped by SanitizeDisplay MUST also be added to markerPrefixes (for streaming hold-back) and ContainsInternalMarker (for leak tests); upstream markers live in internal/protocol/wire_markers.go."
 
   - cluster_id: flow_tui_layout_and_mouse_geometry
     summary: >
@@ -146,7 +146,7 @@ clusters:
         symbol: noteSyncMessageForOptions
         effect: Activates/expires interactive optionPrompt from synced payload.widgets even when consumeEcho suppresses re-rendering the reply text.
     rules:
-      - "All reverse-engineered gateway URLs, route tables, and chat.subscribe wire event parsing MUST stay isolated in internal/protocol/endpoints.go."
+      - "All reverse-engineered gateway URLs, route tables, RPC route names, wire markers, and raw map[string]any event/history decoding MUST stay isolated inside internal/protocol/ (enforced by internal/protocol/acl_guard_test.go and contract fixtures in internal/protocol/testdata/)."
       - "Global chat.subscribe never pushes task.status/agent.status for side sessions; scopedSubscribeSource.setSession MUST be updated on every session init/switch and remain idle for main chat (empty sessionID)."
       - "In internal/tui/tui.go:renderSync, m.noteSyncMessageForOptions(msg) MUST execute before replacePartial/consumeEcho early-continues, because live streaming replies carry no widget payload."
       - "consumeSubscribe MUST enforce streamIdleTimeout and loop() MUST emit eventWakeMsg{reconnected: true} on reconnect so silent half-open drops never miss messages."

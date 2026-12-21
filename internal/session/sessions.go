@@ -208,92 +208,53 @@ type SyncMessage struct {
 }
 
 func EventSource(e map[string]any) string {
-	p := protocol.EventPayload(e)
-	// Prefer metadata.client_app_id (verified live gateway field,
-	// e.g. "hatch-web") so an internal source like "runtime" never
-	// shadows the real client origin.
-	for _, src := range []map[string]any{p, e} {
-		if md, ok := src["metadata"].(map[string]any); ok {
-			if v := protocol.StrField(md, "client_app_id"); v != "" {
-				return v
-			}
-		}
-		if v := protocol.StrField(src, "client_app_id"); v != "" {
-			return v
-		}
-	}
-	for _, src := range []map[string]any{p, e} {
-		for _, k := range []string{"source", "origin", "channel", "device", "surface", "client"} {
-			if v := protocol.StrField(src, k); v != "" {
-				return v
-			}
-		}
-		if md, ok := src["metadata"].(map[string]any); ok {
-			for _, k := range []string{"source", "origin", "channel", "device", "surface", "client"} {
-				if v := protocol.StrField(md, k); v != "" {
-					return v
-				}
-			}
-		}
-	}
-	// Proactive background pushes are self-referential.
-	target := protocol.StrField(e, "reply_to_message_id")
-	if target == "" {
-		target = protocol.StrField(p, "reply_to_message_id")
-	}
-	if target != "" && target == protocol.EventMessageID(e) {
-		return "背景"
-	}
-	return ""
+	return protocol.ExtractEventSource(e)
 }
 
 // SyncMessages extracts displayable user/assistant messages from
 // history events, oldest first.
 func SyncMessages(events []map[string]any) []SyncMessage {
-	var out []SyncMessage
-	for _, e := range events {
-		name, _ := e["event_name"].(string)
-		var role string
-		switch name {
-		case "message.user":
-			role = "user"
-		case "message.assistant":
-			role = "assistant"
-			if status, _ := protocol.EventPayload(e)["status"].(string); status == "" &&
-				EventSource(e) != "背景" {
+	records := protocol.DecodeHistoryEvents(events)
+	out := make([]SyncMessage, 0, len(records))
+	for _, r := range records {
+		switch r.Kind {
+		case protocol.HistoryKindUser:
+			if strings.TrimSpace(r.Text) == "" && len(r.Attachments) == 0 {
+				continue
+			}
+			out = append(out, SyncMessage{
+				Seq: r.Seq, ID: r.ID, Role: "user",
+				Source: r.Source, Text: r.Text,
+				Widgets: r.Widgets, Attachments: r.Attachments,
+			})
+		case protocol.HistoryKindAssistant:
+			if r.Status == "" && r.Source != protocol.ProactiveSourceHint {
 				continue // still being written; a later sync gets it whole
 			}
-		case "delta.presentation":
+			if strings.TrimSpace(r.Text) == "" && len(r.Attachments) == 0 {
+				continue
+			}
+			out = append(out, SyncMessage{
+				Seq: r.Seq, ID: r.ID, Role: "assistant",
+				Source: r.Source, Text: r.Text,
+				Widgets: r.Widgets, Attachments: r.Attachments,
+			})
+		case protocol.HistoryKindPresentation:
 			// Presentation events carry no text body (display_text
 			// is just the label): images render as half-block art,
 			// every other kind gets a title+link fallback so no
 			// card is silently dropped (tombstones render nil).
-			images := ParsePresentationImages(e)
-			lines := PresentationFallbackLines(e)
-			if len(images) == 0 && len(lines) == 0 {
+			lines := RenderPresentationCard(r.Card)
+			if len(r.Images) == 0 && len(lines) == 0 {
 				continue
 			}
 			out = append(out, SyncMessage{
-				Seq: protocol.EventSeq(e), ID: protocol.EventMessageID(e), Role: "assistant",
-				Source: EventSource(e), Images: images,
+				Seq: r.Seq, ID: r.ID, Role: "assistant",
+				Source: r.Source, Images: r.Images,
 				PresentationLines: lines,
 			})
-			continue
-		default:
-			continue
 		}
-		text := EventText(e)
-		atts := ParseHistoryAttachments(e)
-		if strings.TrimSpace(text) == "" && len(atts) == 0 {
-			continue
-		}
-		out = append(out, SyncMessage{
-			Seq: protocol.EventSeq(e), ID: protocol.EventMessageID(e), Role: role,
-			Source: EventSource(e), Text: text,
-			Widgets: ParseEventWidgets(e), Attachments: atts,
-		})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
 	return out
 }
 

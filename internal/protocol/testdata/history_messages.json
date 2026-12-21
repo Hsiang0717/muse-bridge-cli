@@ -1,0 +1,196 @@
+[
+  {
+    "seq": 1001,
+    "event_name": "message.user",
+    "source": "runtime",
+    "payload": {
+      "message_id": "u-web-1",
+      "display_text": "hello from web",
+      "content": "hello from web",
+      "metadata": {
+        "client_app_id": "hatch-web"
+      }
+    }
+  },
+  {
+    "seq": 1002,
+    "event_name": "message.user",
+    "payload": {
+      "message_id": "u-android-1",
+      "display_text": "hello from android",
+      "metadata": {
+        "client_app_id": "4331325740476680"
+      }
+    }
+  },
+  {
+    "seq": 1003,
+    "event_name": "message.user",
+    "source": "runtime",
+    "payload": {
+      "message_id": "u-runtime-1",
+      "display_text": "runtime message"
+    }
+  },
+  {
+    "seq": 1004,
+    "event_name": "message.assistant",
+    "reply_to_message_id": "a-proactive-1",
+    "payload": {
+      "message_id": "a-proactive-1",
+      "display_text": "背景通知"
+    }
+  },
+  {
+    "seq": 1005,
+    "event_name": "message.assistant",
+    "reply_to_message_id": "u-web-1",
+    "payload": {
+      "message_id": "a-reply-1",
+      "status": "completed",
+      "display_text": "要部署嗎？\n\n[[hatch_widget:widget-opt-1]]",
+      "widgets": [
+        {
+          "kind": "option",
+          "widget_id": "widget-opt-1",
+          "data": {
+            "options": ["部署", "先不要"],
+            "button_style": "dotted_lines"
+          },
+          "fallback_text": "- 部署\n- 先不要",
+          "state": {
+            "version": 1,
+            "data": {
+              "selectedText": "部署"
+            }
+          }
+        },
+        {
+          "kind": "card",
+          "widget_id": "widget-card-1",
+          "fallback_text": "摘要卡片"
+        }
+      ]
+    }
+  },
+  {
+    "seq": 1006,
+    "event_name": "message.user",
+    "payload": {
+      "message_id": "u-att-1",
+      "display_text": "看附件",
+      "metadata": {
+        "attachments": [
+          {
+            "bytes_len": 2048,
+            "caption": "截圖說明",
+            "filename": "shot.png",
+            "height": 600,
+            "kind": "image",
+            "mime_type": "image/png",
+            "path": "sandbox://workspace/shot.png",
+            "sha256": "abc",
+            "transcription": "",
+            "width": 800
+          },
+          {
+            "bytes_len": 512,
+            "filename": "voice.m4a",
+            "kind": "audio",
+            "mime_type": "audio/mp4",
+            "transcription": "明天早上八點半看盤前簡報"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "seq": 4991,
+    "event_name": "delta.presentation",
+    "payload": {
+      "kind": "image",
+      "id": "widget-6a765fb3-e0a3-52a5-aa92-c5cb0427c6b4",
+      "message_id": "01a29317-7d1f-7c57-a83e-d27b7cd3e047",
+      "display_text": "Small Magic 圖示",
+      "image_path": "workspace/ts-spaces/small-magic/icon.webp",
+      "data": {
+        "fallback_text": "![Small Magic 圖示](sandbox://workspace/ts-spaces/small-magic/icon.webp)\n",
+        "images": [
+          {
+            "byte_len": 6606,
+            "label": "Small Magic 圖示",
+            "mime": "image/webp",
+            "missing": false,
+            "path": "sandbox://workspace/ts-spaces/small-magic/icon.webp",
+            "publication_id": "f5af348d-aab2-5d81-ab93-6eb100e617e7",
+            "variants": {
+              "original": "https://vm.example/media/raw/workspace/ts-spaces/small-magic/icon.webp"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "seq": 4992,
+    "event_name": "delta.presentation",
+    "payload": {
+      "kind": "file",
+      "message_id": "p-file-1",
+      "display_text": "AGENTS.md",
+      "fallback_text": "[AGENTS.md](sandbox://workspace/proactivity/agents-md-draft/AGENTS.md)\n"
+    }
+  },
+  {
+    "seq": 4993,
+    "event_name": "delta.presentation",
+    "payload": {
+      "kind": "browser_task",
+      "message_id": "browser-task:browser-task:y",
+      "display_text": "盯台積電",
+      "fallback_text": "盯台積電",
+      "data": {
+        "activity_title": "盯台積電",
+        "display_state": "completed",
+        "display_status": "已完成",
+        "status": "Completed",
+        "step_count": 12,
+        "node_name": "worker-1",
+        "current_site": {
+          "domain": "github.com",
+          "page_title": "examples/MUSE.md",
+          "url": "https://github.com/example"
+        },
+        "latest_tab": {
+          "title": "t",
+          "url": "https://github.com/example"
+        },
+        "latest_screenshot": {
+          "bytes": 2048,
+          "width": 1280,
+          "height": 720
+        }
+      }
+    }
+  },
+  {
+    "seq": 4994,
+    "event_name": "delta.presentation",
+    "payload": {
+      "kind": "browser_task",
+      "message_id": "browser-task-tombstone:browser-task:y",
+      "display_text": "Task completed",
+      "fallback_text": "Task completed"
+    }
+  },
+  {
+    "seq": 4995,
+    "event_name": "delta.presentation",
+    "payload": {
+      "kind": "shopping_card",
+      "message_id": "p-unknown-1",
+      "display_text": "鞋子",
+      "fallback_text": "鞋子 NT$1,000\nhttps://example.com/x"
+    }
+  }
+]

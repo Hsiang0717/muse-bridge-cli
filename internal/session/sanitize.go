@@ -37,45 +37,11 @@ func FirstLine(text string) string {
 }
 
 // DisplayWidget is one gateway widget attached to a message.
-type DisplayWidget struct {
-	ID       string
-	Kind     string // "option" for choice buttons; anything else is a card
-	Options  []string
-	Selected string // state.data.selectedText, set once tapped in the App
-	Fallback string
-}
+type DisplayWidget = protocol.DisplayWidget
 
 // ParseEventWidgets extracts payload.widgets from a history event.
 func ParseEventWidgets(e map[string]any) []DisplayWidget {
-	raw, _ := protocol.EventPayload(e)["widgets"].([]any)
-	var out []DisplayWidget
-	for _, item := range raw {
-		w, ok := item.(map[string]any)
-		if !ok {
-			continue
-		}
-		dw := DisplayWidget{
-			ID:       protocol.StrField(w, "widget_id"),
-			Kind:     protocol.StrField(w, "kind"),
-			Fallback: protocol.StrField(w, "fallback_text"),
-		}
-		if data, ok := w["data"].(map[string]any); ok {
-			if opts, ok := data["options"].([]any); ok {
-				for _, o := range opts {
-					if s, ok := o.(string); ok && strings.TrimSpace(s) != "" {
-						dw.Options = append(dw.Options, s)
-					}
-				}
-			}
-		}
-		if state, ok := w["state"].(map[string]any); ok {
-			if sd, ok := state["data"].(map[string]any); ok {
-				dw.Selected = protocol.StrField(sd, "selectedText")
-			}
-		}
-		out = append(out, dw)
-	}
-	return out
+	return protocol.ParseEventWidgets(e)
 }
 
 // OptionWidget returns the first usable choice widget (kind
@@ -119,15 +85,8 @@ const (
 )
 
 var (
-	// [[hatch_widget:<id>]] embed tokens.
-	widgetTokenRe = regexp.MustCompile(`\[\[hatch_widget:[^\]]*\]\]`)
-	// Unclosed token running to end of text (truncated/malformed).
-	widgetTokenTailRe = regexp.MustCompile(`\[\[hatch_widget:[^\]]*$`)
 	// Terminal protocol markers; framing for hc, never TUI content.
 	museMarkerRe = regexp.MustCompile(`<<<MUSE-(?:READY|RECEIVED(?:\s+#\d+)?|REPLY-(?:BEGIN|END))>>>`)
-	// [Choices shown with this message: "a", "b".] metadata lines.
-	choicesShownRe = regexp.MustCompile(`\[Choices shown with this message:[^\n]*\]`)
-	choicesQuoteRe = regexp.MustCompile(`"([^"]+)"`)
 	// <hc from="t87">...</hc> source wrappers from other agents.
 	hcWrapperOpenRe  = regexp.MustCompile(`<hc(?:\s[^>]*)?>`)
 	hcFromAttrRe     = regexp.MustCompile(`<hc\b[^>]*\bfrom="([^"]+)"[^>]*>`)
@@ -208,14 +167,11 @@ prefixesDone:
 	// Choices metadata: keep the choice texts as a summary, drop
 	// the machine phrasing. When payload widgets are present the
 	// caller renders their summary separately, so drop it entirely.
-	rest = choicesShownRe.ReplaceAllStringFunc(rest, func(m string) string {
+	rest = protocol.ChoicesShownRe.ReplaceAllStringFunc(rest, func(m string) string {
 		if OptionWidget(widgets) != nil {
 			return ""
 		}
-		var opts []string
-		for _, q := range choicesQuoteRe.FindAllStringSubmatch(m, -1) {
-			opts = append(opts, q[1])
-		}
+		opts := protocol.ExtractChoicesShownOptions(m)
 		if len(opts) == 0 {
 			return i18n.T("[選項]")
 		}
@@ -229,8 +185,8 @@ prefixesDone:
 	for _, w := range widgets {
 		byID[w.ID] = w
 	}
-	rest = widgetTokenRe.ReplaceAllStringFunc(rest, func(m string) string {
-		id := strings.TrimSuffix(strings.TrimPrefix(m, "[[hatch_widget:"), "]]")
+	rest = protocol.WidgetTokenRe.ReplaceAllStringFunc(rest, func(m string) string {
+		id := protocol.ParseWidgetTokenID(m)
 		if w, ok := byID[id]; ok {
 			if w.Kind == "option" {
 				return "" // summary + interactive menu rendered by caller
@@ -239,7 +195,7 @@ prefixesDone:
 		}
 		return i18n.T(UnmatchedWidgetSummary)
 	})
-	rest = widgetTokenTailRe.ReplaceAllString(rest, i18n.T(UnmatchedWidgetSummary))
+	rest = protocol.WidgetTokenTailRe.ReplaceAllString(rest, i18n.T(UnmatchedWidgetSummary))
 	// Terminal protocol markers: drop whole-line ones, summarize
 	// inline mentions so prose about them stays readable.
 	rest = museMarkerRe.ReplaceAllStringFunc(rest, func(m string) string {
@@ -274,9 +230,7 @@ func dropMarkerOnlyLines(text string) string {
 // streaming partial ending in a prefix of one of these (or in an
 // unclosed marker) must hold that tail back: showing half a token
 // for one frame is the same bug as showing the whole token.
-var markerPrefixes = []string{
-	"[[hatch_widget:",
-	"[Choices shown with this message:",
+var markerPrefixes = append(protocol.UpstreamMarkerPrefixes(),
 	"<<<MUSE-",
 	"<agents-md ",
 	"[project:",
@@ -285,7 +239,7 @@ var markerPrefixes = []string{
 	"<hc from=",
 	"</hc>",
 	"以下是本機的常駐指令",
-}
+)
 
 // SanitizeStreamingText cleans a streaming partial. Besides the
 // full pipeline, it holds back any trailing fragment that could
@@ -299,12 +253,13 @@ func SanitizeStreamingText(text string) string {
 // is a proper prefix of a known marker opening.
 func HoldBackPartialMarker(text string) string {
 	// Unclosed full openings.
-	for _, open := range []string{"[[hatch_widget:", "[Choices shown with this message:", "<<<MUSE-", "<agents-md "} {
+	unclosedOpenings := append(protocol.UpstreamMarkerPrefixes(), "<<<MUSE-", "<agents-md ")
+	for _, open := range unclosedOpenings {
 		if i := strings.LastIndex(text, open); i >= 0 {
 			tail := text[i:]
 			closed := strings.Contains(tail, "]]") || strings.Contains(tail, ">>>") ||
 				strings.Contains(tail, "</agents-md>") ||
-				(open == "[Choices shown with this message:" && strings.Contains(tail, "]"))
+				(open == protocol.ChoicesShownPrefix && strings.Contains(tail, "]"))
 			if !closed {
 				text = text[:i]
 			}
@@ -331,8 +286,10 @@ func HoldBackPartialMarker(text string) string {
 // raw internal marker. Used by tests as the leak detector over
 // every surface; production code sanitizes instead of checking.
 func ContainsInternalMarker(text string) bool {
+	if protocol.ContainsUpstreamMarker(text) {
+		return true
+	}
 	for _, s := range []string{
-		"[[hatch_widget:", "[Choices shown with this message:",
 		"<<<MUSE-", "<agents-md ", "</agents-md>",
 		"[via hc]", "[hc-target]",
 	} {

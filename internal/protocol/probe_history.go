@@ -1,4 +1,4 @@
-package session
+package protocol
 
 // Temporary diagnostic: read chat.history for one session and print
 // each event payload shape (key tree + types, truncated string
@@ -15,11 +15,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
-	"muse/internal/protocol"
 )
 
-func CmdProbeHistory(args []string) int {
+func CmdProbeHistory(args []string, resolve ProbeSessionResolver) int {
 	session := "" // empty: project session; "main": main chat; else raw id
 	limit := 20
 	fetchMedia := false
@@ -44,30 +42,21 @@ func CmdProbeHistory(args []string) int {
 		}
 	}
 
-	s := &GatewaySender{}
-	sessionID := session
+	gw, sessionID, title, err := resolve(session)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error: resolve session:", err)
+		return 1
+	}
 	switch session {
 	case "":
-		sess, err := s.ResolveProjectSession()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "error: resolve project session:", err)
-			return 1
-		}
-		sessionID = sess.ID
-		fmt.Printf("project session: %s (id %s…)\n", sess.Title, sess.ID[:min(8, len(sess.ID))])
+		fmt.Printf("project session: %s (id %s…)\n", title, sessionID[:min(8, len(sessionID))])
 	case "main":
-		sessionID = ""
 		fmt.Println("session: main chat")
 	default:
 		fmt.Printf("session: %s…\n", sessionID[:min(8, len(sessionID))])
 	}
 
-	gw, _, err := s.Get()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "error: gateway:", err)
-		return 1
-	}
-	events, err := HistoryIn(gw, sessionID, limit)
+	events, err := gw.FetchChatHistory(sessionID, limit)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error: history:", err)
 		return 1
@@ -76,10 +65,10 @@ func CmdProbeHistory(args []string) int {
 	for _, e := range events {
 		name, _ := e["event_name"].(string)
 		mark := ""
-		if name == "message.assistant" && strings.TrimSpace(EventText(e)) == "" {
+		if name == EventMessageAssistant && strings.TrimSpace(EventText(e)) == "" {
 			mark = "  <-- empty eventText (TUI drops this)"
 		}
-		fmt.Printf("\n=== seq=%d event_name=%s%s ===\n", protocol.EventSeq(e), name, mark)
+		fmt.Printf("\n=== seq=%d event_name=%s%s ===\n", EventSeq(e), name, mark)
 		for _, line := range ProbeShapeLines("", e, 0) {
 			fmt.Println(line)
 		}
@@ -95,12 +84,12 @@ func CmdProbeHistory(args []string) int {
 // does not resolve publicly, so replay its path as a daemon GET and
 // report byte count + sha256 against the payload byte_len. The path
 // comes from the server payload, not a hardcoded endpoint.
-func ProbeFetchMedia(gw *protocol.Gateway, events []map[string]any) {
+func ProbeFetchMedia(gw *Gateway, events []map[string]any) {
 	for _, e := range events {
-		if e["event_name"] != "delta.presentation" {
+		if e["event_name"] != EventDeltaPresentation {
 			continue
 		}
-		p := protocol.EventPayload(e)
+		p := EventPayload(e)
 		data, _ := p["data"].(map[string]any)
 		images, _ := data["images"].([]any)
 		for _, raw := range images {
@@ -109,18 +98,18 @@ func ProbeFetchMedia(gw *protocol.Gateway, events []map[string]any) {
 			orig, _ := variants["original"].(string)
 			u, err := url.Parse(orig)
 			if err != nil || u.Path == "" {
-				fmt.Printf("\nfetch-media seq=%d: unparseable variants.original\n", protocol.EventSeq(e))
+				fmt.Printf("\nfetch-media seq=%d: unparseable variants.original\n", EventSeq(e))
 				continue
 			}
 			want, _ := img["byte_len"].(float64)
 			body, err := gw.FetchMediaRaw(u.Path)
 			if err != nil {
-				fmt.Printf("\nfetch-media seq=%d GET %s -> error: %v\n", protocol.EventSeq(e), u.Path, err)
+				fmt.Printf("\nfetch-media seq=%d GET %s -> error: %v\n", EventSeq(e), u.Path, err)
 				continue
 			}
 			sum := sha256.Sum256(body)
 			fmt.Printf("\nfetch-media seq=%d GET %s -> %d bytes (payload byte_len=%d, match=%v) sha256=%s\n",
-				protocol.EventSeq(e), u.Path, len(body), int64(want), int64(len(body)) == int64(want), hex.EncodeToString(sum[:]))
+				EventSeq(e), u.Path, len(body), int64(want), int64(len(body)) == int64(want), hex.EncodeToString(sum[:]))
 		}
 	}
 }

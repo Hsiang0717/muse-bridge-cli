@@ -9,9 +9,7 @@ package session
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -20,45 +18,14 @@ import (
 )
 
 func EventText(e map[string]any) string {
-	p := protocol.EventPayload(e)
-	if t, ok := p["display_text"].(string); ok && t != "" {
-		return t
-	}
-	if t, ok := p["content"].(string); ok {
-		return t
-	}
-	return ""
+	return protocol.EventText(e)
 }
 
 // IsReply reports whether a history event is a genuine assistant reply
 // after the baseline seq. Proactive pushes point reply_to_message_id at
 // themselves; a reply still being written has no status yet.
 func IsReply(e map[string]any, baseline int64) bool {
-	if e["event_name"] != "message.assistant" {
-		return false
-	}
-	if protocol.EventSeq(e) <= baseline {
-		return false
-	}
-	p := protocol.EventPayload(e)
-	target, _ := e["reply_to_message_id"].(string)
-	if target == "" {
-		target, _ = p["reply_to_message_id"].(string)
-	}
-	mid, _ := p["message_id"].(string)
-	if mid == "" {
-		mid, _ = e["message_id"].(string)
-	}
-	if target != "" && target == mid {
-		return false // proactive push, self-referential
-	}
-	if EventText(e) == "" {
-		return false
-	}
-	if status, _ := p["status"].(string); status == "" {
-		return false // still being written
-	}
-	return true
+	return protocol.IsReplyEvent(e, baseline)
 }
 
 func History(g *protocol.Gateway, limit int) ([]map[string]any, error) {
@@ -67,23 +34,7 @@ func History(g *protocol.Gateway, limit int) ([]map[string]any, error) {
 
 // HistoryIn reads one session's history; sessionID "" is the main chat.
 func HistoryIn(g *protocol.Gateway, sessionID string, limit int) ([]map[string]any, error) {
-	params := map[string]any{"limit": limit}
-	if sessionID != "" {
-		params["session_id"] = sessionID
-	}
-	d, err := g.CallJSON("chat.history", params, 30*time.Second)
-	if err != nil {
-		return nil, err
-	}
-	raw, _ := d["chat_events"].([]any)
-	events := make([]map[string]any, 0, len(raw))
-	for _, item := range raw {
-		if e, ok := item.(map[string]any); ok {
-			events = append(events, e)
-		}
-	}
-	sort.Slice(events, func(i, j int) bool { return protocol.EventSeq(events[i]) < protocol.EventSeq(events[j]) })
-	return events, nil
+	return g.FetchChatHistory(sessionID, limit)
 }
 
 func LastSeq(g *protocol.Gateway) (int64, error) { return LastSeqIn(g, "") }
@@ -103,91 +54,17 @@ func LastSeqIn(g *protocol.Gateway, sessionID string) (int64, error) {
 }
 
 // DeltaEvent is one parsed live record from chat.subscribe.
-type DeltaEvent struct {
-	Kind string // "append", "done", "tool", or ""
-	Text string // chunk for append, full text for done, label for tool
-}
+type DeltaEvent = protocol.DeltaEvent
 
 // ParseDelta extracts displayable content from one ndjson record.
-// Shapes per protocol notes: delta.text_append carries message_seq +
-// text chunks; delta.message_done carries the full transcript. Field
-// names vary, so read defensively and ignore anything unrecognized.
 func ParseDelta(line []byte) DeltaEvent {
-	var ev map[string]any
-	if err := json.Unmarshal(bytes.TrimSpace(line), &ev); err != nil {
-		return DeltaEvent{}
-	}
-	name, _ := ev["event"].(string)
-	if name == "" {
-		name, _ = ev["type"].(string)
-	}
-	if name == "" {
-		name, _ = ev["event_name"].(string)
-	}
-	p := protocol.EventPayload(ev)
-	textOf := func(m map[string]any) string {
-		for _, k := range []string{"text", "content", "display_text", "transcript", "delta"} {
-			if t, ok := m[k].(string); ok && t != "" {
-				return t
-			}
-		}
-		return ""
-	}
-	switch {
-	case strings.Contains(name, "text_append") || strings.Contains(name, "text_delta"):
-		if t := textOf(p); t != "" {
-			return DeltaEvent{"append", t}
-		}
-		if t := textOf(ev); t != "" {
-			return DeltaEvent{"append", t}
-		}
-	case strings.Contains(name, "message_done") || strings.Contains(name, "message_complete"):
-		if t := textOf(p); t != "" {
-			return DeltaEvent{"done", t}
-		}
-		if t := textOf(ev); t != "" {
-			return DeltaEvent{"done", t}
-		}
-	case strings.Contains(name, "tool") || strings.Contains(name, "activity"):
-		label := ""
-		for _, k := range []string{"activity_text", "tool_name", "name", "display_text", "text"} {
-			if t, ok := p[k].(string); ok && t != "" {
-				label = t
-				break
-			}
-		}
-		if label != "" {
-			return DeltaEvent{"tool", label}
-		}
-	}
-	return DeltaEvent{}
+	return protocol.ParseDelta(line)
 }
 
 // PartialReply returns in-progress assistant text after baseline, for
 // display only. Final acceptance still requires IsReply.
 func PartialReply(events []map[string]any, baseline int64) string {
-	best := ""
-	for _, e := range events {
-		if e["event_name"] != "message.assistant" || protocol.EventSeq(e) <= baseline {
-			continue
-		}
-		p := protocol.EventPayload(e)
-		target, _ := e["reply_to_message_id"].(string)
-		if target == "" {
-			target, _ = p["reply_to_message_id"].(string)
-		}
-		mid, _ := p["message_id"].(string)
-		if mid == "" {
-			mid, _ = e["message_id"].(string)
-		}
-		if target != "" && target == mid {
-			continue
-		}
-		if t := EventText(e); len(t) > len(best) {
-			best = t
-		}
-	}
-	return best
+	return protocol.PartialReplyText(events, baseline)
 }
 
 // SendAndWait is SendAndWaitStream without display callbacks.
@@ -248,15 +125,7 @@ func SendAndWaitItemsIn(g *protocol.Gateway, sessionID, nodeID, text string, att
 		defer g.UnregisterStream(ch)
 	}
 
-	params := map[string]any{
-		"items":        items,
-		"node_id":      nodeID,
-		"capabilities": map[string]any{},
-	}
-	if sessionID != "" {
-		params["session_id"] = sessionID
-	}
-	echoCh, err := g.OpenStream("chat.stream", params)
+	echoCh, err := g.OpenChatStream(sessionID, nodeID, items)
 	if err != nil {
 		return "", err
 	}

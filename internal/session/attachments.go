@@ -16,12 +16,10 @@ import (
 	"image"
 	"mime"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 
 	"muse/internal/config"
 	"muse/internal/i18n"
@@ -209,10 +207,7 @@ func UploadFileChunks(filename string, data []byte, writeChunk func(params map[s
 }
 
 func UploadFileToWorkspace(g *protocol.Gateway, filename string, data []byte) (string, error) {
-	return UploadFileChunks(filename, data, func(params map[string]any) error {
-		_, err := g.CallJSON("fs.write", params, 60*time.Second)
-		return err
-	})
+	return UploadFileChunks(filename, data, g.WriteFSChunk)
 }
 
 func PrepareChatItems(text string, attachPaths []string, baseDir string, uploadFn func(filename string, data []byte) (string, error)) ([]map[string]any, error) {
@@ -342,45 +337,10 @@ func CollectAutoUploadMentions(text, baseDir string) (uploadPaths []string, skip
 // --- History attachments & presentation images (pure domain parsing) ---
 
 // HistoryAttachment represents one user-uploaded attachment in synced history.
-type HistoryAttachment struct {
-	Filename      string
-	Kind          string
-	Mime          string
-	Caption       string
-	Transcription string
-	Bytes         int64
-	Width         int
-	Height        int
-}
+type HistoryAttachment = protocol.HistoryAttachment
 
 func ParseHistoryAttachments(e map[string]any) []HistoryAttachment {
-	md, _ := protocol.EventPayload(e)["metadata"].(map[string]any)
-	raw, _ := md["attachments"].([]any)
-	var out []HistoryAttachment
-	for _, item := range raw {
-		a, ok := item.(map[string]any)
-		if !ok {
-			continue
-		}
-		att := HistoryAttachment{
-			Filename:      protocol.StrField(a, "filename"),
-			Kind:          protocol.StrField(a, "kind"),
-			Mime:          protocol.StrField(a, "mime_type"),
-			Caption:       protocol.StrField(a, "caption"),
-			Transcription: protocol.StrField(a, "transcription"),
-		}
-		if n, ok := a["bytes_len"].(float64); ok {
-			att.Bytes = int64(n)
-		}
-		if n, ok := a["width"].(float64); ok {
-			att.Width = int(n)
-		}
-		if n, ok := a["height"].(float64); ok {
-			att.Height = int(n)
-		}
-		out = append(out, att)
-	}
-	return out
+	return protocol.ParseHistoryAttachments(e)
 }
 
 // AttachmentLines renders one summary line per attachment, plus an
@@ -426,54 +386,12 @@ func AttachmentLines(atts []HistoryAttachment) []string {
 }
 
 // PresentationImage is one image from a delta.presentation event.
-type PresentationImage struct {
-	Label         string
-	MIME          string
-	SandboxPath   string // sandbox://workspace/… as emitted
-	URLPath       string // /media/raw/… path replayed via the gateway
-	ByteLen       int64
-	Missing       bool
-	PublicationID string
-}
+type PresentationImage = protocol.PresentationImage
 
 // ParsePresentationImages extracts images from a history event.
 // Non-presentation events and non-image kinds return nil.
 func ParsePresentationImages(e map[string]any) []PresentationImage {
-	if e["event_name"] != "delta.presentation" {
-		return nil
-	}
-	p := protocol.EventPayload(e)
-	if protocol.StrField(p, "kind") != "image" {
-		return nil
-	}
-	data, _ := p["data"].(map[string]any)
-	rawImages, _ := data["images"].([]any)
-	var out []PresentationImage
-	for _, raw := range rawImages {
-		img, _ := raw.(map[string]any)
-		if img == nil {
-			continue
-		}
-		pi := PresentationImage{
-			Label:         protocol.StrField(img, "label"),
-			MIME:          protocol.StrField(img, "mime"),
-			SandboxPath:   protocol.StrField(img, "path"),
-			PublicationID: protocol.StrField(img, "publication_id"),
-		}
-		if n, ok := img["byte_len"].(float64); ok {
-			pi.ByteLen = int64(n)
-		}
-		pi.Missing, _ = img["missing"].(bool)
-		if variants, ok := img["variants"].(map[string]any); ok {
-			if orig := protocol.StrField(variants, "original"); orig != "" {
-				if u, err := url.Parse(orig); err == nil {
-					pi.URLPath = u.Path
-				}
-			}
-		}
-		out = append(out, pi)
-	}
-	return out
+	return protocol.ParsePresentationImages(e)
 }
 
 // ImageCaptionLines returns plain text caption lines for presentation images.
