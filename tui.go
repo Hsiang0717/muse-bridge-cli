@@ -933,7 +933,7 @@ func (m *tuiModel) handleAuditMsg(msg auditMsg) {
 		}
 		m.recordDiffEntry(d)
 		if m.diffExpanded {
-			m.lines = append(m.lines, toolStyle.Render(tr("  ⚙ 修改檔案 ")+sanitizeDisplayText(d.Path)))
+			m.lines = append(m.lines, toolStyle.Render(tr("  ± 修改檔案 ")+sanitizeDisplayText(d.Path)))
 			m.lines = append(m.lines, formatDiffBodyLines(d)...)
 		} else {
 			m.lines = append(m.lines, formatDiffSummaryLine(d))
