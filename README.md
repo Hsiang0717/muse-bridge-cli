@@ -21,7 +21,7 @@
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.26" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-1f2937?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/Protocol-Noise%20XX%20%2B%20MCP-6366f1?style=flat-square" alt="Protocol" />
-  <img src="https://img.shields.io/badge/Status-Alpha-f59e0b?style=flat-square" alt="Alpha" />
+  <img src="https://img.shields.io/badge/Status-Beta%20v0.1.0--beta.1-3b82f6?style=flat-square" alt="Beta v0.1.0-beta.1" />
 </p>
 
 ---
@@ -34,13 +34,13 @@
 - **Auto-Detach Local Job Harness**: Short commands run synchronously in `muse.exec`; anything exceeding the threshold (default **20s**) is seamlessly promoted to a local background job — preserving pre/post-detach output with zero lost bytes — and wakes the Cloud Muse Agent once via Noise XX `chat.stream` when finished, failed, timed out, or stalled.
 - **Defense-in-Depth Local Sandbox**: Path & symlink ancestor confinement, bidirectional git worktree verification, constant-time Bearer auth, SHA-256 `if_match` atomic file edits, Windows Job Object (`KILL_ON_JOB_CLOSE`) / Unix PGID process-tree cleanup, and `.bat`/`.cmd` injection guards.
 - **Clean `~/.muse/` Workspace & `MUSE.md`**: Runtime config, credentials, tokens, logs, and Muse-specific instructions (`MUSE.md`) live cleanly in `~/.muse/` (`MUSE_HOME`), keeping project repositories clutter-free while staying compatible with cross-tool `AGENTS.md`, `CLAUDE.md`, and Agent Skills (`SKILL.md`).
-- **Isolated Upstream Protocol Layer**: All reverse-engineered web/gateway endpoints, route tables, and subscribe event parsers are isolated in [`api_endpoints.go`](api_endpoints.go) so upstream changes require minimal, localized updates.
+- **Isolated Upstream Protocol Layer (ACL)**: All reverse-engineered web/gateway endpoints, wire markers, and event/history decoders are isolated in [`internal/protocol/endpoints.go`](internal/protocol/endpoints.go) and sibling ACL files (guarded by `acl_guard_test.go`) so upstream changes require minimal, localized updates.
 
 ---
 
 ## Architecture
 
-Cloud Muse Agent is a **stateful remote agent**, not a stateless LLM API. `muse-bridge-cli` bridges it across two decoupled channels:
+Cloud Muse Agent is a **stateful remote agent**, not a stateless LLM API. The codebase follows a strict 6-layer, zero-cycle `cmd/` + `internal/` DAG (`internal/i18n → internal/config → internal/protocol → internal/session → internal/mcp | internal/terminal | internal/tui → cmd/muse`) and bridges the agent across two decoupled channels:
 
 ```mermaid
 flowchart LR
@@ -50,7 +50,7 @@ flowchart LR
 
     subgraph Local["Local Workstation (Single muse Binary)"]
         Daemon["muse serve Daemon<br/>127.0.0.1:8765"]
-        Sandbox["Path &amp; Worktree Sandbox<br/>mcp_exec.go / project_isolation.go"]
+        Sandbox["Path &amp; Worktree Sandbox<br/>internal/mcp/exec.go · internal/config/isolation.go"]
         Harness["Local Job Harness<br/>Job Object / PGID + Event Watcher"]
         TUI["Bubble Tea TUI<br/>Multi-session + /diff + Approvals"]
         Home["~/.muse/<br/>config · cookies · token · MUSE.md"]
@@ -149,13 +149,23 @@ Custom slash commands can also be added as Markdown templates under `<project>/.
 Requires Go 1.26+ (or Docker via the included `Taskfile.yml`):
 
 ```bash
-go build -ldflags "-X main.buildVersion=$(git rev-parse --short HEAD)" -o muse .
+go build -ldflags "-X main.buildVersion=$(git rev-parse --short HEAD)" -o muse ./cmd/muse
 ```
 
 Cross-compile for Windows from Linux/macOS:
 
 ```bash
-GOOS=windows GOARCH=amd64 go build -ldflags "-X main.buildVersion=$(git rev-parse --short HEAD)" -o muse.exe .
+GOOS=windows GOARCH=amd64 go build -ldflags "-X main.buildVersion=$(git rev-parse --short HEAD)" -o muse.exe ./cmd/muse
+```
+
+Or build versioned release artifacts with SHA-256 checksums under `dist/` (reads `VERSION`):
+
+```bash
+# Windows (native go or WSL docker-debian golang:1.26)
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/release.ps1 -Verify
+
+# Linux / macOS / Docker
+sh scripts/release.sh
 ```
 
 ### 2. First Launch
@@ -204,6 +214,7 @@ task verify:fast          # go vet + fail-fast short tests
 task verify:scope -- TestExecAutoDetach
 task verify:full          # Linux + Windows go vet, -race tests, Windows build check
 task verify:smoke         # Build temp binary and verify CLI contract
+task release:windows      # Build versioned Windows release binary + SHA-256 under dist/
 ```
 
 See [`docs/architecture.md`](docs/architecture.md) for module boundaries, TUI focus chain, and security invariants.
@@ -213,7 +224,7 @@ See [`docs/architecture.md`](docs/architecture.md) for module boundaries, TUI fo
 ## Security & Disclaimer
 
 - **Never commit or share** `cookies.txt`, `muse-token.txt`, `muse-config.json`, `browser-profile/`, or `*.log`. All are excluded in [`.gitignore`](.gitignore).
-- This project is an independent, alpha-stage Go client/bridge for personal workflows. Protocol definitions are isolated in [`api_endpoints.go`](api_endpoints.go) and may require updates as upstream services evolve.
+- This project is an independent, beta-stage Go client/bridge for personal workflows. Protocol definitions are isolated in [`internal/protocol/endpoints.go`](internal/protocol/endpoints.go) (with ACL boundary tests in `internal/protocol/acl_guard_test.go`) and may require updates as upstream services evolve.
 
 ---
 

@@ -19,5 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Breakaway daemon spawn, update restart helper, and Windows autostart support.
 
 ### Fixed
+- Prevented parent-child process chaining on `/restart` (flat single-layer Windows supervisor loop with `MUSE_RESTART_CHILD=1` and exit code `75`, Unix `syscall.Exec`, and closing `GatewaySender` before re-exec).
+- Narrowed `cfgMu` lock scope in `internal/config.SetProject` so `OnProjectChanged` runs after releasing the mutex, preventing re-entrant deadlocks and stalls during HTTP root sync.
 - Mapped numeric `client_app_id` (Android app) and `hatch-web` metadata cleanly to semantic Web/App source badges and added System Event turn role for `[MUSE-JOB-EVENT]`.
 - Cleaned up remaining fullwidth punctuation i18n leftovers and diff summary formatting.

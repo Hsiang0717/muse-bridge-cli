@@ -21,7 +21,7 @@
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.26" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-1f2937?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/Protocol-Noise%20XX%20%2B%20MCP-6366f1?style=flat-square" alt="Protocol" />
-  <img src="https://img.shields.io/badge/Status-Alpha-f59e0b?style=flat-square" alt="Alpha" />
+  <img src="https://img.shields.io/badge/Status-Beta%20v0.1.0--beta.1-3b82f6?style=flat-square" alt="Beta v0.1.0-beta.1" />
 </p>
 
 ---
@@ -34,13 +34,13 @@
 - **自動計時轉交 Harness（Auto-Detach）**：`muse.exec` 短指令直接同步回傳；一旦超過預設門檻（**20 秒**），不殺行程直接無縫轉交本機 Harness 背景接管（輸出零遺失），完成、失敗、逾時或卡住（`stalled`）時再透過 Noise XX `chat.stream` 主動推送 `[MUSE-JOB-EVENT]` 喚醒雲端 Muse Agent。
 - **多層本機安全防護**：路徑與 symlink 祖先沙箱、git worktree 雙向驗證、常數時間 Bearer Token 認證、SHA-256 `if_match` 原子寫入防撞、Windows Job Object（`KILL_ON_JOB_CLOSE`）/ Unix PGID 整樹清理，以及 `.bat`/`.cmd` 參數安全檢查。
 - **乾淨的 `~/.muse/` 目錄與 `MUSE.md`**：設定檔、憑證、token、日誌與 Muse 專用常駐指令（`MUSE.md`）集中管理於 `~/.muse/`（支援 `MUSE_HOME` 覆寫），專案內維持通用的 `AGENTS.md` / `CLAUDE.md` 與 Agent Skills（`SKILL.md`）。
-- **逆向協議層獨立收口**：所有官方 Web / Gateway 端點常數、路由總表與 `chat.subscribe` 事件解析集中於 [`api_endpoints.go`](api_endpoints.go)，官方更新時只需維護極少數協議層程式碼。
+- **逆向協議層獨立收口（ACL）**：所有官方 Web / Gateway 端點常數、wire 標記與事件／歷史解碼集中於 [`internal/protocol/endpoints.go`](internal/protocol/endpoints.go) 及同套件 ACL 模組（由 `acl_guard_test.go` 守衛），官方更新時只需維護極少數協議層程式碼。
 
 ---
 
 ## 系統架構
 
-雲端 Muse Agent 是**有狀態的遠端 Agent**（而非傳統無狀態 LLM API），`muse-bridge-cli` 以兩條解耦通道完成雙向協作：
+雲端 Muse Agent 是**有狀態的遠端 Agent**（而非傳統無狀態 LLM API）。程式碼採用嚴格的 6 層無循環 `cmd/` + `internal/` 分層（`internal/i18n → internal/config → internal/protocol → internal/session → internal/mcp | internal/terminal | internal/tui → cmd/muse`），並以兩條解耦通道完成雙向協作：
 
 ```mermaid
 flowchart LR
@@ -50,7 +50,7 @@ flowchart LR
 
     subgraph Local["本機工作站（單一 muse 執行檔）"]
         Daemon["muse serve 背景 Daemon<br/>127.0.0.1:8765"]
-        Sandbox["路徑與 Worktree 沙箱<br/>mcp_exec.go / project_isolation.go"]
+        Sandbox["路徑與 Worktree 沙箱<br/>internal/mcp/exec.go · internal/config/isolation.go"]
         Harness["本機長任務 Harness<br/>Job Object / PGID + 事件監控"]
         TUI["Bubble Tea TUI<br/>多 Session + /diff + 核准"]
         Home["~/.muse/<br/>config · cookies · token · MUSE.md"]
@@ -149,13 +149,23 @@ xychart-beta
 需要 Go 1.26+（或透過內附 `Taskfile.yml` 使用 Docker `golang:1.26`）：
 
 ```bash
-go build -ldflags "-X main.buildVersion=$(git rev-parse --short HEAD)" -o muse .
+go build -ldflags "-X main.buildVersion=$(git rev-parse --short HEAD)" -o muse ./cmd/muse
 ```
 
 在 Linux/macOS 交叉編譯 Windows 版：
 
 ```bash
-GOOS=windows GOARCH=amd64 go build -ldflags "-X main.buildVersion=$(git rev-parse --short HEAD)" -o muse.exe .
+GOOS=windows GOARCH=amd64 go build -ldflags "-X main.buildVersion=$(git rev-parse --short HEAD)" -o muse.exe ./cmd/muse
+```
+
+或使用發行腳本建置含 SemVer 與 SHA-256 校驗檔的產物至 `dist/`（版本來源 `VERSION`）：
+
+```bash
+# Windows（偏好原生 go，否則使用 WSL docker-debian golang:1.26）
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/release.ps1 -Verify
+
+# Linux / macOS / Docker
+sh scripts/release.sh
 ```
 
 ### 2. 常用指令
@@ -204,6 +214,7 @@ task verify:fast          # go vet + fail-fast 短測試
 task verify:scope -- TestExecAutoDetach
 task verify:full          # Linux + Windows go vet、-race 測試、Windows 建置檢查
 task verify:smoke         # 建置暫存執行檔並驗證 CLI 基本契約
+task release:windows      # 建置含 SemVer 與 SHA-256 的 Windows 發行版至 dist/
 ```
 
 詳細模組分層與安全不變量見 [`docs/architecture.md`](docs/architecture.md)。
@@ -213,7 +224,7 @@ task verify:smoke         # 建置暫存執行檔並驗證 CLI 基本契約
 ## 安全提醒
 
 - **切勿提交或外洩** `cookies.txt`、`muse-token.txt`、`muse-config.json`、`browser-profile/` 或 `*.log`（均已列於 [`.gitignore`](.gitignore)）。
-- 本專案為 Alpha 階段的個人工作流獨立實作；上游協議定義已收口於 [`api_endpoints.go`](api_endpoints.go)，便於隨官方更新局部調整。
+- 本專案為 Beta 階段的個人工作流獨立實作；上游協議定義已收口於 [`internal/protocol/endpoints.go`](internal/protocol/endpoints.go)（由 `internal/protocol/acl_guard_test.go` 守衛邊界），便於隨官方更新局部調整。
 
 ---
 
