@@ -11,8 +11,8 @@ package tui
 import (
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 const (
@@ -108,7 +108,7 @@ func renderWithScrollbar(body string, width, height, total, offset int) string {
 
 // syncFollowState recomputes follow/newBelow after a manual scroll.
 func (m *tuiModel) syncFollowState() {
-	m.followBottom = isNearBottom(m.view.YOffset, m.view.TotalLineCount(), m.view.Height)
+	m.followBottom = isNearBottom(m.view.YOffset(), m.view.TotalLineCount(), m.view.Height())
 	if m.view.AtBottom() {
 		m.newBelow = false
 	}
@@ -117,9 +117,9 @@ func (m *tuiModel) syncFollowState() {
 // scrollLines scrolls by delta (negative = up) and updates follow.
 func (m *tuiModel) scrollLines(delta int) {
 	if delta < 0 {
-		m.view.LineUp(-delta)
+		m.view.ScrollUp(-delta)
 	} else if delta > 0 {
-		m.view.LineDown(delta)
+		m.view.ScrollDown(delta)
 	}
 	m.syncFollowState()
 }
@@ -157,7 +157,7 @@ func (m tuiModel) menuRowRange() (int, int) {
 	if !m.comp.Open {
 		return -1, -1
 	}
-	start := m.bodyTop() + m.view.Height
+	start := m.bodyTop() + m.view.Height()
 	if m.compFramed() {
 		start++
 	}
@@ -175,24 +175,30 @@ func (m *tuiModel) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	if m.handleSelectionMouse(msg) {
 		return nil
 	}
+	ev := msg.Mouse()
+	_, isClick := msg.(tea.MouseClickMsg)
+	_, isMotion := msg.(tea.MouseMotionMsg)
+	_, isWheel := msg.(tea.MouseWheelMsg)
+	shift := ev.Mod&tea.ModShift != 0
+
 	menuStart, menuEnd := m.menuRowRange()
 	menuTop := menuStart
 	if m.compFramed() && menuStart > 0 {
 		menuTop = menuStart - 1
 	}
-	overMenu := menuStart >= 0 && msg.Y >= menuTop && msg.Y < menuEnd
+	overMenu := menuStart >= 0 && ev.Y >= menuTop && ev.Y < menuEnd
 	optStart, optEnd := m.optionRowRange()
-	overOptions := optStart >= 0 && msg.Y >= optStart && msg.Y < optEnd
+	overOptions := optStart >= 0 && ev.Y >= optStart && ev.Y < optEnd
 	composerStart := m.height - m.composerChromeRows()
 	footerRow := m.height - 1
 
-	switch msg.Button {
-	case tea.MouseButtonWheelUp, tea.MouseButtonWheelDown:
-		if msg.Action != tea.MouseActionPress || m.showShortcuts {
+	switch ev.Button {
+	case tea.MouseWheelUp, tea.MouseWheelDown:
+		if !isWheel || m.showShortcuts {
 			return nil
 		}
 		dir := 1
-		if msg.Button == tea.MouseButtonWheelUp {
+		if ev.Button == tea.MouseWheelUp {
 			dir = -1
 		}
 		if overOptions && m.activeOptions != nil {
@@ -205,7 +211,7 @@ func (m *tuiModel) handleMouse(msg tea.MouseMsg) tea.Cmd {
 		}
 		if overMenu && len(m.comp.Items) > 0 {
 			step := 1
-			if msg.Shift {
+			if shift {
 				step = 3
 			}
 			m.comp.Idx += dir * step
@@ -217,42 +223,42 @@ func (m *tuiModel) handleMouse(msg tea.MouseMsg) tea.Cmd {
 			}
 			return nil
 		}
-		m.scrollLines(dir * wheelDelta(msg.Shift))
+		m.scrollLines(dir * wheelDelta(shift))
 		return nil
-	case tea.MouseButtonLeft:
-		if msg.Action != tea.MouseActionPress && msg.Action != tea.MouseActionMotion {
+	case tea.MouseLeft:
+		if !isClick && !isMotion {
 			return nil
 		}
 		// Scrollbar click/drag: jump proportionally.
-		if msg.X >= m.scrollbarX() && msg.X < m.chatAreaWidth() && msg.Y >= m.bodyTop() && msg.Y < m.bodyTop()+m.view.Height {
-			if m.view.Height > 1 {
-				frac := float64(msg.Y-m.bodyTop()) / float64(m.view.Height-1)
-				maxOff := maxYOffsetFor(m.view.TotalLineCount(), m.view.Height)
+		if ev.X >= m.scrollbarX() && ev.X < m.chatAreaWidth() && ev.Y >= m.bodyTop() && ev.Y < m.bodyTop()+m.view.Height() {
+			if m.view.Height() > 1 {
+				frac := float64(ev.Y-m.bodyTop()) / float64(m.view.Height()-1)
+				maxOff := maxYOffsetFor(m.view.TotalLineCount(), m.view.Height())
 				m.view.SetYOffset(int(frac*float64(maxOff) + 0.5))
 				m.syncFollowState()
 			}
 			return nil
 		}
-		if msg.Action != tea.MouseActionPress {
+		if !isClick {
 			return nil
 		}
 		switch {
-		case overOptions && m.activeOptions != nil && msg.Y < optEnd-1:
+		case overOptions && m.activeOptions != nil && ev.Y < optEnd-1:
 			// Click = App tap: select and send that option.
-			idx := m.optionVisibleStart() + (msg.Y - optStart)
+			idx := m.optionVisibleStart() + (ev.Y - optStart)
 			if idx >= 0 && idx < len(m.activeOptions.options) {
 				m.activeOptions.idx = idx
 				return m.sendActiveOption()
 			}
-		case overMenu && len(m.comp.Items) > 0 && msg.Y >= menuStart && msg.Y < menuEnd-1:
-			idx := m.compVisibleStart() + (msg.Y - menuStart)
+		case overMenu && len(m.comp.Items) > 0 && ev.Y >= menuStart && ev.Y < menuEnd-1:
+			idx := m.compVisibleStart() + (ev.Y - menuStart)
 			if idx >= 0 && idx < len(m.comp.Items) {
 				m.comp.Idx = idx
 				return m.activateSelectedCompletion()
 			}
-		case msg.Y == footerRow && m.newBelow:
+		case ev.Y == footerRow && m.newBelow:
 			m.gotoBottom()
-		case msg.Y >= composerStart && msg.Y <= footerRow:
+		case ev.Y >= composerStart && ev.Y <= footerRow:
 			return m.input.Focus()
 		}
 		return nil

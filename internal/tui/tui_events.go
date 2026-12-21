@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"muse/internal/protocol"
 	"muse/internal/session"

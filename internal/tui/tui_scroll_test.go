@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 func TestScrollbarThumbMath(t *testing.T) {
@@ -71,9 +71,11 @@ func scrollModel(t *testing.T, n int) tuiModel {
 }
 
 func wheel(m tuiModel, button tea.MouseButton, shift bool, x, y int) tuiModel {
-	m2, _ := m.Update(tea.MouseMsg{
-		X: x, Y: y, Button: button, Action: tea.MouseActionPress, Shift: shift,
-	})
+	var mod tea.KeyMod
+	if shift {
+		mod = tea.ModShift
+	}
+	m2, _ := m.Update(tea.MouseWheelMsg{X: x, Y: y, Button: button, Mod: mod})
 	return m2.(tuiModel)
 }
 
@@ -82,29 +84,29 @@ func TestMouseWheelScrolling(t *testing.T) {
 	if !m.view.AtBottom() {
 		t.Fatal("should start at bottom (auto-follow)")
 	}
-	bottom := m.view.YOffset
-	m = wheel(m, tea.MouseButtonWheelUp, false, 10, 5)
-	if m.view.YOffset != bottom-3 {
-		t.Fatalf("wheel up: offset %d, want %d", m.view.YOffset, bottom-3)
+	bottom := m.view.YOffset()
+	m = wheel(m, tea.MouseWheelUp, false, 10, 5)
+	if m.view.YOffset() != bottom-3 {
+		t.Fatalf("wheel up: offset %d, want %d", m.view.YOffset(), bottom-3)
 	}
 	if m.followBottom {
 		t.Fatal("scrolled up but still following")
 	}
-	m = wheel(m, tea.MouseButtonWheelUp, true, 10, 5)
-	if m.view.YOffset != bottom-12 {
-		t.Fatalf("shift+wheel up: offset %d, want %d", m.view.YOffset, bottom-12)
+	m = wheel(m, tea.MouseWheelUp, true, 10, 5)
+	if m.view.YOffset() != bottom-12 {
+		t.Fatalf("shift+wheel up: offset %d, want %d", m.view.YOffset(), bottom-12)
 	}
-	m = wheel(m, tea.MouseButtonWheelDown, false, 10, 5)
-	if m.view.YOffset != bottom-9 {
-		t.Fatalf("wheel down: offset %d, want %d", m.view.YOffset, bottom-9)
+	m = wheel(m, tea.MouseWheelDown, false, 10, 5)
+	if m.view.YOffset() != bottom-9 {
+		t.Fatalf("wheel down: offset %d, want %d", m.view.YOffset(), bottom-9)
 	}
 	// Wheel down past bottom clamps and re-engages follow.
 	for i := 0; i < 10; i++ {
-		m = wheel(m, tea.MouseButtonWheelDown, true, 10, 5)
+		m = wheel(m, tea.MouseWheelDown, true, 10, 5)
 	}
 	if !m.view.AtBottom() || !m.followBottom || m.newBelow {
 		t.Fatalf("not back at bottom: off=%d follow=%v newBelow=%v",
-			m.view.YOffset, m.followBottom, m.newBelow)
+			m.view.YOffset(), m.followBottom, m.newBelow)
 	}
 }
 
@@ -117,18 +119,18 @@ func TestAutoFollowAndNewBelowIndicator(t *testing.T) {
 		t.Fatal("auto-follow broke at bottom")
 	}
 	// Scroll up, then new content must not yank the view.
-	m = wheel(m, tea.MouseButtonWheelUp, true, 10, 5)
-	m = wheel(m, tea.MouseButtonWheelUp, true, 10, 5)
-	off := m.view.YOffset
+	m = wheel(m, tea.MouseWheelUp, true, 10, 5)
+	m = wheel(m, tea.MouseWheelUp, true, 10, 5)
+	off := m.view.YOffset()
 	m.lines = append(m.lines, "arrived while scrolled up")
 	m.refresh()
-	if m.view.YOffset != off {
-		t.Fatalf("view yanked: offset %d -> %d", off, m.view.YOffset)
+	if m.view.YOffset() != off {
+		t.Fatalf("view yanked: offset %d -> %d", off, m.view.YOffset())
 	}
 	if !m.newBelow {
 		t.Fatal("newBelow indicator not set")
 	}
-	if view := m.View(); !strings.Contains(view, "↓ 新訊息") {
+	if view := m.View().Content; !strings.Contains(view, "↓ 新訊息") {
 		t.Fatalf("indicator missing from view:\n%s", view)
 	}
 	// End returns to bottom and clears the indicator.
@@ -137,16 +139,13 @@ func TestAutoFollowAndNewBelowIndicator(t *testing.T) {
 		t.Fatal("End did not return to bottom")
 	}
 	// Clicking the footer indicator also returns to bottom.
-	m = wheel(m, tea.MouseButtonWheelUp, true, 10, 5)
+	m = wheel(m, tea.MouseWheelUp, true, 10, 5)
 	m.lines = append(m.lines, "another")
 	m.refresh()
 	if !m.newBelow {
 		t.Fatal("indicator not set again")
 	}
-	m2, _ := m.Update(tea.MouseMsg{
-		X: 5, Y: m.height - 1,
-		Button: tea.MouseButtonLeft, Action: tea.MouseActionPress,
-	})
+	m2, _ := m.Update(tea.MouseClickMsg{X: 5, Y: m.height - 1, Button: tea.MouseLeft})
 	m = m2.(tuiModel)
 	if !m.view.AtBottom() || m.newBelow {
 		t.Fatal("footer click did not return to bottom")
@@ -164,8 +163,8 @@ func TestKeyboardScrollHomeEndPg(t *testing.T) {
 		t.Fatal("PgDown did not return to bottom")
 	}
 	m = pressKey(m, tea.KeyHome) // empty input: top
-	if m.view.YOffset != 0 {
-		t.Fatalf("Home offset = %d, want 0", m.view.YOffset)
+	if m.view.YOffset() != 0 {
+		t.Fatalf("Home offset = %d, want 0", m.view.YOffset())
 	}
 	m = pressKey(m, tea.KeyEnd)
 	if !m.view.AtBottom() {
@@ -175,11 +174,11 @@ func TestKeyboardScrollHomeEndPg(t *testing.T) {
 
 func TestScrollbarRenderedAndLayout(t *testing.T) {
 	m := scrollModel(t, 100)
-	if m.view.Width != m.width-scrollbarCols {
+	if m.view.Width() != m.width-scrollbarCols {
 		t.Fatalf("viewport width %d, want %d (scrollbar cols reserved)",
-			m.view.Width, m.width-scrollbarCols)
+			m.view.Width(), m.width-scrollbarCols)
 	}
-	view := m.View()
+	view := m.View().Content
 	if !strings.Contains(view, "█") || !strings.Contains(view, "│") {
 		t.Fatalf("scrollbar glyphs missing:\n%s", view)
 	}
@@ -191,10 +190,10 @@ func TestScrollbarRenderedAndLayout(t *testing.T) {
 	// Resize keeps scrollbar and follow state sane.
 	m2, _ := m.Update(tea.WindowSizeMsg{Width: 60, Height: 20})
 	m = m2.(tuiModel)
-	if m.view.Width != 60-scrollbarCols || !m.view.AtBottom() {
-		t.Fatalf("after resize width=%d atBottom=%v", m.view.Width, m.view.AtBottom())
+	if m.view.Width() != 60-scrollbarCols || !m.view.AtBottom() {
+		t.Fatalf("after resize width=%d atBottom=%v", m.view.Width(), m.view.AtBottom())
 	}
-	if view := m.View(); !strings.Contains(view, "█") {
+	if view := m.View().Content; !strings.Contains(view, "█") {
 		t.Fatal("scrollbar missing after resize")
 	}
 }
@@ -206,23 +205,20 @@ func TestWheelOverMenuScrollsSelection(t *testing.T) {
 		t.Fatal("menu not open")
 	}
 	menuStart, _ := m.menuRowRange()
-	off := m.view.YOffset
-	m = wheel(m, tea.MouseButtonWheelDown, false, 10, menuStart)
+	off := m.view.YOffset()
+	m = wheel(m, tea.MouseWheelDown, false, 10, menuStart)
 	if m.comp.Idx != 1 {
 		t.Fatalf("wheel over menu: idx %d, want 1", m.comp.Idx)
 	}
-	if m.view.YOffset != off {
+	if m.view.YOffset() != off {
 		t.Fatal("wheel over menu also scrolled conversation")
 	}
-	m = wheel(m, tea.MouseButtonWheelUp, false, 10, menuStart)
+	m = wheel(m, tea.MouseWheelUp, false, 10, menuStart)
 	if m.comp.Idx != 0 {
 		t.Fatalf("wheel up over menu: idx %d, want 0", m.comp.Idx)
 	}
 	// Clicking a menu item applies it.
-	m2, _ := m.Update(tea.MouseMsg{
-		X: 5, Y: menuStart + 1, // second item: /project
-		Button: tea.MouseButtonLeft, Action: tea.MouseActionPress,
-	})
+	m2, _ := m.Update(tea.MouseClickMsg{X: 5, Y: menuStart + 1, Button: tea.MouseLeft})
 	m = m2.(tuiModel)
 	if m.input.Value() != "/project " {
 		t.Fatalf("menu click apply failed: %q", m.input.Value())
@@ -232,31 +228,25 @@ func TestWheelOverMenuScrollsSelection(t *testing.T) {
 func TestScrollbarClickJumpAndInputClick(t *testing.T) {
 	m := scrollModel(t, 100)
 	// Click top of scrollbar track -> near top.
-	m2, _ := m.Update(tea.MouseMsg{
-		X: m.width - 1, Y: 2,
-		Button: tea.MouseButtonLeft, Action: tea.MouseActionPress,
-	})
+	m2, _ := m.Update(tea.MouseClickMsg{X: m.width - 1, Y: 2, Button: tea.MouseLeft})
 	m = m2.(tuiModel)
-	if m.view.YOffset != 0 {
-		t.Fatalf("scrollbar top click offset %d, want 0", m.view.YOffset)
+	if m.view.YOffset() != 0 {
+		t.Fatalf("scrollbar top click offset %d, want 0", m.view.YOffset())
 	}
 	// Click bottom of track -> bottom.
-	m2, _ = m.Update(tea.MouseMsg{
-		X: m.width - 1, Y: 2 + m.view.Height - 1,
-		Button: tea.MouseButtonLeft, Action: tea.MouseActionPress,
-	})
+	m2, _ = m.Update(tea.MouseClickMsg{X: m.width - 1, Y: 2 + m.view.Height() - 1, Button: tea.MouseLeft})
 	m = m2.(tuiModel)
 	if !m.view.AtBottom() {
 		t.Fatal("scrollbar bottom click did not go to bottom")
 	}
-	// Click input row focuses input (returns blink cmd, stays focused).
+	// Click input row focuses input (stays focused; hardware cursor in v2 needs no blink cmd).
 	m.input.Blur()
-	m2, cmd := m.Update(tea.MouseMsg{
-		X: 5, Y: m.height - 2,
-		Button: tea.MouseButtonLeft, Action: tea.MouseActionPress,
-	})
+	m2, _ = m.Update(tea.MouseClickMsg{X: 5, Y: m.height - 2, Button: tea.MouseLeft})
 	m = m2.(tuiModel)
-	if !m.input.Focused() || cmd == nil {
+	if !m.input.Focused() {
 		t.Fatal("input click did not focus input")
+	}
+	if m.View().Cursor == nil {
+		t.Fatal("focused input did not emit declarative Cursor")
 	}
 }

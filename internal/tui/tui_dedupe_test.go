@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"muse/internal/session"
 )
@@ -81,7 +81,7 @@ func TestInterruptedPartialReplacedByFinal(t *testing.T) {
 	m.busy = true
 	m.gen = 1
 	m.stream = "一個例外：如果多行文字第一行以 / 開頭，程式就不當指令"
-	mm, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	mm, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	m = mm.(tuiModel)
 	if m.pendingPartial == nil {
 		t.Fatal("pendingPartial not recorded on interrupt")
@@ -157,7 +157,7 @@ func TestPlaceholderSingleLineAndFrame(t *testing.T) {
 				t.Fatalf("placeholder has newline: %q", m.input.Placeholder)
 			}
 		}
-		view := m.View()
+		view := m.View().Content
 		lines := strings.Split(view, "\n")
 		if len(lines) != sz[1] {
 			t.Fatalf("%dx%d frame height %d", sz[0], sz[1], len(lines))

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"muse/internal/config"
 	"muse/internal/protocol"
@@ -105,7 +105,7 @@ func TestSubmenuKeyboardStateMachine(t *testing.T) {
 	if m.input.Value() != "/theme " || m.comp.Kind != compArg || len(m.comp.Items) != len(tuiThemeOrder) {
 		t.Fatalf("right into submenu: %q %+v", m.input.Value(), m.comp)
 	}
-	if view := m.View(); !strings.Contains(view, "子選單") || !strings.Contains(view, "Esc 返回") {
+	if view := m.View().Content; !strings.Contains(view, "子選單") || !strings.Contains(view, "Esc 返回") {
 		t.Fatalf("submenu hint missing:\n%s", view)
 	}
 	// Typing filters, Backspace widens again.
@@ -147,7 +147,7 @@ func TestSubmenuKeyboardStateMachine(t *testing.T) {
 		t.Fatalf("left back: %q %+v", m.input.Value(), m.comp)
 	}
 	m = pressKey(m, tea.KeyRight)
-	m = pressKey(m, tea.KeyShiftTab)
+	m = func(m tuiModel) tuiModel { m2, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}); return m2.(tuiModel) }(m)
 	if m.comp.Kind != compSlash {
 		t.Fatalf("shift+tab back: %+v", m.comp)
 	}
@@ -184,7 +184,7 @@ func TestSlashMenuPageWrapAndShiftTab(t *testing.T) {
 		t.Fatalf("end: %d", m.comp.Idx)
 	}
 	m = pressKey(m, tea.KeyHome)
-	m = pressKey(m, tea.KeyShiftTab) // reverse selection
+	m = func(m tuiModel) tuiModel { m2, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}); return m2.(tuiModel) }(m) // reverse selection
 	if m.comp.Idx != n-1 {
 		t.Fatalf("shift+tab: %d want %d", m.comp.Idx, n-1)
 	}

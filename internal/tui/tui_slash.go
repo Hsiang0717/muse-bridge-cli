@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"muse/internal/config"
 	"muse/internal/i18n"
@@ -42,7 +42,7 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 	case "/clear":
 		m.clearSelection()
 		m.pendingPartial = nil
-		m.lines = welcomeLinesForWidth(m.sess, m.sessReady, m.hc, max(m.view.Width, 40))
+		m.lines = welcomeLinesForWidth(m.sess, m.sessReady, m.hc, max(m.view.Width(), 40))
 		m.setNotice(i18n.T("已清除畫面"))
 	case "/status":
 		projects, current := config.ListProjects()

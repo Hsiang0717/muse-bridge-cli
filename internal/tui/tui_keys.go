@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"muse/internal/config"
 	"muse/internal/i18n"
@@ -30,7 +30,7 @@ const (
 	pasteBurstWindow  = 60 * time.Millisecond
 )
 
-func (m tuiModel) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m tuiModel) handleKeyMsg(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if handled, cmd := m.handleApprovalKey(msg); handled {
 		return m, cmd
 	}
@@ -47,9 +47,6 @@ func (m tuiModel) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	if handled, cmd := m.handlePasteBurst(msg); handled {
-		return m, cmd
-	}
-	if handled, cmd := m.handlePaste(msg); handled {
 		return m, cmd
 	}
 	if handled, cmd := m.handleGlobalComposeShortcut(msg); handled {
@@ -71,9 +68,12 @@ func (m tuiModel) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func isPasteBurstFollowUp(msg tea.KeyMsg) bool {
-	switch msg.Type {
-	case tea.KeyRunes, tea.KeySpace, tea.KeyTab, tea.KeyEnter:
+func isPasteBurstFollowUp(msg tea.KeyPressMsg) bool {
+	if msg.Text != "" {
+		return true
+	}
+	switch msg.Code {
+	case tea.KeySpace, tea.KeyTab, tea.KeyEnter:
 		return true
 	}
 	return false
@@ -101,10 +101,10 @@ func (m *tuiModel) commitComposerNewline() {
 // events. While an Enter confirmation timer is pending or a burst window
 // is active, follow-up input turns Enter into a newline in multiLines
 // instead of submitting line by line.
-func (m *tuiModel) handlePasteBurst(msg tea.KeyMsg) (bool, tea.Cmd) {
+func (m *tuiModel) handlePasteBurst(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	now := time.Now()
 	if m.enterPending {
-		if msg.Type == tea.KeyEnter {
+		if msg.Code == tea.KeyEnter {
 			m.cancelPendingEnter()
 			m.pasteBurstUntil = now.Add(pasteBurstWindow)
 			m.commitComposerNewline()
@@ -124,7 +124,7 @@ func (m *tuiModel) handlePasteBurst(msg tea.KeyMsg) (bool, tea.Cmd) {
 		return false, nil
 	}
 	if !m.pasteBurstUntil.IsZero() && now.Before(m.pasteBurstUntil) {
-		if msg.Type == tea.KeyEnter {
+		if msg.Code == tea.KeyEnter {
 			m.pasteBurstUntil = now.Add(pasteBurstWindow)
 			m.commitComposerNewline()
 			return true, nil
@@ -138,11 +138,8 @@ func (m *tuiModel) handlePasteBurst(msg tea.KeyMsg) (bool, tea.Cmd) {
 
 // handlePaste keeps multi-line bracketed paste in the composer as
 // multiLines instead of letting each newline act as Enter/submit.
-func (m *tuiModel) handlePaste(msg tea.KeyMsg) (bool, tea.Cmd) {
-	if !msg.Paste {
-		return false, nil
-	}
-	text := strings.ReplaceAll(string(msg.Runes), "\r\n", "\n")
+func (m *tuiModel) handlePaste(msg tea.PasteMsg) (bool, tea.Cmd) {
+	text := strings.ReplaceAll(msg.Content, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
 	if !strings.Contains(text, "\n") {
 		return false, nil // single-line paste: normal textinput path
@@ -160,7 +157,7 @@ func (m *tuiModel) handlePaste(msg tea.KeyMsg) (bool, tea.Cmd) {
 	return true, nil
 }
 
-func (m *tuiModel) handleApprovalKey(msg tea.KeyMsg) (bool, tea.Cmd) {
+func (m *tuiModel) handleApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	if !m.approvalActive() {
 		return false, nil
 	}
@@ -224,11 +221,11 @@ func (m *tuiModel) handleApprovalKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 	return true, nil
 }
 
-func (m *tuiModel) handleShortcutsKey(msg tea.KeyMsg) (bool, tea.Cmd) {
+func (m *tuiModel) handleShortcutsKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	if !m.showShortcuts {
 		return false, nil
 	}
-	maxOff := max(len(shortcutLines())-max(m.view.Height, 1), 0)
+	maxOff := max(len(shortcutLines())-max(m.view.Height(), 1), 0)
 	switch msg.String() {
 	case "esc", "?", "q":
 		m.showShortcuts = false
@@ -239,10 +236,10 @@ func (m *tuiModel) handleShortcutsKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 		m.shortcutsOffset = min(m.shortcutsOffset+1, maxOff)
 	case "up", "k":
 		m.shortcutsOffset = max(m.shortcutsOffset-1, 0)
-	case "pgdown", "right", " ":
-		m.shortcutsOffset = min(m.shortcutsOffset+max(m.view.Height, 1), maxOff)
+	case "pgdown", "right", " ", "space":
+		m.shortcutsOffset = min(m.shortcutsOffset+max(m.view.Height(), 1), maxOff)
 	case "pgup", "left":
-		m.shortcutsOffset = max(m.shortcutsOffset-max(m.view.Height, 1), 0)
+		m.shortcutsOffset = max(m.shortcutsOffset-max(m.view.Height(), 1), 0)
 	case "home", "g":
 		m.shortcutsOffset = 0
 	case "end", "G":
@@ -253,7 +250,7 @@ func (m *tuiModel) handleShortcutsKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 	return true, nil
 }
 
-func (m *tuiModel) handleHistSearchKey(msg tea.KeyMsg) (bool, tea.Cmd) {
+func (m *tuiModel) handleHistSearchKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	if !m.histSearch {
 		return false, nil
 	}
@@ -299,8 +296,8 @@ func (m *tuiModel) handleHistSearchKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 		m.histMatch = searchHistory(m.history, m.histQuery, len(m.history)-1)
 		return true, nil
 	default:
-		if len(msg.Runes) > 0 {
-			m.histQuery += string(msg.Runes)
+		if msg.Text != "" {
+			m.histQuery += msg.Text
 			m.histMatch = searchHistory(m.history, m.histQuery, len(m.history)-1)
 		}
 		return true, nil
@@ -311,7 +308,7 @@ func (m *tuiModel) handleHistSearchKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 // Navigation and Enter/Esc only claim keys that cannot be typing. A
 // non-empty draft keeps Enter/↑↓ for compose/history, and an open
 // completion menu keeps its keys; typing a reply is never blocked.
-func (m *tuiModel) handleOptionPromptKey(msg tea.KeyMsg) (bool, tea.Cmd) {
+func (m *tuiModel) handleOptionPromptKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	if m.activeOptions == nil || m.comp.Open || m.shellMode {
 		return false, nil
 	}
@@ -338,7 +335,7 @@ func (m *tuiModel) handleOptionPromptKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 	return false, nil
 }
 
-func (m *tuiModel) handleGlobalComposeShortcut(msg tea.KeyMsg) (bool, tea.Cmd) {
+func (m *tuiModel) handleGlobalComposeShortcut(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	switch msg.String() {
 	case "ctrl+r":
 		m.histSearch = true
@@ -374,7 +371,7 @@ func (m *tuiModel) handleGlobalComposeShortcut(msg tea.KeyMsg) (bool, tea.Cmd) {
 // handleCompletionKey handles slash/@/submenu navigation. Unified keys
 // (tui_menu.go): ↑↓/Ctrl+P/N wrap, PgUp/PgDn page, Home/End ends,
 // → enter submenu, ←/Shift+Tab/Esc back one level before closing.
-func (m *tuiModel) handleCompletionKey(msg tea.KeyMsg) (bool, tea.Cmd) {
+func (m *tuiModel) handleCompletionKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	if !m.comp.Open {
 		return false, nil
 	}
@@ -482,7 +479,7 @@ func (m *tuiModel) isExactNoArgSlash(value string) bool {
 	return false
 }
 
-func (m *tuiModel) handleComposerKey(msg tea.KeyMsg) (bool, tea.Cmd) {
+func (m *tuiModel) handleComposerKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	switch msg.String() {
 	case "ctrl+c":
 		// With a selection, Ctrl+C copies (terminal convention);
@@ -527,11 +524,11 @@ func (m *tuiModel) handleComposerKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 			return true, nil
 		}
 	case "pgup":
-		m.view.HalfViewUp()
+		m.view.HalfPageUp()
 		m.syncFollowState()
 		return true, nil
 	case "pgdown":
-		m.view.HalfViewDown()
+		m.view.HalfPageDown()
 		m.syncFollowState()
 		return true, nil
 	case "ctrl+home":

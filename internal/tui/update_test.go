@@ -18,7 +18,7 @@ func TestTUIUpdateBannerLayout(t *testing.T) {
 		if m.bodyTop() != 3 {
 			t.Fatalf("bodyTop with banner = %d, want 3", m.bodyTop())
 		}
-		lines := strings.Split(m.View(), "\n")
+		lines := strings.Split(m.View().Content, "\n")
 		if !strings.Contains(stripANSI(lines[2]), "bbb222") {
 			t.Fatalf("[%dx%d] banner row = %q", w, h, stripANSI(lines[2]))
 		}

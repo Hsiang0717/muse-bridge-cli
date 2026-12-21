@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"muse/internal/session"
 )
@@ -43,7 +43,7 @@ func TestTUIComposerEscTriggersCloudCancelAndNotices(t *testing.T) {
 	m.gen = 3
 	m.remoteActivity = "雲端思考中"
 
-	next, cmd := m.update(tea.KeyMsg{Type: tea.KeyEsc})
+	next, cmd := m.update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	m = next.(tuiModel)
 	if m.busy || m.cancelledGen != 3 || m.remoteActivity != "" {
 		t.Fatalf("Esc did not reset active state: busy=%v cancelled=%d remote=%q", m.busy, m.cancelledGen, m.remoteActivity)

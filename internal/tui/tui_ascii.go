@@ -6,10 +6,11 @@ package tui
 
 import (
 	"fmt"
+	"image/color"
 	"os"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 
 	"muse/internal/config"
 	"muse/internal/i18n"
@@ -34,7 +35,7 @@ var museLogoCompact = []string{
 }
 
 // renderGradientLine colors each rune horizontally across palette stops.
-func renderGradientLine(line string, stops []lipgloss.Color) string {
+func renderGradientLine(line string, stops []color.Color) string {
 	if len(stops) == 0 {
 		return titleStyle.Render(line)
 	}

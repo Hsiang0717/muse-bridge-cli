@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"muse/internal/config"
 	"muse/internal/protocol"
@@ -34,7 +34,7 @@ func layoutModel(t *testing.T, w, h int) tuiModel {
 
 func assertLayout(t *testing.T, label string, m tuiModel, w, h int) {
 	t.Helper()
-	lines := strings.Split(m.View(), "\n")
+	lines := strings.Split(m.View().Content, "\n")
 	if len(lines) != h {
 		t.Errorf("[%s %dx%d] height %d, want %d", label, w, h, len(lines), h)
 	}
@@ -69,9 +69,9 @@ func TestTUILayoutFitsTerminal(t *testing.T) {
 		// Wrapped content lines must fit the viewport (selection
 		// coordinates depend on it).
 		for i, l := range m.contentLines {
-			if lw := lipgloss.Width(l); lw > m.view.Width {
+			if lw := lipgloss.Width(l); lw > m.view.Width() {
 				t.Errorf("[content %dx%d] contentLine %d width %d > viewport %d",
-					w, h, i, lw, m.view.Width)
+					w, h, i, lw, m.view.Width())
 			}
 		}
 
@@ -93,12 +93,12 @@ func TestTUILayoutFitsTerminal(t *testing.T) {
 		assertLayout(t, "shortcuts", m4, w, h)
 		// Overlay scrolls to the end instead of cutting lines off.
 		for i := 0; i < 40; i++ {
-			mm, _ := m4.Update(tea.KeyMsg{Type: tea.KeyDown})
+			mm, _ := m4.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 			m4 = mm.(tuiModel)
 		}
 		assertLayout(t, "shortcuts-scrolled", m4, w, h)
-		if h >= 15 && !strings.Contains(m4.View(), "關閉") {
-			t.Errorf("[shortcuts %dx%d] close hint unreachable:\n%s", w, h, m4.View())
+		if h >= 15 && !strings.Contains(m4.View().Content, "關閉") {
+			t.Errorf("[shortcuts %dx%d] close hint unreachable:\n%s", w, h, m4.View().Content)
 		}
 
 		m5 := layoutModel(t, w, h)
@@ -110,8 +110,8 @@ func TestTUILayoutFitsTerminal(t *testing.T) {
 		m5.layout()
 		m5.refresh()
 		assertLayout(t, "multiline", m5, w, h)
-		if !strings.Contains(m5.View(), "多行草稿前") {
-			t.Errorf("[multiline %dx%d] draft lines not shown:\n%s", w, h, m5.View())
+		if !strings.Contains(m5.View().Content, "多行草稿前") {
+			t.Errorf("[multiline %dx%d] draft lines not shown:\n%s", w, h, m5.View().Content)
 		}
 
 		m6 := layoutModel(t, w, h)

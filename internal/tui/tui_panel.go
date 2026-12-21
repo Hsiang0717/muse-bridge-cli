@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"muse/internal/i18n"
 	"muse/internal/session"
@@ -83,11 +83,11 @@ func (m *tuiModel) panelVisibleItems() []panelItem {
 // panelContentRows is the number of body rows available for panel
 // content (title + hint/query rows take the first two).
 func (m tuiModel) panelContentRows() int {
-	return max(m.view.Height-2, 1)
+	return max(m.view.Height()-2, 1)
 }
 
 func (m tuiModel) panelView() string {
-	h := max(m.view.Height, 1)
+	h := max(m.view.Height(), 1)
 	items := m.panelVisibleItems()
 	pos := ""
 	if len(items) > 0 {
@@ -183,7 +183,7 @@ func (m *tuiModel) activatePanelItem() tea.Cmd {
 
 // handlePanelKey consumes keys while a panel is open. It returns
 // handled=false only for keys the panel does not claim.
-func (m *tuiModel) handlePanelKey(msg tea.KeyMsg) (bool, tea.Cmd) {
+func (m *tuiModel) handlePanelKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	if !m.panel.Open {
 		return false, nil
 	}
@@ -244,7 +244,7 @@ func (m *tuiModel) handlePanelKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 		case "up", "k", "ctrl+p":
 			m.panel.Offset = max(m.panel.Offset-1, 0)
 			return true, nil
-		case "pgdown", "right", " ":
+		case "pgdown", "right", " ", "space":
 			m.panel.Offset = min(m.panel.Offset+page, maxOff)
 			return true, nil
 		case "pgup", "left":
@@ -258,8 +258,8 @@ func (m *tuiModel) handlePanelKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 			return true, nil
 		}
 	}
-	if m.panel.Filterable && len(msg.Runes) > 0 {
-		m.panel.Query += string(msg.Runes)
+	if m.panel.Filterable && msg.Text != "" {
+		m.panel.Query += msg.Text
 		m.panel.Idx = 0
 		return true, nil
 	}
@@ -274,13 +274,16 @@ func (m *tuiModel) handlePanelMouse(msg tea.MouseMsg) (bool, tea.Cmd) {
 	if !m.panel.Open {
 		return false, nil
 	}
-	switch msg.Button {
-	case tea.MouseButtonWheelUp, tea.MouseButtonWheelDown:
-		if msg.Action != tea.MouseActionPress {
+	ev := msg.Mouse()
+	_, isClick := msg.(tea.MouseClickMsg)
+	_, isWheel := msg.(tea.MouseWheelMsg)
+	switch ev.Button {
+	case tea.MouseWheelUp, tea.MouseWheelDown:
+		if !isWheel {
 			return true, nil
 		}
 		dir := 1
-		if msg.Button == tea.MouseButtonWheelUp {
+		if ev.Button == tea.MouseWheelUp {
 			dir = -1
 		}
 		items := m.panelVisibleItems()
@@ -291,14 +294,14 @@ func (m *tuiModel) handlePanelMouse(msg tea.MouseMsg) (bool, tea.Cmd) {
 			m.panel.Offset = min(max(m.panel.Offset+dir, 0), maxOff)
 		}
 		return true, nil
-	case tea.MouseButtonLeft:
-		if msg.Action != tea.MouseActionPress {
+	case tea.MouseLeft:
+		if !isClick {
 			return true, nil
 		}
 		items := m.panelVisibleItems()
 		contentStart := m.bodyTop() + 2
-		if len(items) > 0 && msg.Y >= contentStart &&
-			msg.Y < contentStart+m.panelContentRows() {
+		if len(items) > 0 && ev.Y >= contentStart &&
+			ev.Y < contentStart+m.panelContentRows() {
 			// Map the clicked row through the visible window.
 			contentRows := m.panelContentRows()
 			start := 0
@@ -308,7 +311,7 @@ func (m *tuiModel) handlePanelMouse(msg tea.MouseMsg) (bool, tea.Cmd) {
 			if start+contentRows > len(items) {
 				start = max(len(items)-contentRows, 0)
 			}
-			idx := start + (msg.Y - contentStart)
+			idx := start + (ev.Y - contentStart)
 			if idx >= 0 && idx < len(items) {
 				m.panel.Idx = idx
 				return true, m.activatePanelItem()

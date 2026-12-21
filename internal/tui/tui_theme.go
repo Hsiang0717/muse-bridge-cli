@@ -7,9 +7,10 @@ package tui
 // so fitFrame and layout tests remain rock solid from 30x10 upward.
 
 import (
+	"image/color"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 
 	"muse/internal/i18n"
 	"muse/internal/session"
@@ -19,31 +20,31 @@ type tuiPalette struct {
 	Name        string
 	Desc        string
 	Glamour     string
-	Brand       lipgloss.Color   // primary brand accent (Muse, headings)
-	BrandBg     lipgloss.Color   // pill badge background
-	BrandFg     lipgloss.Color   // pill badge foreground
-	User        lipgloss.Color   // user speaker accent
-	Muse        lipgloss.Color   // assistant speaker accent
-	Success     lipgloss.Color   // healthy status dots, ok states
-	Warning     lipgloss.Color   // approvals, tools, banners, queue
-	Error       lipgloss.Color   // errors, failed commands
-	Shell       lipgloss.Color   // ! local shell mode
-	Text        lipgloss.Color   // primary readable foreground
-	Subtext     lipgloss.Color   // secondary metadata
-	Muted       lipgloss.Color   // subtle dividers, tracks, hints
-	SelectedBg  lipgloss.Color   // highlight bar background
-	SelectedFg  lipgloss.Color   // highlight bar foreground
-	KeyFg       lipgloss.Color   // keycap foreground
-	KeyBg       lipgloss.Color   // keycap background
-	SurfaceBg   lipgloss.Color   // subtle card/bar tint
-	SurfaceAlt  lipgloss.Color   // elevated card/sidebar surface
-	Border      lipgloss.Color   // idle hairline border
-	BorderFocus lipgloss.Color   // active/focused border
-	BadgeBg     lipgloss.Color   // category/telemetry pill background
-	BadgeFg     lipgloss.Color   // category/telemetry pill foreground
-	MatchFg     lipgloss.Color   // fuzzy match highlight foreground
-	NoticeFg    lipgloss.Color   // transient toast foreground
-	Gradient    []lipgloss.Color // multi-stop logo gradient
+	Brand       color.Color   // primary brand accent (Muse, headings)
+	BrandBg     color.Color   // pill badge background
+	BrandFg     color.Color   // pill badge foreground
+	User        color.Color   // user speaker accent
+	Muse        color.Color   // assistant speaker accent
+	Success     color.Color   // healthy status dots, ok states
+	Warning     color.Color   // approvals, tools, banners, queue
+	Error       color.Color   // errors, failed commands
+	Shell       color.Color   // ! local shell mode
+	Text        color.Color   // primary readable foreground
+	Subtext     color.Color   // secondary metadata
+	Muted       color.Color   // subtle dividers, tracks, hints
+	SelectedBg  color.Color   // highlight bar background
+	SelectedFg  color.Color   // highlight bar foreground
+	KeyFg       color.Color   // keycap foreground
+	KeyBg       color.Color   // keycap background
+	SurfaceBg   color.Color   // subtle card/bar tint
+	SurfaceAlt  color.Color   // elevated card/sidebar surface
+	Border      color.Color   // idle hairline border
+	BorderFocus color.Color   // active/focused border
+	BadgeBg     color.Color   // category/telemetry pill background
+	BadgeFg     color.Color   // category/telemetry pill foreground
+	MatchFg     color.Color   // fuzzy match highlight foreground
+	NoticeFg    color.Color   // transient toast foreground
+	Gradient    []color.Color // multi-stop logo gradient
 }
 
 var tuiThemeOrder = []string{"dark", "light", "catppuccin", "nord", "emerald"}
@@ -77,7 +78,7 @@ var tuiThemes = map[string]tuiPalette{
 		BadgeFg:     lipgloss.Color("#7DCFFF"),
 		MatchFg:     lipgloss.Color("#FF9E64"),
 		NoticeFg:    lipgloss.Color("#7DCFFF"),
-		Gradient: []lipgloss.Color{
+		Gradient: []color.Color{
 			lipgloss.Color("#7DCFFF"),
 			lipgloss.Color("#7AA2F7"),
 			lipgloss.Color("#9D7CD8"),
@@ -112,7 +113,7 @@ var tuiThemes = map[string]tuiPalette{
 		BadgeFg:     lipgloss.Color("#1D4ED8"),
 		MatchFg:     lipgloss.Color("#C2410C"),
 		NoticeFg:    lipgloss.Color("#1D4ED8"),
-		Gradient: []lipgloss.Color{
+		Gradient: []color.Color{
 			lipgloss.Color("#0284C7"),
 			lipgloss.Color("#2E59D9"),
 			lipgloss.Color("#5B3FD1"),
@@ -147,7 +148,7 @@ var tuiThemes = map[string]tuiPalette{
 		BadgeFg:     lipgloss.Color("#89DCEB"),
 		MatchFg:     lipgloss.Color("#FAB387"),
 		NoticeFg:    lipgloss.Color("#89DCEB"),
-		Gradient: []lipgloss.Color{
+		Gradient: []color.Color{
 			lipgloss.Color("#89DCEB"),
 			lipgloss.Color("#89B4FA"),
 			lipgloss.Color("#CBA6F7"),
@@ -182,7 +183,7 @@ var tuiThemes = map[string]tuiPalette{
 		BadgeFg:     lipgloss.Color("#8FBCBB"),
 		MatchFg:     lipgloss.Color("#EBCB8B"),
 		NoticeFg:    lipgloss.Color("#8FBCBB"),
-		Gradient: []lipgloss.Color{
+		Gradient: []color.Color{
 			lipgloss.Color("#8FBCBB"),
 			lipgloss.Color("#88C0D0"),
 			lipgloss.Color("#81A1C1"),
@@ -217,7 +218,7 @@ var tuiThemes = map[string]tuiPalette{
 		BadgeFg:     lipgloss.Color("#38BDF8"),
 		MatchFg:     lipgloss.Color("#FBBF24"),
 		NoticeFg:    lipgloss.Color("#38BDF8"),
-		Gradient: []lipgloss.Color{
+		Gradient: []color.Color{
 			lipgloss.Color("#6EE7B7"),
 			lipgloss.Color("#34D399"),
 			lipgloss.Color("#2DD4BF"),

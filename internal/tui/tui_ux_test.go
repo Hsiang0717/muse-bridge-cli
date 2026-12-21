@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"muse/internal/config"
 	"muse/internal/session"
@@ -196,14 +196,14 @@ func testModel(t *testing.T) tuiModel {
 
 func typeText(m tuiModel, text string) tuiModel {
 	for _, r := range text {
-		m2, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m2, _ := m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
 		m = m2.(tuiModel)
 	}
 	return m
 }
 
-func pressKey(m tuiModel, key tea.KeyType) tuiModel {
-	m2, _ := m.Update(tea.KeyMsg{Type: key})
+func pressKey(m tuiModel, key rune) tuiModel {
+	m2, _ := m.Update(tea.KeyPressMsg{Code: key})
 	return m2.(tuiModel)
 }
 
@@ -213,7 +213,7 @@ func TestTUISlashMenuStateMachine(t *testing.T) {
 	if !m.comp.Open || len(m.comp.Items) != len(slashCommands) {
 		t.Fatalf("slash menu did not open with all commands: %+v", m.comp)
 	}
-	if view := m.View(); !strings.Contains(view, "/project") ||
+	if view := m.View().Content; !strings.Contains(view, "/project") ||
 		!strings.Contains(view, "Enter/Tab") {
 		t.Fatalf("menu not in view:\n%s", view)
 	}
@@ -281,7 +281,7 @@ func TestTUIFileMenuAndShortcutOverlay(t *testing.T) {
 	if !m.showShortcuts {
 		t.Fatal("? did not open shortcut overlay")
 	}
-	if view := m.View(); !strings.Contains(view, "快捷鍵") ||
+	if view := m.View().Content; !strings.Contains(view, "快捷鍵") ||
 		!strings.Contains(view, "PgUp") {
 		t.Fatalf("overlay not in view:\n%s", view)
 	}
@@ -298,7 +298,7 @@ func TestTUIWelcomeHeaderFooterVisible(t *testing.T) {
 	m.hc = session.HCStatus{Checked: true, Available: true, Found: true,
 		Name: "muse", Address: "t8j", State: "live"}
 	m.lines = welcomeLines(m.sess, true, m.hc)
-	view := m.View()
+	view := stripANSI(m.View().Content)
 	for _, want := range []string{
 		"專案:", "Session: muse: proj", "file MCP:", "hc: muse@t8j",
 		"hc send muse", "/help", "? 快捷鍵", "/ 指令", "@ 檔案", "Esc 中斷",

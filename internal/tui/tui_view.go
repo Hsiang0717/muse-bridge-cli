@@ -10,7 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"muse/internal/i18n"
 	"muse/internal/session"
@@ -21,7 +22,7 @@ import (
 // overflows; long titles/details/options wrap inside the box.
 func (m *tuiModel) approvalBox() string {
 	a := m.pending[0]
-	inner := max(m.view.Width-4, 20) // border 2 + padding 2
+	inner := max(m.view.Width()-4, 20) // border 2 + padding 2
 	var lines []string
 	lines = append(lines, wrapLine(warnStyle.Render(i18n.T("⚠ 核准請求: "))+accentStyle.Render(session.SanitizeDisplayText(a.Title)), inner)...)
 	if m.pickerDetail && a.Detail != "" {
@@ -172,7 +173,7 @@ func (m tuiModel) completionMenuCompact() string {
 
 func (m tuiModel) renderShortcutsBody() string {
 	lines := shortcutLines()
-	h := max(m.view.Height, 1)
+	h := max(m.view.Height(), 1)
 	off := min(max(m.shortcutsOffset, 0), max(len(lines)-h, 0))
 	end := min(off+h, len(lines))
 	shown := make([]string, 0, h)
@@ -345,28 +346,31 @@ func (m tuiModel) renderFramedComposer(mode string, draftLines []string, inputLi
 	return out
 }
 
-func (m tuiModel) View() string {
+func (m tuiModel) View() tea.View {
 	if !m.ready {
-		return "loading..."
+		v := tea.NewView("loading...")
+		v.AltScreen = true
+		v.MouseMode = tea.MouseModeCellMotion
+		return v
 	}
 	header := headerLines(m.sess, m.sessReady, m.hc, m.width)
 	for i := range header {
 		header[i] = session.SanitizeDisplayText(header[i])
 	}
 	chatPaneW := m.chatAreaWidth()
-	rawBody := applySelectionHighlight(m.view.View(), m.sel, m.view.YOffset, m.view.Width)
+	rawBody := applySelectionHighlight(m.view.View(), m.sel, m.view.YOffset(), m.view.Width())
 	rawBody = padBodyLeft(rawBody, m.chatLeftOffset())
 	body := renderWithScrollbar(
 		rawBody,
-		max(chatPaneW-scrollbarCols, 10), m.view.Height,
-		m.view.TotalLineCount(), m.view.YOffset)
+		max(chatPaneW-scrollbarCols, 10), m.view.Height(),
+		m.view.TotalLineCount(), m.view.YOffset())
 	if m.panel.Open {
 		body = m.panelView()
 	} else if m.showShortcuts {
 		body = m.renderShortcutsBody()
 	}
 	if m.sidebarVisible() {
-		body = joinSideBySide(body, m.renderSidebar(m.view.Height), chatPaneW, sidebarWidth, m.view.Height)
+		body = joinSideBySide(body, m.renderSidebar(m.view.Height()), chatPaneW, sidebarWidth, m.view.Height())
 	}
 	parts := []string{header[0], header[1]}
 	if m.updateBanner != "" {
@@ -409,5 +413,21 @@ func (m tuiModel) View() string {
 			renderFooterBar(statusLeft, keyHints, m.width),
 		)
 	}
-	return fitFrame(parts, m.width, m.height)
+	v := tea.NewView(fitFrame(parts, m.width, m.height))
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
+	if !m.panel.Open && !m.showShortcuts && !m.approvalActive() {
+		if c := m.input.Cursor(); c != nil {
+			inputRow := m.height - 2
+			offsetX := lipgloss.Width(m.promptGlyph())
+			if m.composerFramed() {
+				inputRow = m.height - 3
+				offsetX += 2 // "│ "
+			}
+			c.X = min(max(c.X+offsetX, 0), max(m.width-1, 0))
+			c.Y = min(max(c.Y+inputRow, 0), max(m.height-1, 0))
+			v.Cursor = c
+		}
+	}
+	return v
 }

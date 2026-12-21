@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"muse/internal/session"
 )
@@ -18,7 +18,7 @@ func shellTestModel() tuiModel {
 	return m
 }
 
-func sendKey(m tuiModel, msg tea.KeyMsg) (tuiModel, tea.Cmd) {
+func sendKey(m tuiModel, msg tea.Msg) (tuiModel, tea.Cmd) {
 	mm, cmd := m.Update(msg)
 	return mm.(tuiModel), cmd
 }
@@ -39,12 +39,12 @@ func TestShellModeEnterExit(t *testing.T) {
 	if !strings.Contains(m.input.Placeholder, "本機指令") {
 		t.Fatalf("placeholder = %q", m.input.Placeholder)
 	}
-	if view := stripANSI(m.View()); !strings.Contains(view, "本機指令模式") ||
+	if view := stripANSI(m.View().Content); !strings.Contains(view, "本機指令模式") ||
 		!strings.Contains(view, "! 輸入本機指令") {
 		t.Fatalf("view missing shell mode indicators:\n%s", view)
 	}
 	// Backspace on empty command exits (deleting the !).
-	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyBackspace})
+	m, _ = sendKey(m, tea.KeyPressMsg{Code: tea.KeyBackspace})
 	if m.shellMode {
 		t.Fatal("backspace on empty should exit shell mode")
 	}
@@ -89,7 +89,7 @@ func TestShellModeExecuteReturnsToNormal(t *testing.T) {
 		t.Fatalf("history = %v", m.history)
 	}
 	// History recall re-enters bash mode without the ! in value.
-	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyUp})
+	m, _ = sendKey(m, tea.KeyPressMsg{Code: tea.KeyUp})
 	if !m.shellMode || m.input.Value() != "echo hi" {
 		t.Fatalf("recall: mode=%v value=%q", m.shellMode, m.input.Value())
 	}
@@ -98,7 +98,7 @@ func TestShellModeExecuteReturnsToNormal(t *testing.T) {
 func TestShellModePasteAndLiteralBang(t *testing.T) {
 	m := shellTestModel()
 	// Pasting !cmd converts to bash mode.
-	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("!ls -la"), Paste: true})
+	m, _ = sendKey(m, tea.PasteMsg{Content: "!ls -la"})
 	if !m.shellMode || m.input.Value() != "ls -la" {
 		t.Fatalf("paste: mode=%v value=%q", m.shellMode, m.input.Value())
 	}

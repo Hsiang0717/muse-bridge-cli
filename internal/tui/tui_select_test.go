@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestSelectionOrderedAndLineRange(t *testing.T) {
@@ -101,8 +101,25 @@ func TestHighlightLineReverse(t *testing.T) {
 	}
 }
 
-func mouse(m tuiModel, action tea.MouseAction, button tea.MouseButton, x, y int) (tuiModel, tea.Cmd) {
-	m2, cmd := m.Update(tea.MouseMsg{X: x, Y: y, Button: button, Action: action})
+type testMouseAction int
+
+const (
+	actionPress testMouseAction = iota
+	actionMotion
+	actionRelease
+)
+
+func mouse(m tuiModel, action testMouseAction, button tea.MouseButton, x, y int) (tuiModel, tea.Cmd) {
+	var msg tea.MouseMsg
+	switch action {
+	case actionPress:
+		msg = tea.MouseClickMsg{X: x, Y: y, Button: button}
+	case actionMotion:
+		msg = tea.MouseMotionMsg{X: x, Y: y, Button: button}
+	case actionRelease:
+		msg = tea.MouseReleaseMsg{X: x, Y: y, Button: button}
+	}
+	m2, cmd := m.Update(msg)
 	return m2.(tuiModel), cmd
 }
 
@@ -116,18 +133,18 @@ func TestMouseDragSelectAndCopyOnRelease(t *testing.T) {
 	m.view.GotoTop()
 	m.syncFollowState()
 	// Press at content line 0 col 0 (screen Y=2), drag to line 1.
-	m, _ = mouse(m, tea.MouseActionPress, tea.MouseButtonLeft, 0, 2)
+	m, _ = mouse(m, actionPress, tea.MouseLeft, 0, 2)
 	if !m.sel.active || !m.sel.dragging {
 		t.Fatal("press did not start selection")
 	}
-	m, _ = mouse(m, tea.MouseActionMotion, tea.MouseButtonLeft, 5, 3)
+	m, _ = mouse(m, actionMotion, tea.MouseLeft, 5, 3)
 	if !m.sel.moved {
 		t.Fatal("drag did not mark moved")
 	}
-	if view := m.View(); !strings.Contains(view, "\x1b[7m") {
+	if view := m.View().Content; !strings.Contains(view, "\x1b[7m") {
 		t.Fatal("selection highlight missing from view")
 	}
-	m, _ = mouse(m, tea.MouseActionRelease, tea.MouseButtonNone, 5, 3)
+	m, _ = mouse(m, actionRelease, tea.MouseNone, 5, 3)
 	if m.sel.dragging || !m.sel.active {
 		t.Fatal("release should keep selection, stop dragging")
 	}
@@ -139,8 +156,8 @@ func TestMouseDragSelectAndCopyOnRelease(t *testing.T) {
 	}
 	// Plain click clears the selection and does not copy.
 	copied = ""
-	m, _ = mouse(m, tea.MouseActionPress, tea.MouseButtonLeft, 3, 4)
-	m, _ = mouse(m, tea.MouseActionRelease, tea.MouseButtonNone, 3, 4)
+	m, _ = mouse(m, actionPress, tea.MouseLeft, 3, 4)
+	m, _ = mouse(m, actionRelease, tea.MouseNone, 3, 4)
 	if m.sel.active {
 		t.Fatal("plain click did not clear selection")
 	}
@@ -159,7 +176,7 @@ func TestCopyKeysAndEsc(t *testing.T) {
 	m.sel = textSelection{active: true, moved: true,
 		anchorLn: 0, anchorCl: 0, headLn: 0, headCl: 3}
 	// Ctrl+C with selection copies, does not quit.
-	m2, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	m2, cmd := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	m = m2.(tuiModel)
 	if copied != "line" {
 		t.Fatalf("ctrl+c copy = %q", copied)
@@ -173,7 +190,7 @@ func TestCopyKeysAndEsc(t *testing.T) {
 		t.Fatal("esc did not clear selection")
 	}
 	// Ctrl+C without selection quits.
-	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	_, cmd = m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	if cmd == nil {
 		t.Fatal("ctrl+c without selection should quit")
 	}
@@ -181,13 +198,12 @@ func TestCopyKeysAndEsc(t *testing.T) {
 	m.sel = textSelection{active: true, moved: true,
 		anchorLn: 1, anchorCl: 5, headLn: 1, headCl: 5}
 	copied = ""
-	m2, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'C'},
-		Alt: false})
+	m2, _ = m.Update(tea.KeyPressMsg{Code: 'C', Text: "C"})
 	_ = m2
 	// Bubbletea represents ctrl+shift+c via string when the
 	// terminal reports it; drive the handler through Update with
 	// a synthetic key whose String() is ctrl+shift+c if possible.
-	if s := (tea.KeyMsg{Type: tea.KeyCtrlC}).String(); s != "ctrl+c" {
+	if s := (tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}).String(); s != "ctrl+c" {
 		t.Fatalf("unexpected ctrl+c string %q", s)
 	}
 	m.copySelection()
@@ -200,7 +216,7 @@ func TestShiftArrowsExtendSelection(t *testing.T) {
 	m := scrollModel(t, 100)
 	// No selection yet: shift+up starts one at the last visible
 	// line and extends up.
-	m2, _ := m.Update(tea.KeyMsg{Type: tea.KeyShiftUp})
+	m2, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModShift})
 	m = m2.(tuiModel)
 	if !m.sel.active {
 		t.Fatal("shift+up did not start selection")
@@ -209,12 +225,12 @@ func TestShiftArrowsExtendSelection(t *testing.T) {
 	if m.sel.headLn != anchor-1 {
 		t.Fatalf("head = %d, anchor = %d", m.sel.headLn, anchor)
 	}
-	m2, _ = m.Update(tea.KeyMsg{Type: tea.KeyShiftRight})
+	m2, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModShift})
 	m = m2.(tuiModel)
 	if m.sel.headCl != 1 {
 		t.Fatalf("shift+right head col = %d", m.sel.headCl)
 	}
-	m2, _ = m.Update(tea.KeyMsg{Type: tea.KeyShiftDown})
+	m2, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown, Mod: tea.ModShift})
 	m = m2.(tuiModel)
 	if m.sel.headLn != anchor {
 		t.Fatalf("shift+down head = %d, want %d", m.sel.headLn, anchor)
@@ -227,19 +243,19 @@ func TestSelectionAutoScrollAtEdge(t *testing.T) {
 	m.syncFollowState()
 	// Start drag mid-view, drag to top edge: view scrolls up and
 	// head extends into newly revealed lines.
-	m, _ = mouse(m, tea.MouseActionPress, tea.MouseButtonLeft, 0, 10)
+	m, _ = mouse(m, actionPress, tea.MouseLeft, 0, 10)
 	anchorLn := m.sel.anchorLn
-	m, _ = mouse(m, tea.MouseActionMotion, tea.MouseButtonLeft, 0, 2)
-	if m.view.YOffset != 49 {
-		t.Fatalf("edge auto-scroll offset = %d, want 49", m.view.YOffset)
+	m, _ = mouse(m, actionMotion, tea.MouseLeft, 0, 2)
+	if m.view.YOffset() != 49 {
+		t.Fatalf("edge auto-scroll offset = %d, want 49", m.view.YOffset())
 	}
 	if m.sel.headLn != 49 || m.sel.headLn >= anchorLn {
 		t.Fatalf("head after auto-scroll = %d (anchor %d)", m.sel.headLn, anchorLn)
 	}
 	// Drag to bottom edge: scrolls down.
-	m, _ = mouse(m, tea.MouseActionMotion, tea.MouseButtonLeft, 0, 2+m.view.Height-1)
-	if m.view.YOffset != 50 {
-		t.Fatalf("bottom edge auto-scroll offset = %d, want 50", m.view.YOffset)
+	m, _ = mouse(m, actionMotion, tea.MouseLeft, 0, 2+m.view.Height()-1)
+	if m.view.YOffset() != 50 {
+		t.Fatalf("bottom edge auto-scroll offset = %d, want 50", m.view.YOffset())
 	}
 }
 
@@ -251,24 +267,24 @@ func TestSelectionSurvivesScrollAndScrollbarUntouched(t *testing.T) {
 	m := scrollModel(t, 100)
 	m.view.GotoTop()
 	m.syncFollowState()
-	m, _ = mouse(m, tea.MouseActionPress, tea.MouseButtonLeft, 0, 2)
-	m, _ = mouse(m, tea.MouseActionMotion, tea.MouseButtonLeft, 5, 3)
-	m, _ = mouse(m, tea.MouseActionRelease, tea.MouseButtonNone, 5, 3)
+	m, _ = mouse(m, actionPress, tea.MouseLeft, 0, 2)
+	m, _ = mouse(m, actionMotion, tea.MouseLeft, 5, 3)
+	m, _ = mouse(m, actionRelease, tea.MouseNone, 5, 3)
 	// Scroll away and back: selection coords are content-based.
-	m = wheel(m, tea.MouseButtonWheelDown, true, 10, 5)
+	m = wheel(m, tea.MouseWheelDown, true, 10, 5)
 	if !m.sel.active {
 		t.Fatal("scroll cleared selection")
 	}
-	if got := extractSelectionText(m.contentLines, m.sel, m.view.Width); got != "line 0\nline 1" {
+	if got := extractSelectionText(m.contentLines, m.sel, m.view.Width()); got != "line 0\nline 1" {
 		t.Fatalf("extract after scroll = %q", got)
 	}
 	// Press on scrollbar column still jumps, does not select.
 	m.clearSelection()
-	m, _ = mouse(m, tea.MouseActionPress, tea.MouseButtonLeft, m.width-1, 2)
+	m, _ = mouse(m, actionPress, tea.MouseLeft, m.width-1, 2)
 	if m.sel.active {
 		t.Fatal("scrollbar press started selection")
 	}
-	if m.view.YOffset != 0 {
-		t.Fatalf("scrollbar jump offset = %d", m.view.YOffset)
+	if m.view.YOffset() != 0 {
+		t.Fatalf("scrollbar jump offset = %d", m.view.YOffset())
 	}
 }

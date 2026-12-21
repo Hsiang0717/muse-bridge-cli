@@ -24,7 +24,7 @@ import (
 	"fmt"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"muse/internal/i18n"
 	"muse/internal/session"
@@ -85,7 +85,7 @@ func (m tuiModel) optionRowRange() (int, int) {
 	if rows == 0 {
 		return -1, -1
 	}
-	start := m.bodyTop() + m.view.Height + m.compMenuRows()
+	start := m.bodyTop() + m.view.Height() + m.compMenuRows()
 	return start, start + rows
 }
 

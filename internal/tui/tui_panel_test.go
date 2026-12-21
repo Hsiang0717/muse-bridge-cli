@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"muse/internal/session"
 )
@@ -23,8 +23,8 @@ func TestBareSwitchCommandsOpenMenusNotChat(t *testing.T) {
 		if linesSnapshot(m) != before {
 			t.Fatalf("%s appended chat text:\n%s", cmd, linesSnapshot(m))
 		}
-		if !strings.Contains(m.View(), "子選單") {
-			t.Fatalf("%s menu not in view:\n%s", cmd, m.View())
+		if !strings.Contains(m.View().Content, "子選單") {
+			t.Fatalf("%s menu not in view:\n%s", cmd, m.View().Content)
 		}
 	}
 	// Current value is preselected and marked.
@@ -57,7 +57,7 @@ func TestInfoCommandsOpenPanelsNotChat(t *testing.T) {
 		if linesSnapshot(m) != before {
 			t.Fatalf("%s appended chat text", cmd)
 		}
-		if view := m.View(); !strings.Contains(view, "Esc") {
+		if view := m.View().Content; !strings.Contains(view, "Esc") {
 			t.Fatalf("%s panel hint missing:\n%s", cmd, view)
 		}
 		// Esc cancels with no trace.
@@ -147,14 +147,12 @@ func TestSessionListPanelCurrentAndMouse(t *testing.T) {
 	if !cur.Current || cur.Action != "/session s2" {
 		t.Fatalf("session current not preselected/marked: %+v", cur)
 	}
-	if view := m.View(); !strings.Contains(view, "目前") {
+	if view := m.View().Content; !strings.Contains(view, "目前") {
 		t.Fatalf("session current mark missing:\n%s", view)
 	}
 	// Mouse click on the first item (default) activates it.
 	clickY := m.bodyTop() + 2
-	m3, cmd := m.Update(tea.MouseMsg{
-		X: 3, Y: clickY, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress,
-	})
+	m3, cmd := m.Update(tea.MouseClickMsg{X: 3, Y: clickY, Button: tea.MouseLeft})
 	m = m3.(tuiModel)
 	if m.panel.Open || cmd == nil {
 		t.Fatalf("panel mouse click did not activate: open=%v cmd=%v", m.panel.Open, cmd)
@@ -169,7 +167,7 @@ func TestPanelNarrowLayout(t *testing.T) {
 	m2, _ := m.Update(tea.WindowSizeMsg{Width: 40, Height: 16})
 	m = m2.(tuiModel)
 	m.slash("/help")
-	view := m.View()
+	view := m.View().Content
 	if got := len(strings.Split(view, "\n")); got != 16 {
 		t.Fatalf("panel view height = %d, want 16:\n%s", got, view)
 	}

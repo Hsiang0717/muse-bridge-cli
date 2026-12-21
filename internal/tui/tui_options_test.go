@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"muse/internal/session"
 )
@@ -52,7 +52,7 @@ func TestOptionPromptActivatesFromSync(t *testing.T) {
 		t.Fatalf("summary missing or token leaked:\n%s", joined)
 	}
 	m.refresh()
-	view := stripANSI(m.View())
+	view := stripANSI(m.View().Content)
 	if session.ContainsInternalMarker(view) || !strings.Contains(view, "› 部署") ||
 		!strings.Contains(view, "Enter 送出") {
 		t.Fatalf("option menu missing in view:\n%s", view)
@@ -70,9 +70,9 @@ func TestOptionKeyboardSendExactTextOnce(t *testing.T) {
 	if m.activeOptions.idx != 1 {
 		t.Fatalf("down idx = %d", m.activeOptions.idx)
 	}
-	m2, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlN})
+	m2, _ := m.Update(tea.KeyPressMsg{Code: 'n', Mod: tea.ModCtrl})
 	m = m2.(tuiModel)
-	m2, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
+	m2, _ = m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
 	m = m2.(tuiModel)
 	if m.activeOptions.idx != 1 {
 		t.Fatalf("ctrl+n/p idx = %d", m.activeOptions.idx)
@@ -150,7 +150,7 @@ func TestOptionTypingNotBlocked(t *testing.T) {
 	m.sender = captureSender(sent)
 	m.renderSync([]session.SyncMessage{optionSyncMsg(10, "a1", "部署", "先不要")})
 	m = typeText(m, "先等一下")
-	m2, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m2, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = m2.(tuiModel)
 	if !m.enterPending || cmd == nil {
 		t.Fatalf("typed enter should defer behind confirm timer: pending=%v cmd=%v", m.enterPending, cmd != nil)
@@ -178,10 +178,7 @@ func TestOptionMouseClickSends(t *testing.T) {
 		t.Fatalf("option rows = %d..%d", start, end)
 	}
 	// Click second option row.
-	m2, _ := m.Update(tea.MouseMsg{
-		X: 3, Y: start + 1,
-		Button: tea.MouseButtonLeft, Action: tea.MouseActionPress,
-	})
+	m2, _ := m.Update(tea.MouseClickMsg{X: 3, Y: start + 1, Button: tea.MouseLeft})
 	m = m2.(tuiModel)
 	if got := waitSent(t, sent); got != "先不要" {
 		t.Fatalf("click sent %q", got)

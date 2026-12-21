@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"muse/internal/i18n"
 	"muse/internal/mcp"
@@ -84,13 +84,13 @@ func TestSidebarToggleAndLayout(t *testing.T) {
 	m.jobs = []tuiJob{{ID: "j1", Label: "go test", Status: "running", StartedAt: time.Now().Add(-5 * time.Second)}}
 	m.recentDiffs = []mcp.DiffEntry{{At: time.Now(), Path: "tui_view.go", Lines: []string{"- old", "+ new"}}}
 
-	m2, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlB})
+	m2, _ := m.Update(tea.KeyPressMsg{Code: 'b', Mod: tea.ModCtrl})
 	m = m2.(tuiModel)
 	if !m.sidebarVisible() {
 		t.Fatal("Ctrl+B should open sidebar on 140-col terminal")
 	}
 	assertLayout(t, "sidebar-open-140x40", m, 140, 40)
-	view := stripANSI(m.View())
+	view := stripANSI(m.View().Content)
 	for _, want := range []string{"工作區", "連線狀態", "背景任務", "近期修改", "go test", "tui_view.go", "subagent 2"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("sidebar missing %q", want)
@@ -129,7 +129,7 @@ func TestFramedComposerAndFloatingSlashCardAcrossModes(t *testing.T) {
 		m.layout()
 		mMenu := typeText(m, "/th")
 		assertLayout(t, "slash-card-fuzzy", mMenu, w, h)
-		if mMenu.compFramed() && !strings.Contains(stripANSI(mMenu.View()), "╭") {
+		if mMenu.compFramed() && !strings.Contains(stripANSI(mMenu.View().Content), "╭") {
 			t.Errorf("[%dx%d] expected rounded floating slash card border", w, h)
 		}
 	}

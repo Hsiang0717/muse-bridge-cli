@@ -23,7 +23,7 @@ import (
 
 	"github.com/atotto/clipboard"
 	"github.com/aymanbagabas/go-osc52/v2"
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/mattn/go-runewidth"
 
 	"muse/internal/config"
@@ -257,7 +257,7 @@ var clipboardWrite = func(text string) error {
 // copySelection copies the current selection and reports via the
 // footer notice. Returns false when there is nothing to copy.
 func (m *tuiModel) copySelection() bool {
-	text := extractSelectionText(m.contentLines, m.sel, m.view.Width)
+	text := extractSelectionText(m.contentLines, m.sel, m.view.Width())
 	if text == "" {
 		return false
 	}
@@ -288,12 +288,12 @@ func (m tuiModel) screenToContent(x, y int) (ln, cl int, ok bool) {
 		return 0, 0, false
 	}
 	row := y - m.bodyTop() // header 2 rows + banner?
-	row = min(max(row, 0), max(m.view.Height-1, 0))
-	ln = m.view.YOffset + row
+	row = min(max(row, 0), max(m.view.Height()-1, 0))
+	ln = m.view.YOffset() + row
 	if total := len(m.contentLines); total > 0 {
 		ln = min(ln, total-1)
 	}
-	cl = min(max(x-m.chatLeftOffset(), 0), max(m.view.Width-1, 0))
+	cl = min(max(x-m.chatLeftOffset(), 0), max(m.view.Width()-1, 0))
 	return ln, cl, true
 }
 
@@ -303,8 +303,9 @@ func (m tuiModel) screenToContent(x, y int) (ln, cl int, ok bool) {
 // edge auto-scrolls one line per motion event and extends the
 // selection into the newly revealed content.
 func (m *tuiModel) handleSelectionMouse(msg tea.MouseMsg) (handled bool) {
+	ev := msg.Mouse()
 	// Release: button may be reported as none.
-	if msg.Action == tea.MouseActionRelease {
+	if _, isRelease := msg.(tea.MouseReleaseMsg); isRelease {
 		if !m.sel.dragging {
 			return false
 		}
@@ -318,16 +319,16 @@ func (m *tuiModel) handleSelectionMouse(msg tea.MouseMsg) (handled bool) {
 		}
 		return true
 	}
-	if msg.Button != tea.MouseButtonLeft {
+	if ev.Button != tea.MouseLeft {
 		return false
 	}
-	inViewport := msg.Y >= m.bodyTop() && msg.Y < m.bodyTop()+m.view.Height
-	switch msg.Action {
-	case tea.MouseActionPress:
+	inViewport := ev.Y >= m.bodyTop() && ev.Y < m.bodyTop()+m.view.Height()
+	switch msg.(type) {
+	case tea.MouseClickMsg:
 		if !inViewport || m.showShortcuts {
 			return false
 		}
-		ln, cl, ok := m.screenToContent(msg.X, msg.Y)
+		ln, cl, ok := m.screenToContent(ev.X, ev.Y)
 		if !ok {
 			return false // scrollbar columns
 		}
@@ -336,22 +337,22 @@ func (m *tuiModel) handleSelectionMouse(msg tea.MouseMsg) (handled bool) {
 			anchorLn: ln, anchorCl: cl, headLn: ln, headCl: cl,
 		}
 		return true
-	case tea.MouseActionMotion:
+	case tea.MouseMotionMsg:
 		if !m.sel.dragging {
 			return false
 		}
 		// Auto-scroll at the edges so a drag can extend past the
 		// visible range.
-		if msg.Y <= m.bodyTop() {
+		if ev.Y <= m.bodyTop() {
 			m.scrollLines(-1)
-		} else if msg.Y >= m.bodyTop()+m.view.Height-1 {
+		} else if ev.Y >= m.bodyTop()+m.view.Height()-1 {
 			m.scrollLines(1)
 		}
-		ln, cl, ok := m.screenToContent(msg.X, msg.Y)
+		ln, cl, ok := m.screenToContent(ev.X, ev.Y)
 		if !ok {
-			cl = max(m.view.Width-1, 0)
-			row := min(max(msg.Y-m.bodyTop(), 0), max(m.view.Height-1, 0))
-			ln = m.view.YOffset + row
+			cl = max(m.view.Width()-1, 0)
+			row := min(max(ev.Y-m.bodyTop(), 0), max(m.view.Height()-1, 0))
+			ln = m.view.YOffset() + row
 			if total := len(m.contentLines); total > 0 {
 				ln = min(ln, total-1)
 			}
@@ -370,7 +371,7 @@ func (m *tuiModel) handleSelectionMouse(msg tea.MouseMsg) (handled bool) {
 // The view follows the head when it leaves the visible range.
 func (m *tuiModel) extendSelectionKeyboard(key string) {
 	if !m.sel.active {
-		ln := min(m.view.YOffset+m.view.Height-1, max(len(m.contentLines)-1, 0))
+		ln := min(m.view.YOffset()+m.view.Height()-1, max(len(m.contentLines)-1, 0))
 		m.sel = textSelection{active: true, moved: true,
 			anchorLn: ln, anchorCl: 0, headLn: ln, headCl: 0}
 	}
@@ -382,15 +383,15 @@ func (m *tuiModel) extendSelectionKeyboard(key string) {
 	case "shift+left":
 		m.sel.headCl = max(m.sel.headCl-1, 0)
 	case "shift+right":
-		m.sel.headCl = min(m.sel.headCl+1, max(m.view.Width-1, 0))
+		m.sel.headCl = min(m.sel.headCl+1, max(m.view.Width()-1, 0))
 	}
 	m.sel.moved = true
 	// Keep the head visible.
-	if m.sel.headLn < m.view.YOffset {
+	if m.sel.headLn < m.view.YOffset() {
 		m.view.SetYOffset(m.sel.headLn)
 		m.syncFollowState()
-	} else if m.sel.headLn >= m.view.YOffset+m.view.Height {
-		m.view.SetYOffset(m.sel.headLn - m.view.Height + 1)
+	} else if m.sel.headLn >= m.view.YOffset()+m.view.Height() {
+		m.view.SetYOffset(m.sel.headLn - m.view.Height() + 1)
 		m.syncFollowState()
 	}
 }

@@ -28,11 +28,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/glamour"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/glamour/v2"
+	"charm.land/lipgloss/v2"
 
 	"muse/internal/config"
 	"muse/internal/i18n"
@@ -71,6 +71,7 @@ func initialTUIModel(sender *session.GatewaySender) tuiModel {
 	ti := textinput.New()
 	ti.Prompt = ""
 	ti.Placeholder = placeholderFor(false, 0, false, 0)
+	ti.SetVirtualCursor(false)
 	ti.Focus()
 	ti.CharLimit = 8000
 	m := tuiModel{
@@ -117,7 +118,7 @@ func (m tuiModel) Init() tea.Cmd {
 	if m.restoreSession != nil {
 		sessCmd = switchSessionCmd(m.sender, *m.restoreSession)
 	}
-	return tea.Batch(tea.EnableBracketedPaste, textinput.Blink, fetchApprovalsCmd(m.sender), tickCmd(), startEventsCmd(m),
+	return tea.Batch(textinput.Blink, fetchApprovalsCmd(m.sender), tickCmd(), startEventsCmd(m),
 		sessCmd, hcStatusCmd(), jobsCmd())
 }
 
@@ -259,13 +260,13 @@ func (m *tuiModel) layout() {
 	if h < 1 {
 		h = 1
 	}
-	m.view.Width = m.chatContentWidth()
-	m.view.Height = h
+	m.view.SetWidth(m.chatContentWidth())
+	m.view.SetHeight(h)
 	inputMargin := 4
 	if m.composerFramed() {
 		inputMargin = 8 // "│ " + prompt + " │"
 	}
-	m.input.Width = max(m.width-inputMargin, 10)
+	m.input.SetWidth(max(m.width-inputMargin, 10))
 }
 
 func (m *tuiModel) compVisibleCount() int {
@@ -291,7 +292,7 @@ func (m *tuiModel) compVisibleCount() int {
 // viewport width (glamour defaults to 80, which truncates on
 // narrow terminals and wastes wide ones).
 func (m *tuiModel) renderMarkdown(text string) string {
-	width := m.view.Width
+	width := m.view.Width()
 	if width <= 0 {
 		width = max(m.width-scrollbarCols, 20)
 	}
@@ -732,18 +733,18 @@ func (m *tuiModel) refresh() {
 	// welcome paths, and tool lines wrap instead of being cut off
 	// at the right edge. contentLines is the wrapped coordinate
 	// space, keeping mouse selection aligned with what's shown.
-	if m.view.Width > 0 {
+	if m.view.Width() > 0 {
 		var wrapped []string
 		for _, l := range strings.Split(content, "\n") {
-			wrapped = append(wrapped, wrapLine(l, m.view.Width)...)
+			wrapped = append(wrapped, wrapLine(l, m.view.Width())...)
 		}
 		content = strings.Join(wrapped, "\n")
 	}
 	m.contentLines = strings.Split(content, "\n")
 	changed := content != m.lastContent
 	wasNear := m.followBottom ||
-		isNearBottom(m.view.YOffset, m.view.TotalLineCount(), m.view.Height)
-	oldOffset := m.view.YOffset
+		isNearBottom(m.view.YOffset(), m.view.TotalLineCount(), m.view.Height())
+	oldOffset := m.view.YOffset()
 	m.view.SetContent(content)
 	total := m.view.TotalLineCount()
 	switch {
@@ -774,7 +775,7 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = max(msg.Width, 20), max(msg.Height, 8)
 		if !m.ready {
-			m.view = viewport.New(max(m.width-scrollbarCols, 10), max(m.height-5, 3))
+			m.view = viewport.New(viewport.WithWidth(max(m.width-scrollbarCols, 10)), viewport.WithHeight(max(m.height-5, 3)))
 			m.ready = true
 		}
 		m.layout()
@@ -880,9 +881,23 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.enterPending = false
 		return m, m.handleSubmitEnter()
+	case tea.PasteMsg:
+		if m.approvalActive() || m.panel.Open || m.showShortcuts || m.histSearch {
+			return m, nil
+		}
+		if handled, cmd := m.handlePaste(msg); handled {
+			return m, cmd
+		}
+		var cmd tea.Cmd
+		m.input, cmd = m.input.Update(msg)
+		m.syncShellFromValue()
+		if c := m.refreshCompletion(); c != nil {
+			return m, tea.Batch(cmd, c)
+		}
+		return m, cmd
 	case tea.MouseMsg:
 		return m, m.handleMouse(msg)
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return m.handleKeyMsg(msg)
 	}
 	var cmd tea.Cmd
@@ -1039,7 +1054,7 @@ func (m *tuiModel) handleSessionMsg(msg sessionMsg) tea.Cmd {
 		m.clearSelection()
 		m.resetOptions()
 		m.resetSessionSync(time.Now())
-		m.lines = welcomeLinesForWidth(m.sess, true, m.hc, max(m.view.Width, 40))
+		m.lines = welcomeLinesForWidth(m.sess, true, m.hc, max(m.view.Width(), 40))
 		m.updatePlaceholder()
 		// Show the tail of history; mark everything seen.
 		msgs := msg.history
@@ -1251,7 +1266,7 @@ func Run(sender *session.GatewaySender) error {
 		WireSessionHooks()
 	}
 	model := initialTUIModel(sender)
-	p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	p := tea.NewProgram(model)
 	// The model is copied by Bubble Tea; hand it the program pointer
 	// through a shared cell set before Run.
 	progCell.Store(p)

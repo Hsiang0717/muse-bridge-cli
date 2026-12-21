@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"muse/internal/protocol"
 )
@@ -23,7 +23,7 @@ func TestFocusPriorityApprovalSwallowsPanelAndComposer(t *testing.T) {
 	m.pickerIdx = 0
 
 	// Right arrow moves approval selection; panel stays open untouched.
-	m2, _ := m.Update(tea.KeyMsg{Type: tea.KeyRight})
+	m2, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 	got := m2.(tuiModel)
 	if got.pickerIdx != 1 {
 		t.Fatalf("pickerIdx = %d, want 1", got.pickerIdx)
@@ -33,7 +33,7 @@ func TestFocusPriorityApprovalSwallowsPanelAndComposer(t *testing.T) {
 	}
 
 	// Esc closes approval modal first, leaving the underlying panel open.
-	m3, _ := got.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m3, _ := got.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	got = m3.(tuiModel)
 	if got.pickerOpen {
 		t.Fatal("Esc must close approval modal")
@@ -43,7 +43,7 @@ func TestFocusPriorityApprovalSwallowsPanelAndComposer(t *testing.T) {
 	}
 
 	// Next Esc closes the panel itself.
-	m4, _ := got.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m4, _ := got.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	got = m4.(tuiModel)
 	if got.panel.Open {
 		t.Fatal("second Esc must close panel")
@@ -52,21 +52,21 @@ func TestFocusPriorityApprovalSwallowsPanelAndComposer(t *testing.T) {
 
 func TestFocusPriorityShortcutsSwallowsTyping(t *testing.T) {
 	m := testModel(t)
-	m2, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'?'}})
+	m2, _ := m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
 	got := m2.(tuiModel)
 	if !got.showShortcuts {
 		t.Fatal("? on empty input must open shortcuts overlay")
 	}
 
 	// Typing 'x' while shortcuts overlay is open must not enter composer.
-	m3, _ := got.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	m3, _ := got.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
 	got = m3.(tuiModel)
 	if got.input.Value() != "" {
 		t.Fatalf("shortcuts overlay leaked key to input: %q", got.input.Value())
 	}
 
 	// Esc closes shortcuts overlay cleanly.
-	m4, _ := got.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m4, _ := got.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	got = m4.(tuiModel)
 	if got.showShortcuts {
 		t.Fatal("Esc must close shortcuts overlay")
@@ -76,7 +76,7 @@ func TestFocusPriorityShortcutsSwallowsTyping(t *testing.T) {
 func TestCtrlPOpensPaletteWhenClosedAndMovesUpWhenOpen(t *testing.T) {
 	m := testModel(t)
 	// Closed menu: Ctrl+P opens slash command palette.
-	m2, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
+	m2, _ := m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
 	got := m2.(tuiModel)
 	if !got.comp.Open || got.comp.Kind != compSlash || got.input.Value() != "/" {
 		t.Fatalf("Ctrl+P did not open command palette: open=%v kind=%v val=%q",
@@ -87,7 +87,7 @@ func TestCtrlPOpensPaletteWhenClosedAndMovesUpWhenOpen(t *testing.T) {
 	}
 
 	// Open menu: Ctrl+P wraps selection upward instead of resetting "/".
-	m3, _ := got.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
+	m3, _ := got.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
 	got = m3.(tuiModel)
 	want := len(got.comp.Items) - 1
 	if got.comp.Idx != want {
@@ -132,7 +132,7 @@ func TestSubstateResetHelpersClearAllSessionFields(t *testing.T) {
 func TestMultiLinePasteStaysInComposer(t *testing.T) {
 	m := testModel(t)
 	m.input.SetValue("prefix ")
-	m2, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("line1\r\nline2\nline3"), Paste: true})
+	m2, _ := m.Update(tea.PasteMsg{Content: "line1\r\nline2\nline3"})
 	got := m2.(tuiModel)
 	if len(got.multiLines) != 2 || got.multiLines[0] != "prefix line1" || got.multiLines[1] != "line2" {
 		t.Fatalf("multiLines = %q", got.multiLines)
@@ -148,7 +148,7 @@ func TestPasteBurstEnterKeepsLinesInComposer(t *testing.T) {
 
 	// Simulate rapid key-by-key multi-line paste without bracketed paste.
 	m = typeText(m, "line1")
-	m2, cmd1 := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m2, cmd1 := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = m2.(tuiModel)
 	if !m.enterPending || cmd1 == nil {
 		t.Fatal("first Enter should defer submission behind confirm timer")
@@ -170,7 +170,7 @@ func TestPasteBurstEnterKeepsLinesInComposer(t *testing.T) {
 	}
 
 	// Trailing Enter arriving inside the burst window stays a newline.
-	m2, cmd2 := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m2, cmd2 := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = m2.(tuiModel)
 	if cmd2 != nil {
 		t.Fatal("Enter inside active paste burst must not schedule submit")
@@ -191,9 +191,9 @@ func TestPasteBurstDoubleEnterPreservesBlankLine(t *testing.T) {
 	m := testModel(t)
 	m.busy = true
 	m = typeText(m, "line1")
-	m2, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m2, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = m2.(tuiModel)
-	m2, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m2, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = m2.(tuiModel)
 	if cmd != nil || m.enterPending {
 		t.Fatalf("second Enter inside window should convert to newline: pending=%v cmd=%v", m.enterPending, cmd != nil)
@@ -211,7 +211,7 @@ func TestNormalEnterSubmitsAfterConfirmDelay(t *testing.T) {
 	m := testModel(t)
 	m.busy = true
 	m = typeText(m, "hello")
-	m2, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m2, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = m2.(tuiModel)
 	if !m.enterPending || cmd == nil || len(m.queue) != 0 {
 		t.Fatalf("Enter should wait for confirm: pending=%v cmd=%v queue=%q", m.enterPending, cmd != nil, m.queue)
@@ -235,10 +235,10 @@ func TestEscCancelsPendingEnter(t *testing.T) {
 	m := testModel(t)
 	m.busy = true
 	m = typeText(m, "oops")
-	m2, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m2, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = m2.(tuiModel)
 	seq := m.enterSeq
-	m2, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m2, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	m = m2.(tuiModel)
 	if m.enterPending {
 		t.Fatal("Esc should cancel pending Enter")
@@ -253,7 +253,7 @@ func TestEscCancelsPendingEnter(t *testing.T) {
 func TestExactSlashCommandEnterIsImmediate(t *testing.T) {
 	m := testModel(t)
 	m = typeText(m, "/help")
-	m2, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m2, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	got := m2.(tuiModel)
 	if got.enterPending || cmd != nil {
 		t.Fatalf("exact slash /help should execute immediately: pending=%v cmd=%v", got.enterPending, cmd != nil)
@@ -266,7 +266,7 @@ func TestExactSlashCommandEnterIsImmediate(t *testing.T) {
 func TestPasteBurstInShellModeStaysInComposer(t *testing.T) {
 	m := testModel(t)
 	m = typeText(m, "!echo 1")
-	m2, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m2, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = m2.(tuiModel)
 	m = typeText(m, "echo 2")
 	if !m.shellMode {
@@ -274,5 +274,22 @@ func TestPasteBurstInShellModeStaysInComposer(t *testing.T) {
 	}
 	if len(m.multiLines) != 1 || m.multiLines[0] != "echo 1" || m.input.Value() != "echo 2" {
 		t.Fatalf("shell burst: multi=%q input=%q", m.multiLines, m.input.Value())
+	}
+}
+
+func TestShiftEnterAndDeclarativeCursor(t *testing.T) {
+	m := testModel(t)
+	m = typeText(m, "hello")
+	m2, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift})
+	m = m2.(tuiModel)
+	if len(m.multiLines) != 1 || m.multiLines[0] != "hello" || m.input.Value() != "" {
+		t.Fatalf("shift+enter: multi=%q input=%q", m.multiLines, m.input.Value())
+	}
+	v := m.View()
+	if !v.AltScreen || v.MouseMode != tea.MouseModeCellMotion {
+		t.Fatalf("unexpected view flags: alt=%v mouse=%v", v.AltScreen, v.MouseMode)
+	}
+	if v.Cursor == nil {
+		t.Fatal("expected declarative cursor on focused input")
 	}
 }
