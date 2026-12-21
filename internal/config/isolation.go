@@ -1,4 +1,4 @@
-package main
+package config
 
 // Multi-project / multi-session file MCP isolation:
 // Tool calls may pass an optional "project" parameter (registered name,
@@ -13,18 +13,29 @@ import (
 	"strings"
 )
 
-// resolveProjectRoot resolves an optional tool-level "project" argument
-// to an allowed root directory. Empty projectArg returns getServeRoot().
-func resolveProjectRoot(projectArg string) (string, error) {
-	projectArg = strings.TrimSpace(projectArg)
-	if projectArg == "" {
-		return getServeRoot(), nil
+// ServeRootFunc returns the active file MCP root directory.
+var ServeRootFunc func() string
+
+func currentServeRoot() string {
+	if ServeRootFunc != nil {
+		return ServeRootFunc()
 	}
-	projects, current := freshProjects()
-	return resolveProjectRootFrom(projectArg, projects, current, getServeRoot())
+	return CurrentProject()
 }
 
-func resolveProjectRootFrom(projectArg string, projects []project, current, defaultRoot string) (string, error) {
+// ResolveProjectRoot resolves an optional tool-level "project" argument
+// to an allowed root directory. Empty projectArg returns ServeRootFunc().
+func ResolveProjectRoot(projectArg string) (string, error) {
+	projectArg = strings.TrimSpace(projectArg)
+	defaultRoot := currentServeRoot()
+	if projectArg == "" {
+		return defaultRoot, nil
+	}
+	projects, current := FreshProjects()
+	return ResolveProjectRootFrom(projectArg, projects, current, defaultRoot)
+}
+
+func ResolveProjectRootFrom(projectArg string, projects []Project, current, defaultRoot string) (string, error) {
 	// 1. Registered project name (case-insensitive).
 	for _, p := range projects {
 		if p.Name != "" && strings.EqualFold(p.Name, projectArg) {
@@ -74,27 +85,28 @@ func resolveProjectRootFrom(projectArg string, projects []project, current, defa
 			realR = r
 		}
 		allowedReal = append(allowedReal, realR)
-		if samePath(abs, r) || samePath(realAbs, realR) {
+		if SamePath(abs, r) || SamePath(realAbs, realR) {
 			return realAbs, nil
 		}
 	}
 
 	// 3. Verified git worktree belonging to any allowed project root.
-	if isGitWorktreeOfAny(realAbs, allowedReal) {
+	if IsGitWorktreeOfAny(realAbs, allowedReal) {
 		return realAbs, nil
 	}
 
 	return "", fmt.Errorf("project not in whitelist: %s", projectArg)
 }
 
-// isGitWorktreeOfAny verifies that dir is a genuine git worktree of one
+// IsGitWorktreeOfAny verifies that dir is a genuine git worktree of one
 // of allowedRoots by checking BOTH directions of the git worktree link:
-//   1. <dir>/.git is a file containing "gitdir: <wtGitDir>" where
-//      <wtGitDir> lives inside <allowedRoot>/.git/worktrees/<name>.
-//   2. <wtGitDir>/gitdir exists and points back to <dir>/.git.
+//  1. <dir>/.git is a file containing "gitdir: <wtGitDir>" where
+//     <wtGitDir> lives inside <allowedRoot>/.git/worktrees/<name>.
+//  2. <wtGitDir>/gitdir exists and points back to <dir>/.git.
+//
 // Two-way verification prevents an untrusted directory outside the
 // whitelist from forging a .git pointer into a registered repository.
-func isGitWorktreeOfAny(dir string, allowedRoots []string) bool {
+func IsGitWorktreeOfAny(dir string, allowedRoots []string) bool {
 	dotGit := filepath.Join(dir, ".git")
 	info, err := os.Stat(dotGit)
 	if err != nil || info.IsDir() {
@@ -124,7 +136,7 @@ func isGitWorktreeOfAny(dir string, allowedRoots []string) bool {
 		if err != nil {
 			continue
 		}
-		if isWithinRoot(realWtBase, realGitDir) && !samePath(realWtBase, realGitDir) {
+		if IsWithinRoot(realWtBase, realGitDir) && !SamePath(realWtBase, realGitDir) {
 			matched = true
 			break
 		}
@@ -153,7 +165,7 @@ func isGitWorktreeOfAny(dir string, allowedRoots []string) bool {
 	if err != nil {
 		realDotGit = filepath.Clean(dotGit)
 	}
-	return samePath(realBack, realDotGit)
+	return SamePath(realBack, realDotGit)
 }
 
 func parseGitDirFile(content string) string {

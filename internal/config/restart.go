@@ -1,7 +1,7 @@
-package main
+package config
 
 // TUI /restart: save unsent draft + active session to a consume-once
-// state file beside muse.exe, exit Bubble Tea cleanly, and re-exec
+// state file beside muse-config.json, exit Bubble Tea cleanly, and re-exec
 // the updated muse.exe in place in the same terminal.
 
 import (
@@ -13,11 +13,13 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"muse/internal/i18n"
 )
 
-const restartStateFileName = "muse-restart-state.json"
+const RestartStateFileName = "muse-restart-state.json"
 
-type restartState struct {
+type RestartState struct {
 	Input        string   `json:"input,omitempty"`
 	MultiLines   []string `json:"multi_lines,omitempty"`
 	Project      string   `json:"project,omitempty"`
@@ -27,12 +29,12 @@ type restartState struct {
 	SavedAt      int64    `json:"saved_at"`
 }
 
-func restartStatePath(dir string) string {
-	return filepath.Join(dir, restartStateFileName)
+func RestartStatePath(dir string) string {
+	return filepath.Join(dir, RestartStateFileName)
 }
 
-// saveRestartState atomically writes st to dir/muse-restart-state.json.
-func saveRestartState(dir string, st restartState) error {
+// SaveRestartState atomically writes st to dir/muse-restart-state.json.
+func SaveRestartState(dir string, st RestartState) error {
 	if st.SavedAt == 0 {
 		st.SavedAt = time.Now().Unix()
 	}
@@ -41,7 +43,7 @@ func saveRestartState(dir string, st restartState) error {
 		return err
 	}
 	data := append(b, '\n')
-	p := restartStatePath(dir)
+	p := RestartStatePath(dir)
 	tmp, err := os.CreateTemp(dir, ".muse-restart-*.tmp")
 	if err == nil {
 		tmpName := tmp.Name()
@@ -58,31 +60,31 @@ func saveRestartState(dir string, st restartState) error {
 	return os.WriteFile(p, data, 0o600)
 }
 
-// consumeRestartState reads and immediately removes the restart state
+// ConsumeRestartState reads and immediately removes the restart state
 // file. Expired (older than maxAge) or malformed files are ignored.
-func consumeRestartState(dir string, maxAge time.Duration) (restartState, bool) {
-	p := restartStatePath(dir)
+func ConsumeRestartState(dir string, maxAge time.Duration) (RestartState, bool) {
+	p := RestartStatePath(dir)
 	b, err := os.ReadFile(p)
 	if err != nil {
-		return restartState{}, false
+		return RestartState{}, false
 	}
 	_ = os.Remove(p)
-	var st restartState
+	var st RestartState
 	if err := json.Unmarshal(b, &st); err != nil {
-		return restartState{}, false
+		return RestartState{}, false
 	}
 	if maxAge > 0 && st.SavedAt > 0 {
 		age := time.Since(time.Unix(st.SavedAt, 0))
 		if age > maxAge || age < -time.Minute {
-			return restartState{}, false
+			return RestartState{}, false
 		}
 	}
 	return st, true
 }
 
-// reexecMuse launches the updated muse binary in the current terminal
+// ReexecMuse launches the updated muse binary in the current terminal
 // with inherited stdio and returns its exit code.
-func reexecMuse(exePath string, args []string) int {
+func ReexecMuse(exePath string, args []string) int {
 	cmd := exec.Command(exePath, args...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
@@ -92,15 +94,15 @@ func reexecMuse(exePath string, args []string) int {
 		if errors.As(err, &ee) {
 			return ee.ExitCode()
 		}
-		fmt.Fprintln(os.Stderr, tr("重啟失敗:"), err)
+		fmt.Fprintln(os.Stderr, i18n.T("重啟失敗:"), err)
 		return 1
 	}
 	return 0
 }
 
-// restartDraftInput returns the unsent single-line input to preserve,
+// RestartDraftInput returns the unsent single-line input to preserve,
 // stripping "/restart" itself if still present in the input buffer.
-func restartDraftInput(val string) string {
+func RestartDraftInput(val string) string {
 	trimmed := strings.TrimSpace(val)
 	if trimmed == "/restart" || strings.HasPrefix(trimmed, "/restart ") {
 		return ""

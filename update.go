@@ -214,15 +214,6 @@ func performUpdate(dir, newExePath, runningVersion string, run versionRunner) (u
 	return res, nil
 }
 
-func samePath(a, b string) bool {
-	aa, err1 := filepath.Abs(a)
-	bb, err2 := filepath.Abs(b)
-	if err1 != nil || err2 != nil {
-		return false
-	}
-	return strings.EqualFold(filepath.Clean(aa), filepath.Clean(bb))
-}
-
 // uniquePath returns path, or path with a timestamp suffix if taken.
 func uniquePath(path string) string {
 	if _, err := os.Stat(path); os.IsNotExist(err) {

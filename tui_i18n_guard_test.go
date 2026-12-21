@@ -4,11 +4,14 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
+	"io/fs"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"unicode"
+
+	"muse/internal/i18n"
 )
 
 // i18nAllowlist holds zh literals that must stay zh in every locale:
@@ -49,16 +52,33 @@ func hasHan(s string) bool {
 // are translated at display sites, so their literals only need an
 // en entry. Comparison/detection literals are protocol values.
 func TestNoHardcodedUIStrings(t *testing.T) {
-	entries, err := os.ReadDir(".")
+	var files []string
+	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			base := d.Name()
+			if base == ".git" || base == "docs" || base == "scripts" || base == "examples" {
+				return filepath.SkipDir
+			}
+			if filepath.ToSlash(path) == "internal/i18n" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		name := d.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") ||
+			name == "tui_i18n.go" || name == "tui_i18n_en.go" {
+			return nil
+		}
+		files = append(files, path)
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range entries {
-		name := e.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") ||
-			name == "tui_i18n.go" || name == "tui_i18n_en.go" {
-			continue
-		}
+	for _, name := range files {
 		fset := token.NewFileSet()
 		file, err := parser.ParseFile(fset, name, nil, 0)
 		if err != nil {
@@ -120,6 +140,9 @@ func TestNoHardcodedUIStrings(t *testing.T) {
 						wrapped = true
 					}
 					if sel, ok := par.Fun.(*ast.SelectorExpr); ok {
+						if id, ok := sel.X.(*ast.Ident); ok && id.Name == "i18n" && (sel.Sel.Name == "T" || sel.Sel.Name == "Tf") {
+							wrapped = true
+						}
 						switch sel.Sel.Name {
 						case "Contains", "HasPrefix", "HasSuffix", "TrimPrefix", "TrimSuffix", "EqualFold", "Index", "LastIndex", "Count":
 							if id, ok := sel.X.(*ast.Ident); ok && id.Name == "strings" {
@@ -129,7 +152,7 @@ func TestNoHardcodedUIStrings(t *testing.T) {
 					}
 				}
 			}
-			_, hasEN := enBySource[val]
+			_, hasEN := i18n.EnBySource[val]
 			switch {
 			case wrapped:
 				if !hasEN {

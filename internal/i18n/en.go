@@ -1,4 +1,4 @@
-package main
+package i18n
 
 // English translations keyed by the zh-TW source string
 // (gettext style). tr() looks here when the locale is en;
@@ -6,7 +6,7 @@ package main
 // Guarded by TestNoHardcodedUIStrings: every zh UI literal
 // outside the allowlist must be wrapped in tr() and have
 // an entry here.
-var enBySource = map[string]string{
+var EnBySource = map[string]string{
 	"skill：": "skill: ",
 	"file MCP daemon 與 hc terminal 將由 watchdog 用新版重啟。": "The file MCP daemon and hc terminal will be restarted on the new version by the watchdog.",
 	"開機自啟已開啟（登入後自動啟動 file MCP daemon）。": "Autostart on (file MCP daemon starts automatically after logon).",

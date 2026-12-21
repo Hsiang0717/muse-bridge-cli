@@ -16,7 +16,6 @@ import (
 	"runtime"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -98,22 +97,6 @@ type shellMsg struct {
 	cmd string
 	out string
 	err error
-}
-
-// truncateUTF8 trims s to at most maxBytes without splitting a
-// multi-byte UTF-8 rune.
-func truncateUTF8(s string, maxBytes int) string {
-	if len(s) <= maxBytes {
-		return s
-	}
-	if maxBytes <= 0 {
-		return ""
-	}
-	n := maxBytes
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n]
 }
 
 const shellCmdTimeout = 60 * time.Second

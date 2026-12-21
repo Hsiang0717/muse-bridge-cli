@@ -26,49 +26,20 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	cfg "muse/internal/config"
 )
 
 // buildVersion is stamped at build time:
 // go build -ldflags "-X main.buildVersion=<git-short-hash>"
 var buildVersion = "dev"
 
-func exeDir() string {
-	exe, err := os.Executable()
-	if err != nil {
-		wd, _ := os.Getwd()
-		return wd
-	}
-	return filepath.Dir(exe)
-}
-
-// museHomeDir returns ~/.muse (or $MUSE_HOME when set) where Muse stores
-// its config, credentials, token, logs, browser profile, and MUSE.md.
-func museHomeDir() string {
-	if p := strings.TrimSpace(os.Getenv("MUSE_HOME")); p != "" {
-		return filepath.Clean(p)
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return filepath.Join(home, ".muse")
-	}
-	return exeDir()
-}
-
-func ensureMuseHomeDir() string {
-	dir := museHomeDir()
-	_ = os.MkdirAll(dir, 0o700)
-	return dir
-}
-
-func cookiesPath() string {
-	if p := os.Getenv("MUSE_COOKIES"); p != "" {
-		return p
-	}
-	return filepath.Join(museHomeDir(), "cookies.txt")
+func init() {
+	cfg.BuildVersion = buildVersion
 }
 
 func loadCookiesOrErr() (string, error) {
@@ -146,11 +117,6 @@ func pauseIfInteractive() {
 		fmt.Println(tr("按 Enter 關閉"))
 		bufio.NewReader(os.Stdin).ReadString('\n')
 	}
-}
-
-func isTerminal(f *os.File) bool {
-	info, err := f.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
 // --- subcommands ---

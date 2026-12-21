@@ -1,7 +1,7 @@
-package main
+package config
 
 // Sensitive file access guard and output redaction for the File MCP server
-// and job harness. Shared with diff.go so secrets/credentials are never
+// and job harness. Shared with diff so secrets/credentials are never
 // read, overwritten, copied into the diff log, or leaked in job logs.
 
 import (
@@ -10,6 +10,9 @@ import (
 	"regexp"
 	"strings"
 )
+
+// ServeTokenFunc returns the active file MCP bearer token for output redaction.
+var ServeTokenFunc func() string
 
 var (
 	sensitiveDirSegments = map[string]bool{
@@ -89,10 +92,10 @@ func isSourceOrDocExt(ext string) bool {
 	return sourceOrDocExts[ext]
 }
 
-// isSensitivePath reports whether a file or directory path refers to
+// IsSensitivePath reports whether a file or directory path refers to
 // credentials, keys, .env secrets, or Muse auth/config files that must
 // never be read/edited/written via MCP or copied into the diff log.
-func isSensitivePath(path string) bool {
+func IsSensitivePath(path string) bool {
 	if strings.TrimSpace(path) == "" {
 		return false
 	}
@@ -130,17 +133,17 @@ func isSensitivePath(path string) bool {
 	return false
 }
 
-// checkSensitiveFileAccess blocks sensitive user paths, relative paths inside
+// CheckSensitiveFileAccess blocks sensitive user paths, relative paths inside
 // root, and resolved symlink targets (ignoring ancestor directories above root
 // such as temporary test directories).
-func checkSensitiveFileAccess(root, userPath, resolvedPath string) error {
-	blocked := isSensitivePath(userPath)
+func CheckSensitiveFileAccess(root, userPath, resolvedPath string) error {
+	blocked := IsSensitivePath(userPath)
 	if !blocked {
-		if rel, err := filepath.Rel(root, resolvedPath); err == nil && isSensitivePath(rel) {
+		if rel, err := filepath.Rel(root, resolvedPath); err == nil && IsSensitivePath(rel) {
 			blocked = true
 		}
 	}
-	if !blocked && isSensitivePath(filepath.Base(resolvedPath)) {
+	if !blocked && IsSensitivePath(filepath.Base(resolvedPath)) {
 		blocked = true
 	}
 	if blocked {
@@ -149,15 +152,17 @@ func checkSensitiveFileAccess(root, userPath, resolvedPath string) error {
 	return nil
 }
 
-// redactSensitiveOutput scrubs the active MCP bearer token and high-confidence
+// RedactSensitiveOutput scrubs the active MCP bearer token and high-confidence
 // secret patterns (PEM private keys, GitHub/AWS/API tokens) from job logs and
 // notification previews.
-func redactSensitiveOutput(s string) string {
+func RedactSensitiveOutput(s string) string {
 	if s == "" {
 		return s
 	}
-	if tok := getServeToken(); len(tok) >= 16 {
-		s = strings.ReplaceAll(s, tok, "[REDACTED-MUSE-TOKEN]")
+	if ServeTokenFunc != nil {
+		if tok := ServeTokenFunc(); len(tok) >= 16 {
+			s = strings.ReplaceAll(s, tok, "[REDACTED-MUSE-TOKEN]")
+		}
 	}
 	s = pemPrivateKeyRE.ReplaceAllString(s, "[REDACTED-PRIVATE-KEY]")
 	s = githubTokenRE.ReplaceAllString(s, "[REDACTED-TOKEN]")

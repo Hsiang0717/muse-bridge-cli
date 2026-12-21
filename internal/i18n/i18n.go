@@ -1,8 +1,6 @@
-package main
+package i18n
 
-// Internationalization (i18n) catalog for Muse TUI.
-// Eliminates hardcoded zh-TW UI copy across Turn roles, header,
-// welcome hero, composer, status bar, slash menus, and sidebar.
+// Internationalization (i18n) catalog for Muse TUI and CLI.
 // Default locale is "zh-TW" (backward compatible); users can switch
 // live via `/lang en` or `/lang zh-TW` (persisted in muse-config.json)
 // or override via MUSE_LANG.
@@ -14,13 +12,13 @@ import (
 	"sync"
 )
 
-type tuiLocale struct {
+type Locale struct {
 	Code string
 	Desc string
 	Msg  map[string]string
 }
 
-var tuiLangOrder = []string{"zh-TW", "en"}
+var LangOrder = []string{"zh-TW", "en"}
 
 var (
 	langMu          sync.RWMutex
@@ -29,13 +27,13 @@ var (
 
 func init() {
 	if env := strings.TrimSpace(os.Getenv("MUSE_LANG")); env != "" {
-		if norm, ok := normalizeLangCode(env); ok {
+		if norm, ok := NormalizeLangCode(env); ok {
 			currentLangCode = norm
 		}
 	}
 }
 
-func normalizeLangCode(code string) (string, bool) {
+func NormalizeLangCode(code string) (string, bool) {
 	c := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(code, "_", "-")))
 	switch c {
 	case "zh-tw", "zh", "zh-hant", "tw":
@@ -47,14 +45,14 @@ func normalizeLangCode(code string) (string, bool) {
 	}
 }
 
-func currentLang() string {
+func CurrentLang() string {
 	langMu.RLock()
 	defer langMu.RUnlock()
 	return currentLangCode
 }
 
-func applyLang(code string) bool {
-	norm, ok := normalizeLangCode(code)
+func ApplyLang(code string) bool {
+	norm, ok := NormalizeLangCode(code)
 	if !ok {
 		return false
 	}
@@ -64,65 +62,67 @@ func applyLang(code string) bool {
 	return true
 }
 
-func initLangFromConfig() {
+// InitFromConfig applies a persisted language code unless the explicit
+// MUSE_LANG environment override is set.
+func InitFromConfig(lang string) {
 	if strings.TrimSpace(os.Getenv("MUSE_LANG")) != "" {
 		return // explicit env override wins
 	}
-	if lang := strings.TrimSpace(loadConfig().Lang); lang != "" {
-		applyLang(lang)
+	if lang = strings.TrimSpace(lang); lang != "" {
+		ApplyLang(lang)
 	}
 }
 
-func langUsageText() string {
-	return trf("lang.usage", strings.Join(tuiLangOrder, "|"))
+func UsageText() string {
+	return Tf("lang.usage", strings.Join(LangOrder, "|"))
 }
 
-// tr returns the localized string for key in the active locale,
+// T returns the localized string for key in the active locale,
 // falling back to zh-TW and then key itself if missing.
-func tr(key string) string {
-	code := currentLang()
+func T(key string) string {
+	code := CurrentLang()
 	if code == "en" {
-		if v, ok := enBySource[key]; ok {
+		if v, ok := EnBySource[key]; ok {
 			return v
 		}
 	}
-	if loc, ok := tuiLocales[code]; ok {
+	if loc, ok := Locales[code]; ok {
 		if v, ok := loc.Msg[key]; ok {
 			return v
 		}
 	}
-	if v, ok := tuiLocales["zh-TW"].Msg[key]; ok {
+	if v, ok := Locales["zh-TW"].Msg[key]; ok {
 		return v
 	}
 	return key
 }
 
-// trDesc translates a menu label/description that may carry the
+// Desc translates a menu label/description that may carry the
 // zh "（目前）" current-marker suffix appended at construction.
-func trDesc(s string) string {
+func Desc(s string) string {
 	if strings.HasSuffix(s, "（目前）") {
-		return tr(strings.TrimSuffix(s, "（目前）")) + tr("（目前）")
+		return T(strings.TrimSuffix(s, "（目前）")) + T("（目前）")
 	}
-	return tr(s)
+	return T(s)
 }
 
-func trf(key string, args ...any) string {
-	return fmt.Sprintf(tr(key), args...)
+func Tf(key string, args ...any) string {
+	return fmt.Sprintf(T(key), args...)
 }
 
-// trCategory localizes internal slash command category keys.
-func trCategory(cat string) string {
+// Category localizes internal slash command category keys.
+func Category(cat string) string {
 	if cat == "" {
 		return ""
 	}
 	k := "cat." + cat
-	if v := tr(k); v != k {
+	if v := T(k); v != k {
 		return v
 	}
 	return cat
 }
 
-var tuiLocales = map[string]tuiLocale{
+var Locales = map[string]Locale{
 	"zh-TW": {
 		Code: "zh-TW",
 		Desc: "繁體中文",

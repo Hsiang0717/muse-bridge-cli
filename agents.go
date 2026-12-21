@@ -36,6 +36,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	cfg "muse/internal/config"
 )
 
 // agentsCapBytes is the combined cap for all instruction files.
@@ -333,15 +335,12 @@ func agentsInjectedFingerprint(sessionID string) string {
 }
 
 func markAgentsInjected(sessionID, fingerprint string) {
-	loadConfig()
-	cfgMu.Lock()
-	defer cfgMu.Unlock()
 	// Store "" as an explicit tombstone on clear (/agents reload):
 	// deleting the key would let a stale process resurrect the
 	// disk value. The override is applied after the disk merge
 	// inside the save, so this intentional change wins while
 	// every other session's disk record is preserved as-is.
-	saveConfigLockedWithAgents(map[string]string{
+	cfg.SaveAgentsInjected(map[string]string{
 		agentsSessionKey(sessionID): fingerprint,
 	})
 }

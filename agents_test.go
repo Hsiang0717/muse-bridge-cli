@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	cfg "muse/internal/config"
 )
 
 func writeAgentsFile(t *testing.T, path, content string) {
@@ -182,11 +184,11 @@ func TestAgentsInjectionSurvivesStaleProcessSave(t *testing.T) {
 	writeAgentsFile(t, filepath.Join(proj, "AGENTS.md"), "standing rule")
 	sess := "test-multiproc-" + filepath.Base(proj)
 
-	oldVal, oldMod := cfgVal, cfgModTime
 	diskPath := configPath()
 	oldDisk, oldDiskErr := os.ReadFile(diskPath)
+	restoreCfg := cfg.SwapStateForTest(&cfg.Config{NodeID: "test", Current: proj}, time.Time{})
 	t.Cleanup(func() {
-		cfgVal, cfgModTime = oldVal, oldMod
+		restoreCfg()
 		if oldDiskErr == nil {
 			_ = os.WriteFile(diskPath, oldDisk, 0o600)
 		} else {
@@ -195,8 +197,6 @@ func TestAgentsInjectionSurvivesStaleProcessSave(t *testing.T) {
 	})
 
 	// Fingerprint of the current instruction set.
-	cfgVal = &config{NodeID: "test", Current: proj}
-	cfgModTime = time.Time{}
 	_ = os.Remove(diskPath)
 	_, fp := agentsInjection(sess, proj, "", "hello")
 	if fp == "" {
@@ -217,11 +217,8 @@ func TestAgentsInjectionSurvivesStaleProcessSave(t *testing.T) {
 	// predates the disk record, doing an unrelated save.
 	staleSave := func(mem map[string]string, mod time.Time) {
 		t.Helper()
-		cfgVal = &config{NodeID: "test", Current: proj, AgentsInjected: mem}
-		cfgModTime = mod
-		cfgMu.Lock()
-		saveConfigLocked()
-		cfgMu.Unlock()
+		_ = cfg.SwapStateForTest(&cfg.Config{NodeID: "test", Current: proj, AgentsInjected: mem}, mod)
+		cfg.SaveForTest()
 	}
 
 	// Process A marked the session injected; process B still holds

@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	cfg "muse/internal/config"
 )
 
 // withTempConfig isolates both the in-memory config cache and the on-disk
@@ -14,15 +16,9 @@ func withTempConfig(t *testing.T, dir string) {
 	museHome := t.TempDir()
 	t.Setenv("MUSE_HOME", museHome)
 	prevPath := setConfigPathOverride(filepath.Join(museHome, "muse-config.json"))
-	cfgMu.Lock()
-	oldVal, oldMod := cfgVal, cfgModTime
-	cfgVal = &config{NodeID: "test", Current: dir}
-	cfgModTime = time.Time{}
-	cfgMu.Unlock()
+	restore := cfg.SwapStateForTest(&cfg.Config{NodeID: "test", Current: dir}, time.Time{})
 	t.Cleanup(func() {
-		cfgMu.Lock()
-		cfgVal, cfgModTime = oldVal, oldMod
-		cfgMu.Unlock()
+		restore()
 		setConfigPathOverride(prevPath)
 	})
 }

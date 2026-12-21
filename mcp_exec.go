@@ -48,14 +48,6 @@ func resolveInRoot(rootDir, path string) (string, error) {
 	return realFull, nil
 }
 
-func isWithinRoot(root, target string) bool {
-	rel, err := filepath.Rel(root, target)
-	if err != nil {
-		return false
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
 // evalSymlinksOrAncestor resolves symlinks on path, or on its nearest
 // existing ancestor when creating new files/directories.
 func evalSymlinksOrAncestor(path string) (string, error) {

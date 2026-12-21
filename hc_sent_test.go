@@ -4,20 +4,22 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	cfg "muse/internal/config"
 )
 
 // Plain text by default; "message_prefix": true restores the
 // legacy [project: ...] / [via hc] lines.
 func TestOutgoingMessagePrefix(t *testing.T) {
-	loadConfig()
-	cfgMu.Lock()
-	old := cfgVal.MessagePrefix
-	cfgVal.MessagePrefix = false
-	cfgMu.Unlock()
+	var old bool
+	cfg.MutateForTest(func(c *cfg.Config) {
+		old = c.MessagePrefix
+		c.MessagePrefix = false
+	})
 	defer func() {
-		cfgMu.Lock()
-		cfgVal.MessagePrefix = old
-		cfgMu.Unlock()
+		cfg.MutateForTest(func(c *cfg.Config) {
+			c.MessagePrefix = old
+		})
 	}()
 
 	if got := outgoingMessage("hello", true); got != "hello" {
@@ -27,9 +29,9 @@ func TestOutgoingMessagePrefix(t *testing.T) {
 		t.Fatalf("default must be plain text: %q", got)
 	}
 
-	cfgMu.Lock()
-	cfgVal.MessagePrefix = true
-	cfgMu.Unlock()
+	cfg.MutateForTest(func(c *cfg.Config) {
+		c.MessagePrefix = true
+	})
 	got := outgoingMessage("hello", true)
 	if !strings.HasPrefix(got, "[project: ") ||
 		!strings.Contains(got, "\n[via hc]\nhello") {
