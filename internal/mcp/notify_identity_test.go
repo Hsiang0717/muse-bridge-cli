@@ -1,12 +1,16 @@
-package main
+package mcp
 
-import "testing"
+import (
+	"testing"
+
+	sess "muse/internal/session"
+)
 
 func TestJobSnapshotExposesNotifySession(t *testing.T) {
 	job := &managedJob{
 		id: "job-test", status: "running",
 		notify: true, notifySession: "sess-42", notifyStatus: "pending",
-		notifyWarning: notifyWarningFor(true, ""),
+		notifyWarning: sess.NotifyWarningFor(true, ""),
 	}
 	snap := job.snapshot()
 	if snap.NotifySession != "sess-42" {

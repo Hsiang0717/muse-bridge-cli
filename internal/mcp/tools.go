@@ -1,8 +1,8 @@
-package main
+package mcp
 
 // File MCP tool schema and handlers (muse.read/edit/write/exec + herdr.hc).
-// Every call resolves its allowed project root via resolveProjectRoot and
-// enforces root/symlink confinement via resolveInRoot (mcp_exec.go).
+// Every call resolves its allowed project root via cfg.ResolveProjectRoot and
+// enforces root/symlink confinement via ResolveInRoot (exec.go).
 
 import (
 	"crypto/sha256"
@@ -14,11 +14,14 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	cfg "muse/internal/config"
+	sess "muse/internal/session"
 )
 
-const maxReadFileBytes = 8 << 20 // 8 MiB cap for muse.read to avoid daemon OOM
+const MaxReadFileBytes = 8 << 20 // 8 MiB cap for muse.read to avoid daemon OOM
 
-func toolDefs() []any {
+func ToolDefs() []any {
 	str := map[string]any{"type": "string"}
 	num := map[string]any{"type": "number"}
 	boolean := map[string]any{"type": "boolean"}
@@ -116,11 +119,11 @@ func durationArg(args map[string]any, key string, fallback, max time.Duration) t
 	return fallback
 }
 
-func callTool(name string, args map[string]any) (string, error) {
+func CallTool(name string, args map[string]any) (string, error) {
 	if name == "muse.batch" {
 		return toolBatch(strArg(args, "project"), args)
 	}
-	root, err := resolveProjectRoot(strArg(args, "project"))
+	root, err := cfg.ResolveProjectRoot(strArg(args, "project"))
 	if err != nil {
 		return "", err
 	}
@@ -175,11 +178,11 @@ func writeFileAtomic(full string, data []byte, perm os.FileMode) error {
 
 func toolRead(root string, args map[string]any) (string, error) {
 	path := strArg(args, "path")
-	full, err := resolveInRoot(root, path)
+	full, err := ResolveInRoot(root, path)
 	if err != nil {
 		return "", err
 	}
-	if err := checkSensitiveFileAccess(root, path, full); err != nil {
+	if err := cfg.CheckSensitiveFileAccess(root, path, full); err != nil {
 		return "", err
 	}
 	info, err := os.Stat(full)
@@ -201,8 +204,8 @@ func toolRead(root string, args map[string]any) (string, error) {
 		}
 		return strings.Join(lines, "\n"), nil
 	}
-	if info.Size() > maxReadFileBytes {
-		return "", fmt.Errorf("file too large for muse.read (%d bytes > %d limit); use muse.exec or muse.job_read instead", info.Size(), maxReadFileBytes)
+	if info.Size() > MaxReadFileBytes {
+		return "", fmt.Errorf("file too large for muse.read (%d bytes > %d limit); use muse.exec or muse.job_read instead", info.Size(), MaxReadFileBytes)
 	}
 	b, err := os.ReadFile(full)
 	if err != nil {
@@ -241,11 +244,11 @@ func toolRead(root string, args map[string]any) (string, error) {
 
 func toolEdit(root string, args map[string]any) (string, error) {
 	path := strArg(args, "path")
-	full, err := resolveInRoot(root, path)
+	full, err := ResolveInRoot(root, path)
 	if err != nil {
 		return "", err
 	}
-	if err := checkSensitiveFileAccess(root, path, full); err != nil {
+	if err := cfg.CheckSensitiveFileAccess(root, path, full); err != nil {
 		return "", err
 	}
 	info, err := os.Stat(full)
@@ -289,7 +292,7 @@ func toolEdit(root string, args map[string]any) (string, error) {
 	if err := writeFileAtomic(full, []byte(out), perm); err != nil {
 		return "", err
 	}
-	recordDiff(path, src, out)
+	RecordDiff(path, src, out)
 	if replaceAll {
 		return fmt.Sprintf("edited %s (%d replacements)", path, count), nil
 	}
@@ -298,11 +301,11 @@ func toolEdit(root string, args map[string]any) (string, error) {
 
 func toolWrite(root string, args map[string]any) (string, error) {
 	path := strArg(args, "path")
-	full, err := resolveInRoot(root, path)
+	full, err := ResolveInRoot(root, path)
 	if err != nil {
 		return "", err
 	}
-	if err := checkSensitiveFileAccess(root, path, full); err != nil {
+	if err := cfg.CheckSensitiveFileAccess(root, path, full); err != nil {
 		return "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -319,12 +322,12 @@ func toolWrite(root string, args map[string]any) (string, error) {
 		if _, err := f.WriteString(content); err != nil {
 			return "", err
 		}
-		recordDiff(path, string(oldBytes), string(oldBytes)+content)
+		RecordDiff(path, string(oldBytes), string(oldBytes)+content)
 	} else {
 		if err := writeFileAtomic(full, []byte(content), 0o644); err != nil {
 			return "", err
 		}
-		recordDiff(path, string(oldBytes), content)
+		RecordDiff(path, string(oldBytes), content)
 	}
 	return "wrote " + path, nil
 }
@@ -334,7 +337,7 @@ func resolveExecDir(root string, args map[string]any) (string, error) {
 	if cwd == "" {
 		return root, nil
 	}
-	resolved, err := resolveInRoot(root, cwd)
+	resolved, err := ResolveInRoot(root, cwd)
 	if err != nil {
 		return "", err
 	}
@@ -348,13 +351,13 @@ func resolveExecDir(root string, args map[string]any) (string, error) {
 	return resolved, nil
 }
 
-func parseExecSpec(root string, args map[string]any, timeout time.Duration) (execSpec, error) {
+func parseExecSpec(root string, args map[string]any, timeout time.Duration) (ExecSpec, error) {
 	dir, err := resolveExecDir(root, args)
 	if err != nil {
-		return execSpec{}, err
+		return ExecSpec{}, err
 	}
 	argv, _ := strSliceArg(args, "argv")
-	return execSpec{
+	return ExecSpec{
 		Command: strArg(args, "command"),
 		Argv:    argv,
 		Shell:   strArg(args, "shell"),
@@ -376,10 +379,10 @@ func resolveExecDetachAfter(args map[string]any, timeout time.Duration) time.Dur
 		}
 		return d
 	}
-	if hasExplicitTimeout && timeout <= defaultExecDetachAfter {
+	if hasExplicitTimeout && timeout <= DefaultExecDetachAfter {
 		return 0
 	}
-	return defaultExecDetachAfter
+	return DefaultExecDetachAfter
 }
 
 func toolExec(root string, args map[string]any) (string, error) {
@@ -389,11 +392,11 @@ func toolExec(root string, args map[string]any) (string, error) {
 		return "", err
 	}
 	detachAfter := resolveExecDetachAfter(args, timeout)
-	res, err := runExecSpecWithAutoDetach(spec, autoDetachOpts{
-		Manager:       defaultJobManager,
+	res, err := RunExecSpecWithAutoDetach(spec, AutoDetachOpts{
+		Manager:       DefaultJobManager,
 		DetachAfter:   detachAfter,
-		JobTimeout:    defaultJobTimeout,
-		IdleTimeout:   durationArg(args, "idle_timeout_seconds", 0, maxJobTimeout),
+		JobTimeout:    DefaultJobTimeout,
+		IdleTimeout:   durationArg(args, "idle_timeout_seconds", 0, MaxJobTimeout),
 		ProjectRoot:   root,
 		Label:         strArg(args, "label"),
 		Notify:        boolArg(args, "notify", true),
@@ -435,13 +438,13 @@ func toolExec(root string, args map[string]any) (string, error) {
 }
 
 func toolJobStart(root string, args map[string]any) (string, error) {
-	timeout := durationArg(args, "timeout_seconds", defaultJobTimeout, maxJobTimeout)
-	idleTimeout := durationArg(args, "idle_timeout_seconds", 0, maxJobTimeout)
+	timeout := durationArg(args, "timeout_seconds", DefaultJobTimeout, MaxJobTimeout)
+	idleTimeout := durationArg(args, "idle_timeout_seconds", 0, MaxJobTimeout)
 	execSpecVal, err := parseExecSpec(root, args, timeout)
 	if err != nil {
 		return "", err
 	}
-	snap, err := defaultJobManager.Start(jobSpec{
+	snap, err := DefaultJobManager.Start(JobSpec{
 		Exec:          execSpecVal,
 		ProjectRoot:   root,
 		Label:         strArg(args, "label"),
@@ -465,7 +468,7 @@ func toolJobStatus(args map[string]any) (string, error) {
 	if id == "" {
 		return "", fmt.Errorf("job_id is required")
 	}
-	snap, ok := defaultJobManager.Get(id)
+	snap, ok := DefaultJobManager.Get(id)
 	if !ok {
 		return "", fmt.Errorf("job not found: %s", id)
 	}
@@ -493,7 +496,7 @@ func toolJobRead(args map[string]any) (string, error) {
 	if v, ok := args["tail_lines"].(float64); ok && v > 0 {
 		tailLines = int(v)
 	}
-	res, err := defaultJobManager.ReadLog(id, offset, limit, tailLines)
+	res, err := DefaultJobManager.ReadLog(id, offset, limit, tailLines)
 	if err != nil {
 		return "", err
 	}
@@ -509,7 +512,7 @@ func toolJobKill(args map[string]any) (string, error) {
 	if id == "" {
 		return "", fmt.Errorf("job_id is required")
 	}
-	snap, err := defaultJobManager.Kill(id)
+	snap, err := DefaultJobManager.Kill(id)
 	if err != nil {
 		return "", err
 	}
@@ -525,9 +528,9 @@ func toolJobList(root string, args map[string]any) (string, error) {
 	if strings.TrimSpace(strArg(args, "project")) != "" {
 		projFilter = root
 	}
-	jobs := defaultJobManager.List(projFilter, strArg(args, "status"))
+	jobs := DefaultJobManager.List(projFilter, strArg(args, "status"))
 	if jobs == nil {
-		jobs = []jobSnapshot{}
+		jobs = []JobSnapshot{}
 	}
 	b, err := json.Marshal(map[string]any{"jobs": jobs})
 	if err != nil {
@@ -547,23 +550,23 @@ func toolHerdrHC(root string, args map[string]any) (string, error) {
 		return "", fmt.Errorf("interactive attach is not supported")
 	}
 	cmd := exec.Command("hc", argv...)
-	hideCmdWindow(cmd)
+	cfg.HideCmdWindow(cmd)
 	cmd.Dir = root
 	// Source tag: with HC_TERMINAL_ID set, hc wraps sends in
 	// <hc from="tXX muse"> instead of looking like user input.
-	cmd.Env = hcEnv(os.Environ(), museTerminalID())
+	cmd.Env = sess.HCEnv(os.Environ(), sess.MuseTerminalID())
 	if s := strArg(args, "stdin"); s != "" {
 		cmd.Stdin = strings.NewReader(s)
 	}
 	// Warn, never block: attach the target's foreground program
 	// to send results so the caller sees what received it
 	// (a TUI/agent is not a shell).
-	target := parseHCSendTarget(argv)
+	target := sess.ParseHCSendTarget(argv)
 	info := ""
 	if target != "" {
-		info = hcTargetInfo(target, cmd.Env)
+		info = sess.HCTargetInfo(target, cmd.Env)
 	}
-	out, err := runCmd(cmd, timeoutArg(args, 60*time.Second))
+	out, err := RunCmd(cmd, timeoutArg(args, 60*time.Second))
 	if info != "" {
 		if out != "" && !strings.HasSuffix(out, "\n") {
 			out += "\n"

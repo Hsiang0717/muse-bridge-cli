@@ -1,4 +1,4 @@
-package main
+package mcp
 
 // Local-edit diff feed: file MCP edit/write records a capped
 // unified diff to muse-diff.log beside the exe; the TUI tails it
@@ -13,19 +13,21 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	cfg "muse/internal/config"
 )
 
 const (
-	diffLogName    = "muse-diff.log"
+	DiffLogName    = "muse-diff.log"
 	diffMaxLines   = 60
 	diffMaxLineLen = 200
 	diffContext    = 2
 )
 
-// unifiedDiff renders a capped unified diff of old vs new content.
+// UnifiedDiff renders a capped unified diff of old vs new content.
 // Returns "" when identical, binary, or too large to diff sanely
 // (then a one-line summary is returned instead).
-func unifiedDiff(oldText, newText string) string {
+func UnifiedDiff(oldText, newText string) string {
 	if oldText == newText {
 		return ""
 	}
@@ -124,19 +126,19 @@ func diffOps(a, b []string) []diffOp {
 	return ops
 }
 
-// recordDiff appends one edit's diff to the diff log for the TUI.
+// RecordDiff appends one edit's diff to the diff log for the TUI.
 // Best-effort: a logging failure never fails the edit itself.
-func recordDiff(path, oldText, newText string) {
-	if isSensitivePath(path) {
+func RecordDiff(path, oldText, newText string) {
+	if cfg.IsSensitivePath(path) {
 		return
 	}
-	d := unifiedDiff(oldText, newText)
+	d := UnifiedDiff(oldText, newText)
 	if d == "" {
 		return
 	}
 	auditMu.Lock()
 	defer auditMu.Unlock()
-	f, err := os.OpenFile(filepath.Join(ensureMuseHomeDir(), diffLogName),
+	f, err := os.OpenFile(filepath.Join(cfg.EnsureMuseHomeDir(), DiffLogName),
 		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return
@@ -146,24 +148,24 @@ func recordDiff(path, oldText, newText string) {
 		time.Now().Format(time.RFC3339Nano), path, d)
 }
 
-// diffEntry is one recorded edit diff.
-type diffEntry struct {
+// DiffEntry is one recorded edit diff.
+type DiffEntry struct {
 	At    time.Time
 	Path  string
 	Lines []string
 }
 
-// parseDiffLog parses diff-log content into entries, oldest first.
-func parseDiffLog(content string) []diffEntry {
-	var entries []diffEntry
-	var cur *diffEntry
+// ParseDiffLog parses diff-log content into entries, oldest first.
+func ParseDiffLog(content string) []DiffEntry {
+	var entries []DiffEntry
+	var cur *DiffEntry
 	for _, line := range strings.Split(content, "\n") {
 		switch {
 		case strings.HasPrefix(line, "@@DIFF@@ "):
 			rest := strings.TrimPrefix(line, "@@DIFF@@ ")
 			ts, path, _ := strings.Cut(rest, " ")
 			at, _ := time.Parse(time.RFC3339Nano, ts)
-			entries = append(entries, diffEntry{At: at, Path: path})
+			entries = append(entries, DiffEntry{At: at, Path: path})
 			cur = &entries[len(entries)-1]
 		case line == "@@END@@":
 			cur = nil
@@ -174,9 +176,9 @@ func parseDiffLog(content string) []diffEntry {
 	return entries
 }
 
-// readDiffTail returns the last n diff entries beside the exe.
-func readDiffTail(dir string, n int) []diffEntry {
-	b, err := os.ReadFile(filepath.Join(dir, diffLogName))
+// ReadDiffTail returns the last n diff entries beside the exe.
+func ReadDiffTail(dir string, n int) []DiffEntry {
+	b, err := os.ReadFile(filepath.Join(dir, DiffLogName))
 	if err != nil {
 		return nil
 	}
@@ -187,15 +189,15 @@ func readDiffTail(dir string, n int) []diffEntry {
 			b = b[i:]
 		}
 	}
-	entries := parseDiffLog(string(b))
+	entries := ParseDiffLog(string(b))
 	if len(entries) > n {
 		entries = entries[len(entries)-n:]
 	}
 	return entries
 }
 
-// diffStats counts added ("+ ") and removed ("- ") lines in a diff entry.
-func diffStats(lines []string) (added, removed int) {
+// DiffStats counts added ("+ ") and removed ("- ") lines in a diff entry.
+func DiffStats(lines []string) (added, removed int) {
 	for _, l := range lines {
 		switch {
 		case strings.HasPrefix(l, "+ "):
@@ -205,33 +207,4 @@ func diffStats(lines []string) (added, removed int) {
 		}
 	}
 	return added, removed
-}
-
-// formatDiffSummaryLine renders the default collapsed one-line summary
-// for a local edit diff (file path + +N/-M counts + /diff hint).
-func formatDiffSummaryLine(d diffEntry) string {
-	add, del := diffStats(d.Lines)
-	stat := ""
-	if add > 0 || del > 0 {
-		stat = "  " + successStyle.Render(fmt.Sprintf("+%d", add)) + " " + errorStyle.Render(fmt.Sprintf("-%d", del))
-	}
-	return toolGutterStyle.Render("  ") + toolStyle.Render(tr("± 修改檔案 ")+sanitizeDisplayText(d.Path)) +
-		stat + subtleStyle.Render("  /diff")
-}
-
-// formatDiffBodyLines renders the red/green lines of a diff entry.
-func formatDiffBodyLines(d diffEntry) []string {
-	out := make([]string, 0, len(d.Lines))
-	for _, line := range d.Lines {
-		line = sanitizeDisplayText(line)
-		switch {
-		case strings.HasPrefix(line, "+ "):
-			out = append(out, borderStyle.Render("  │ ")+successStyle.Render(line))
-		case strings.HasPrefix(line, "- "):
-			out = append(out, borderStyle.Render("  │ ")+errorStyle.Render(line))
-		default:
-			out = append(out, borderStyle.Render("  │ ")+statusStyle.Render(line))
-		}
-	}
-	return out
 }

@@ -1,4 +1,4 @@
-package main
+package mcp
 
 // Dedicated file MCP daemon management: TUI and hc terminal never bind
 // 127.0.0.1:8765 directly; they ensure a background `muse serve` daemon
@@ -16,16 +16,19 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	cfg "muse/internal/config"
+	"muse/internal/i18n"
 )
 
 const (
-	mcpDaemonHCName = "muse-mcp"
-	mcpDefaultURL   = "http://127.0.0.1:8765"
+	MCPDaemonHCName = "muse-mcp"
+	MCPDefaultURL   = "http://127.0.0.1:8765"
 )
 
-var errLegacyPortBusy = errors.New("legacy port busy")
+var ErrLegacyPortBusy = errors.New("legacy port busy")
 
-type daemonStatus struct {
+type DaemonStatus struct {
 	OK      bool   `json:"ok"`
 	Root    string `json:"root"`
 	Version string `json:"version"`
@@ -33,26 +36,26 @@ type daemonStatus struct {
 	URL     string `json:"url"`
 }
 
-type daemonProbe struct {
+type DaemonProbe struct {
 	Reachable bool
 	Legacy    bool // HTTP responded (e.g. 404/401) from an older muse without /admin/status
-	Status    daemonStatus
+	Status    DaemonStatus
 }
 
-// probeFileMCPDetail checks whether a file MCP server is listening at
+// ProbeFileMCPDetail checks whether a file MCP server is listening at
 // baseURL (default http://127.0.0.1:8765). Distinguishes a modern
 // daemon (200 on /admin/status), a legacy muse binary (404 on
 // /admin/status), and nothing listening (connection refused).
-func probeFileMCPDetail(baseURL, token string) daemonProbe {
+func ProbeFileMCPDetail(baseURL, token string) DaemonProbe {
 	if baseURL == "" {
-		baseURL = mcpDefaultURL
+		baseURL = MCPDefaultURL
 	}
 	if token == "" {
-		token = readExistingToken()
+		token = ReadExistingToken()
 	}
 	req, err := http.NewRequest(http.MethodGet, strings.TrimRight(baseURL, "/")+"/admin/status", nil)
 	if err != nil {
-		return daemonProbe{}
+		return DaemonProbe{}
 	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -60,28 +63,28 @@ func probeFileMCPDetail(baseURL, token string) daemonProbe {
 	client := &http.Client{Timeout: 500 * time.Millisecond}
 	resp, err := client.Do(req)
 	if err != nil {
-		return daemonProbe{}
+		return DaemonProbe{}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusOK {
-		var st daemonStatus
+		var st DaemonStatus
 		if json.NewDecoder(resp.Body).Decode(&st) == nil && st.OK {
-			return daemonProbe{Reachable: true, Status: st}
+			return DaemonProbe{Reachable: true, Status: st}
 		}
 	}
 	// Any HTTP response on :8765 means something is listening (likely an
 	// older muse binary that predates /admin/status).
-	return daemonProbe{Reachable: true, Legacy: true}
+	return DaemonProbe{Reachable: true, Legacy: true}
 }
 
-// requestDaemonShutdown asks a running file MCP daemon to gracefully
+// RequestDaemonShutdown asks a running file MCP daemon to gracefully
 // drain in-flight requests and exit via POST /admin/shutdown.
-func requestDaemonShutdown(baseURL, token string) bool {
+func RequestDaemonShutdown(baseURL, token string) bool {
 	if baseURL == "" {
-		baseURL = mcpDefaultURL
+		baseURL = MCPDefaultURL
 	}
 	if token == "" {
-		token = readExistingToken()
+		token = ReadExistingToken()
 	}
 	if token == "" {
 		return false
@@ -100,19 +103,19 @@ func requestDaemonShutdown(baseURL, token string) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-// daemonSpawnFunc spawns `muse serve [root]` in the background.
+// DaemonSpawnFunc spawns `muse serve [root]` in the background.
 // Injectable for tests.
-type daemonSpawnFunc func(exePath, rootDir string) error
+type DaemonSpawnFunc func(exePath, rootDir string) error
 
-func spawnFileMCPDaemon(exePath, rootDir string) error {
+func SpawnFileMCPDaemon(exePath, rootDir string) error {
 	args := []string{"serve"}
 	if rootDir != "" {
 		args = append(args, rootDir)
 	}
-	return spawnDetached(exePath, args...)
+	return SpawnDetached(exePath, args...)
 }
 
-func spawnDetached(exePath string, args ...string) error {
+func SpawnDetached(exePath string, args ...string) error {
 	cmd := exec.Command(exePath, args...)
 	cmd.Stdin = nil
 	cmd.Stdout = nil
@@ -131,8 +134,8 @@ func spawnDetached(exePath string, args ...string) error {
 	return nil
 }
 
-func currentExePath() string {
-	dir := exeDir()
+func CurrentExePath() string {
+	dir := cfg.ExeDir()
 	cand := filepath.Join(dir, "muse.exe")
 	if _, err := os.Stat(cand); err == nil {
 		return cand
@@ -143,37 +146,37 @@ func currentExePath() string {
 	return cand
 }
 
-// ensureFileMCPDaemon ensures a background `muse serve` daemon is
+// EnsureFileMCPDaemon ensures a background `muse serve` daemon is
 // listening on 127.0.0.1:8765 without binding the port in this process.
 // When syncRoot is true, an already-running daemon's default root is
 // synced to rootDir; when false (e.g. `muse terminal --project`), the
 // daemon's default root is left untouched.
-func ensureFileMCPDaemon(rootDir string) (*fileMCPInfo, error) {
-	return ensureFileMCPDaemonWith(rootDir, mcpDefaultURL, currentExePath(), spawnFileMCPDaemon, 5*time.Second, true)
+func EnsureFileMCPDaemon(rootDir string) (*FileMCPInfo, error) {
+	return EnsureFileMCPDaemonWith(rootDir, MCPDefaultURL, CurrentExePath(), SpawnFileMCPDaemon, 5*time.Second, true)
 }
 
-func ensureFileMCPDaemonNoSync(rootDir string) (*fileMCPInfo, error) {
-	return ensureFileMCPDaemonWith(rootDir, mcpDefaultURL, currentExePath(), spawnFileMCPDaemon, 5*time.Second, false)
+func EnsureFileMCPDaemonNoSync(rootDir string) (*FileMCPInfo, error) {
+	return EnsureFileMCPDaemonWith(rootDir, MCPDefaultURL, CurrentExePath(), SpawnFileMCPDaemon, 5*time.Second, false)
 }
 
-func ensureFileMCPDaemonWith(rootDir, baseURL, exePath string, spawn daemonSpawnFunc, timeout time.Duration, syncRoot bool) (*fileMCPInfo, error) {
+func EnsureFileMCPDaemonWith(rootDir, baseURL, exePath string, spawn DaemonSpawnFunc, timeout time.Duration, syncRoot bool) (*FileMCPInfo, error) {
 	abs, err := filepath.Abs(rootDir)
 	if err != nil {
 		return nil, err
 	}
-	tokPath, tok, err := ensureServeToken()
+	tokPath, tok, err := EnsureServeToken()
 	if err != nil {
 		return nil, err
 	}
-	info := &fileMCPInfo{Root: abs, TokenPath: tokPath}
+	info := &FileMCPInfo{Root: abs, TokenPath: tokPath}
 
-	pr := probeFileMCPDetail(baseURL, tok)
+	pr := ProbeFileMCPDetail(baseURL, tok)
 	if pr.Reachable {
 		if syncRoot {
-			syncServeRootTo(baseURL, tok, abs)
+			SyncServeRootTo(baseURL, tok, abs)
 		}
 		info.ServeURL = pr.Status.URL
-		setFileMCPState(fileMCPState{
+		SetFileMCPState(FileMCPState{
 			Attempted: true, Running: true, Daemon: true,
 			Root: abs, URL: pr.Status.URL,
 		})
@@ -181,47 +184,47 @@ func ensureFileMCPDaemonWith(rootDir, baseURL, exePath string, spawn daemonSpawn
 	}
 
 	if spawn == nil {
-		spawn = spawnFileMCPDaemon
+		spawn = SpawnFileMCPDaemon
 	}
 	if err := spawn(exePath, abs); err != nil {
-		setFileMCPState(fileMCPState{Attempted: true, Root: abs, Err: err.Error()})
-		return info, fmt.Errorf(tr("啟動 file MCP daemon 失敗: %w"), err)
+		SetFileMCPState(FileMCPState{Attempted: true, Root: abs, Err: err.Error()})
+		return info, fmt.Errorf(i18n.T("啟動 file MCP daemon 失敗: %w"), err)
 	}
 
 	deadline := time.Now().Add(timeout)
 	for {
-		pr = probeFileMCPDetail(baseURL, tok)
+		pr = ProbeFileMCPDetail(baseURL, tok)
 		if pr.Reachable {
 			info.ServeURL = pr.Status.URL
-			setFileMCPState(fileMCPState{
+			SetFileMCPState(FileMCPState{
 				Attempted: true, Running: true, Daemon: true,
 				Root: abs, URL: pr.Status.URL,
 			})
 			return info, nil
 		}
 		if time.Now().After(deadline) {
-			err := fmt.Errorf(tr("file MCP daemon 已啟動但 %s 內未就緒"), timeout)
-			setFileMCPState(fileMCPState{Attempted: true, Root: abs, Err: err.Error()})
+			err := fmt.Errorf(i18n.T("file MCP daemon 已啟動但 %s 內未就緒"), timeout)
+			SetFileMCPState(FileMCPState{Attempted: true, Root: abs, Err: err.Error()})
 			return info, err
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
 }
 
-// restartFileMCPDaemon gracefully shuts down any running file MCP
+// RestartFileMCPDaemon gracefully shuts down any running file MCP
 // daemon, starts a fresh one using exePath, and waits until it answers
 // /admin/status.
-func restartFileMCPDaemon(exePath string, run hcRunner, timeout time.Duration) error {
-	return restartFileMCPDaemonWith(mcpDefaultURL, readExistingToken(), exePath, run, nil, timeout)
+func RestartFileMCPDaemon(exePath string, run HCRunner, timeout time.Duration) error {
+	return RestartFileMCPDaemonWith(MCPDefaultURL, ReadExistingToken(), exePath, run, nil, timeout)
 }
 
-func restartFileMCPDaemonWith(baseURL, token, exePath string, run hcRunner, spawn daemonSpawnFunc, timeout time.Duration) error {
-	pr := probeFileMCPDetail(baseURL, token)
+func RestartFileMCPDaemonWith(baseURL, token, exePath string, run HCRunner, spawn DaemonSpawnFunc, timeout time.Duration) error {
+	pr := ProbeFileMCPDetail(baseURL, token)
 	if pr.Reachable && !pr.Legacy {
-		_ = requestDaemonShutdown(baseURL, token)
+		_ = RequestDaemonShutdown(baseURL, token)
 		waitStop := time.Now().Add(6 * time.Second)
 		for time.Now().Before(waitStop) {
-			if !probeFileMCPDetail(baseURL, token).Reachable {
+			if !ProbeFileMCPDetail(baseURL, token).Reachable {
 				break
 			}
 			time.Sleep(150 * time.Millisecond)
@@ -230,36 +233,36 @@ func restartFileMCPDaemonWith(baseURL, token, exePath string, run hcRunner, spaw
 
 	// Best-effort cleanup of Herdr muse-mcp entry if hc is available.
 	if run != nil {
-		_, _ = run("kill", mcpDaemonHCName)
+		_, _ = run("kill", MCPDaemonHCName)
 	} else if _, err := exec.LookPath("hc"); err == nil {
-		_, _ = runHC("kill", mcpDaemonHCName)
+		_, _ = RunHC("kill", MCPDaemonHCName)
 	}
 
 	// If port is still held after graceful shutdown + hc kill, an older
 	// process (e.g. pre-decoupling TUI) owns :8765.
-	if probeFileMCPDetail(baseURL, token).Reachable {
+	if ProbeFileMCPDetail(baseURL, token).Reachable {
 		auditUpdate("restart-mcp skipped: port 8765 still held by legacy process")
-		return fmt.Errorf("%w: %s", errLegacyPortBusy, tr("port 8765 仍由舊版程序占用，請在 TUI 執行 /restart 釋放"))
+		return fmt.Errorf("%w: %s", ErrLegacyPortBusy, i18n.T("port 8765 仍由舊版程序占用，請在 TUI 執行 /restart 釋放"))
 	}
 
 	if spawn == nil {
-		spawn = spawnFileMCPDaemon
+		spawn = SpawnFileMCPDaemon
 	}
-	if err := spawn(exePath, currentProject()); err != nil {
+	if err := spawn(exePath, cfg.CurrentProject()); err != nil {
 		auditUpdate(fmt.Sprintf("restart-mcp start failed: %v", err))
-		return fmt.Errorf(tr("啟動 file MCP daemon 失敗: %w"), err)
+		return fmt.Errorf(i18n.T("啟動 file MCP daemon 失敗: %w"), err)
 	}
 
 	deadline := time.Now().Add(timeout)
 	for {
-		pr := probeFileMCPDetail(baseURL, token)
+		pr := ProbeFileMCPDetail(baseURL, token)
 		if pr.Reachable {
 			auditUpdate(fmt.Sprintf("restart-mcp ok (version=%s pid=%d)", pr.Status.Version, pr.Status.PID))
 			return nil
 		}
 		if time.Now().After(deadline) {
 			auditUpdate("restart-mcp timeout waiting /admin/status")
-			return fmt.Errorf(tr("file MCP daemon 已啟動但 %s 內未就緒"), timeout)
+			return fmt.Errorf(i18n.T("file MCP daemon 已啟動但 %s 內未就緒"), timeout)
 		}
 		time.Sleep(150 * time.Millisecond)
 	}

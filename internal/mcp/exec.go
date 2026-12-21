@@ -1,4 +1,4 @@
-package main
+package mcp
 
 // Path confinement (including symlink / ancestor resolution) and
 // bounded command execution for the file MCP server.
@@ -18,20 +18,23 @@ import (
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	cfg "muse/internal/config"
+	"muse/internal/i18n"
 )
 
-func resolve(path string) (string, error) {
-	return resolveInRoot(getServeRoot(), path)
+func Resolve(path string) (string, error) {
+	return ResolveInRoot(GetServeRoot(), path)
 }
 
-func resolveInRoot(rootDir, path string) (string, error) {
+func ResolveInRoot(rootDir, path string) (string, error) {
 	root := filepath.Clean(rootDir)
 	full := path
 	if !filepath.IsAbs(full) {
 		full = filepath.Join(root, path)
 	}
 	full = filepath.Clean(full)
-	if !isWithinRoot(root, full) {
+	if !cfg.IsWithinRoot(root, full) {
 		return "", fmt.Errorf("path escapes root: %s", path)
 	}
 	realRoot, err := filepath.EvalSymlinks(root)
@@ -42,7 +45,7 @@ func resolveInRoot(rootDir, path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("path escapes root: %s", path)
 	}
-	if !isWithinRoot(realRoot, realFull) {
+	if !cfg.IsWithinRoot(realRoot, realFull) {
 		return "", fmt.Errorf("path escapes root via symlink: %s", path)
 	}
 	return realFull, nil
@@ -70,20 +73,20 @@ func evalSymlinksOrAncestor(path string) (string, error) {
 	}
 }
 
-func runShell(command string, timeout time.Duration) (string, error) {
-	return runShellInDir(getServeRoot(), command, timeout)
+func RunShell(command string, timeout time.Duration) (string, error) {
+	return RunShellInDir(GetServeRoot(), command, timeout)
 }
 
-func runShellInDir(dir, command string, timeout time.Duration) (string, error) {
+func RunShellInDir(dir, command string, timeout time.Duration) (string, error) {
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
 		cmd = exec.Command("cmd", "/C", command)
 	} else {
 		cmd = exec.Command("sh", "-c", command)
 	}
-	hideCmdWindow(cmd)
+	cfg.HideCmdWindow(cmd)
 	cmd.Dir = dir
-	return runCmd(cmd, timeout)
+	return RunCmd(cmd, timeout)
 }
 
 const maxCmdOutputBytes = 1 << 20 // 1 MiB cap to prevent OOM on runaway commands
@@ -130,12 +133,12 @@ func (b *boundedBuffer) String() string {
 			}
 			s = s[:len(s)-1]
 		}
-		s += tr("\n…（輸出超過 1MB 已截斷）")
+		s += i18n.T("\n…（輸出超過 1MB 已截斷）")
 	}
 	return s
 }
 
-func runCmd(cmd *exec.Cmd, timeout time.Duration) (string, error) {
+func RunCmd(cmd *exec.Cmd, timeout time.Duration) (string, error) {
 	done := make(chan error, 1)
 	out := &boundedBuffer{limit: maxCmdOutputBytes}
 	cmd.Stdout = out
@@ -164,8 +167,8 @@ func runCmd(cmd *exec.Cmd, timeout time.Duration) (string, error) {
 	}
 }
 
-// execSpec describes a bounded command invocation (argv or shell mode).
-type execSpec struct {
+// ExecSpec describes a bounded command invocation (argv or shell mode).
+type ExecSpec struct {
 	Command string
 	Argv    []string
 	Shell   string // "", "cmd", "pwsh", "sh"
@@ -175,8 +178,8 @@ type execSpec struct {
 	Env     []string
 }
 
-// execResult is the structured output of runExecSpec.
-type execResult struct {
+// ExecResult is the structured output of RunExecSpec.
+type ExecResult struct {
 	ExitCode      int    `json:"exit_code"`
 	Stdout        string `json:"stdout"`
 	Stderr        string `json:"stderr"`
@@ -192,10 +195,10 @@ type execResult struct {
 	Message       string `json:"message,omitempty"`
 }
 
-const defaultExecDetachAfter = 20 * time.Second
+const DefaultExecDetachAfter = 20 * time.Second
 
-type autoDetachOpts struct {
-	Manager       *jobManager
+type AutoDetachOpts struct {
+	Manager       *JobManager
 	DetachAfter   time.Duration // <= 0 disables auto-detach
 	JobTimeout    time.Duration
 	IdleTimeout   time.Duration
@@ -207,9 +210,9 @@ type autoDetachOpts struct {
 
 const pwshMaxEncodedChars = 24000 // safely under Windows 32,767-char CreateProcessW limit
 
-// encodePowerShellUTF16LE encodes a PowerShell script as UTF-16LE (no BOM)
+// EncodePowerShellUTF16LE encodes a PowerShell script as UTF-16LE (no BOM)
 // Base64 for `-EncodedCommand`.
-func encodePowerShellUTF16LE(script string) string {
+func EncodePowerShellUTF16LE(script string) string {
 	u16 := utf16.Encode([]rune(script))
 	raw := make([]byte, len(u16)*2)
 	for i, v := range u16 {
@@ -261,7 +264,7 @@ func resolvePowerShellBinary() (string, error) {
 
 // buildExecCmd constructs the *exec.Cmd and an optional cleanup function
 // (e.g., removing a temporary .ps1 file for long PowerShell scripts).
-func buildExecCmd(spec execSpec) (*exec.Cmd, func(), error) {
+func buildExecCmd(spec ExecSpec) (*exec.Cmd, func(), error) {
 	cleanup := func() {}
 	hasCmd := strings.TrimSpace(spec.Command) != ""
 	hasArgv := len(spec.Argv) > 0
@@ -313,7 +316,7 @@ func buildExecCmd(spec execSpec) (*exec.Cmd, func(), error) {
 			}
 			// Ensure UTF-8 stdout/stderr on Windows regardless of OEM code page.
 			fullScript := "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding\n" + spec.Command
-			encoded := encodePowerShellUTF16LE(fullScript)
+			encoded := EncodePowerShellUTF16LE(fullScript)
 			baseArgs := []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"}
 			if len(encoded) <= pwshMaxEncodedChars {
 				cmd = exec.Command(bin, append(baseArgs, "-EncodedCommand", encoded)...)
@@ -355,17 +358,17 @@ func buildExecCmd(spec execSpec) (*exec.Cmd, func(), error) {
 	return cmd, cleanup, nil
 }
 
-func runExecSpec(spec execSpec) (execResult, error) {
-	return runExecSpecWithAutoDetach(spec, autoDetachOpts{})
+func RunExecSpec(spec ExecSpec) (ExecResult, error) {
+	return RunExecSpecWithAutoDetach(spec, AutoDetachOpts{})
 }
 
-func runExecSpecWithAutoDetach(spec execSpec, opts autoDetachOpts) (execResult, error) {
+func RunExecSpecWithAutoDetach(spec ExecSpec, opts AutoDetachOpts) (ExecResult, error) {
 	if spec.Timeout <= 0 {
 		spec.Timeout = 60 * time.Second
 	}
 	cmd, cleanup, err := buildExecCmd(spec)
 	if err != nil {
-		return execResult{}, err
+		return ExecResult{}, err
 	}
 
 	stdoutW := newSwitchableWriter(maxCmdOutputBytes)
@@ -376,7 +379,7 @@ func runExecSpecWithAutoDetach(spec execSpec, opts autoDetachOpts) (execResult, 
 	start := time.Now()
 	if err := cmd.Start(); err != nil {
 		cleanup()
-		return execResult{}, err
+		return ExecResult{}, err
 	}
 	proc := attachProcTree(cmd)
 	transferred := false
@@ -404,7 +407,7 @@ func runExecSpecWithAutoDetach(spec execSpec, opts autoDetachOpts) (execResult, 
 	for {
 		select {
 		case waitErr := <-done:
-			res := execResult{
+			res := ExecResult{
 				ExitCode:   0,
 				Stdout:     stdoutW.String(),
 				Stderr:     stderrW.String(),
@@ -454,7 +457,7 @@ func runExecSpecWithAutoDetach(spec execSpec, opts autoDetachOpts) (execResult, 
 				continue
 			}
 			transferred = true
-			return execResult{
+			return ExecResult{
 				Detached:      true,
 				JobID:         snap.JobID,
 				LogPath:       snap.LogPath,
@@ -471,7 +474,7 @@ func runExecSpecWithAutoDetach(spec execSpec, opts autoDetachOpts) (execResult, 
 			case <-done:
 			case <-time.After(2 * time.Second):
 			}
-			res := execResult{
+			res := ExecResult{
 				ExitCode:   -1,
 				Stdout:     stdoutW.String(),
 				Stderr:     stderrW.String(),

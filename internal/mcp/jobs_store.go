@@ -1,4 +1,4 @@
-package main
+package mcp
 
 // Disk persistence for the native job harness (jobs.json inside MUSE_HOME/jobs
 // or the manager's configured logDir). Preserves completed job metadata, log
@@ -13,19 +13,21 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	cfg "muse/internal/config"
 )
 
 const (
-	jobStoreFileName = "jobs.json"
-	jobStoreVersion  = 1
+	JobStoreFileName = "jobs.json"
+	JobStoreVersion  = 1
 )
 
-type persistedJobStore struct {
+type PersistedJobStore struct {
 	Version int            `json:"version"`
-	Jobs    []persistedJob `json:"jobs"`
+	Jobs    []PersistedJob `json:"jobs"`
 }
 
-type persistedJob struct {
+type PersistedJob struct {
 	JobID            string `json:"job_id"`
 	Label            string `json:"label,omitempty"`
 	Project          string `json:"project"`
@@ -63,14 +65,14 @@ func isValidJobID(id string) bool {
 	return true
 }
 
-func (m *jobManager) stateDirLocked() string {
+func (m *JobManager) stateDirLocked() string {
 	if m.logDir != "" {
 		return m.logDir
 	}
-	return filepath.Join(museHomeDir(), "jobs")
+	return filepath.Join(cfg.MuseHomeDir(), "jobs")
 }
 
-func (m *jobManager) stateDir() string {
+func (m *JobManager) stateDir() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.stateDirLocked()
@@ -78,7 +80,7 @@ func (m *jobManager) stateDir() string {
 
 // Init binds the job manager to dir (usually MUSE_HOME/jobs), resets stopped
 // state if reinitializing within the same process, and loads persisted jobs.
-func (m *jobManager) Init(dir string) {
+func (m *JobManager) Init(dir string) {
 	m.mu.Lock()
 	if dir != "" {
 		m.logDir = dir
@@ -94,7 +96,7 @@ func (m *jobManager) Init(dir string) {
 	m.ensureLoaded()
 }
 
-func (m *jobManager) ensureLoaded() {
+func (m *JobManager) ensureLoaded() {
 	m.mu.Lock()
 	dir := m.stateDirLocked()
 	already := m.loadedDir == dir
@@ -105,13 +107,13 @@ func (m *jobManager) ensureLoaded() {
 	m.loadFromDisk(dir)
 }
 
-func (m *jobManager) loadFromDisk(dir string) {
+func (m *JobManager) loadFromDisk(dir string) {
 	m.persistMu.Lock()
 	defer m.persistMu.Unlock()
 
 	now := time.Now()
-	var store persistedJobStore
-	storePath := filepath.Join(dir, jobStoreFileName)
+	var store PersistedJobStore
+	storePath := filepath.Join(dir, JobStoreFileName)
 	data, err := os.ReadFile(storePath)
 	hasStore := err == nil
 	if hasStore {
@@ -139,7 +141,7 @@ func (m *jobManager) loadFromDisk(dir string) {
 		logPath := pj.LogPath
 		cleanDir := filepath.Clean(dir)
 		expectedLog := filepath.Join(cleanDir, pj.JobID+".log")
-		if logPath == "" || !isWithinRoot(cleanDir, filepath.Clean(logPath)) || filepath.Base(logPath) != pj.JobID+".log" {
+		if logPath == "" || !cfg.IsWithinRoot(cleanDir, filepath.Clean(logPath)) || filepath.Base(logPath) != pj.JobID+".log" {
 			logPath = expectedLog
 			dirty = true
 		}
@@ -249,11 +251,11 @@ func (m *jobManager) loadFromDisk(dir string) {
 	}
 }
 
-func snapshotPersistedJob(j *managedJob) persistedJob {
+func snapshotPersistedJob(j *managedJob) PersistedJob {
 	j.mu.Lock()
 	written, trunc := j.logBytes, j.truncated
 	lw := j.logWriter
-	pj := persistedJob{
+	pj := PersistedJob{
 		JobID:            j.id,
 		Label:            j.label,
 		Project:          j.projectRoot,
@@ -292,21 +294,21 @@ func saveJobsSnapshot(dir string, jobs []*managedJob) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	items := make([]persistedJob, 0, len(jobs))
+	items := make([]PersistedJob, 0, len(jobs))
 	for _, j := range jobs {
 		items = append(items, snapshotPersistedJob(j))
 	}
-	data, err := json.MarshalIndent(persistedJobStore{
-		Version: jobStoreVersion,
+	data, err := json.MarshalIndent(PersistedJobStore{
+		Version: JobStoreVersion,
 		Jobs:    items,
 	}, "", "  ")
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(dir, jobStoreFileName), data, 0o600)
+	return writeFileAtomic(filepath.Join(dir, JobStoreFileName), data, 0o600)
 }
 
-func (m *jobManager) save() {
+func (m *JobManager) save() {
 	m.persistMu.Lock()
 	defer m.persistMu.Unlock()
 
@@ -323,7 +325,7 @@ func (m *jobManager) save() {
 
 // ResumeNotifications retries pending or failed terminal notifications that
 // survived a daemon restart, expiring any that exceeded notifyTTL.
-func (m *jobManager) ResumeNotifications() {
+func (m *JobManager) ResumeNotifications() {
 	m.ensureLoaded()
 	now := time.Now()
 

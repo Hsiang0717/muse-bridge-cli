@@ -1,4 +1,4 @@
-package main
+package mcp
 
 import (
 	"encoding/base64"
@@ -15,11 +15,14 @@ import (
 	"testing"
 	"time"
 	"unicode/utf16"
+
+	cfg "muse/internal/config"
+	sess "muse/internal/session"
 )
 
 func TestEncodePowerShellUTF16LE(t *testing.T) {
 	script := "Write-Output '測試OK'"
-	enc := encodePowerShellUTF16LE(script)
+	enc := EncodePowerShellUTF16LE(script)
 	raw, err := base64.StdEncoding.DecodeString(enc)
 	if err != nil {
 		t.Fatalf("decode base64: %v", err)
@@ -47,7 +50,7 @@ func TestToolExecArgvStdinCwdAndStructuredJSON(t *testing.T) {
 	withServeRoot(t, dir)
 
 	// 1. Mutually exclusive command and argv.
-	if _, err := callTool("muse.exec", map[string]any{
+	if _, err := CallTool("muse.exec", map[string]any{
 		"command": "echo hi",
 		"argv":    []any{"echo", "hi"},
 	}); err == nil {
@@ -55,7 +58,7 @@ func TestToolExecArgvStdinCwdAndStructuredJSON(t *testing.T) {
 	}
 
 	// 2. cwd escape must be blocked.
-	if _, err := callTool("muse.exec", map[string]any{
+	if _, err := CallTool("muse.exec", map[string]any{
 		"command": "echo hi",
 		"cwd":     "..",
 	}); err == nil || !strings.Contains(err.Error(), "escapes root") {
@@ -67,7 +70,7 @@ func TestToolExecArgvStdinCwdAndStructuredJSON(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		cmdStr = "echo out-line & echo err-line 1>&2 & exit /b 7"
 	}
-	raw, err := callTool("muse.exec", map[string]any{
+	raw, err := CallTool("muse.exec", map[string]any{
 		"command": cmdStr,
 		"cwd":     "sub",
 		"format":  "json",
@@ -75,9 +78,9 @@ func TestToolExecArgvStdinCwdAndStructuredJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("format=json should not fail on non-zero exit, got err: %v", err)
 	}
-	var res execResult
+	var res ExecResult
 	if err := json.Unmarshal([]byte(raw), &res); err != nil {
-		t.Fatalf("unmarshal execResult: %v (raw=%q)", err, raw)
+		t.Fatalf("unmarshal ExecResult: %v (raw=%q)", err, raw)
 	}
 	if res.ExitCode != 7 {
 		t.Fatalf("exit_code = %d, want 7", res.ExitCode)
@@ -91,7 +94,7 @@ func TestToolExecArgvStdinCwdAndStructuredJSON(t *testing.T) {
 
 	// 4. Argv + stdin (Unix/Linux test runner uses `cat`).
 	if runtime.GOOS != "windows" {
-		rawArgv, err := callTool("muse.exec", map[string]any{
+		rawArgv, err := CallTool("muse.exec", map[string]any{
 			"argv":   []any{"cat"},
 			"stdin":  "hello-from-stdin\n",
 			"format": "json",
@@ -99,7 +102,7 @@ func TestToolExecArgvStdinCwdAndStructuredJSON(t *testing.T) {
 		if err != nil {
 			t.Fatalf("argv cat failed: %v", err)
 		}
-		var argvRes execResult
+		var argvRes ExecResult
 		if err := json.Unmarshal([]byte(rawArgv), &argvRes); err != nil {
 			t.Fatal(err)
 		}
@@ -114,14 +117,14 @@ func TestToolReadEditHashAndAtomicSafety(t *testing.T) {
 	withTempConfig(t, dir)
 	withServeRoot(t, dir)
 
-	if _, err := callTool("muse.write", map[string]any{
+	if _, err := CallTool("muse.write", map[string]any{
 		"path":    "doc.txt",
 		"content": "alpha\nbeta\nalpha\n",
 	}); err != nil {
 		t.Fatalf("write failed: %v", err)
 	}
 
-	raw, err := callTool("muse.read", map[string]any{
+	raw, err := CallTool("muse.read", map[string]any{
 		"path":   "doc.txt",
 		"format": "json",
 	})
@@ -141,7 +144,7 @@ func TestToolReadEditHashAndAtomicSafety(t *testing.T) {
 	}
 
 	// Wrong hash must fail without mutating the file.
-	if _, err := callTool("muse.edit", map[string]any{
+	if _, err := CallTool("muse.edit", map[string]any{
 		"path":     "doc.txt",
 		"old_text": "beta",
 		"new_text": "BETA",
@@ -151,7 +154,7 @@ func TestToolReadEditHashAndAtomicSafety(t *testing.T) {
 	}
 
 	// require_unique rejects ambiguous match.
-	if _, err := callTool("muse.edit", map[string]any{
+	if _, err := CallTool("muse.edit", map[string]any{
 		"path":           "doc.txt",
 		"old_text":       "alpha",
 		"new_text":       "ALPHA",
@@ -162,7 +165,7 @@ func TestToolReadEditHashAndAtomicSafety(t *testing.T) {
 	}
 
 	// replace_all with valid if_match succeeds atomically.
-	out, err := callTool("muse.edit", map[string]any{
+	out, err := CallTool("muse.edit", map[string]any{
 		"path":        "doc.txt",
 		"old_text":    "alpha",
 		"new_text":    "ALPHA",
@@ -190,10 +193,10 @@ func TestToolReadEditHashAndAtomicSafety(t *testing.T) {
 func TestJobManagerLifecycleNotifyReadKillAndStall(t *testing.T) {
 	dir := t.TempDir()
 	logDir := t.TempDir()
-	jm := newJobManager(logDir)
+	jm := NewJobManager(logDir)
 	jm.notifyTTL = 2 * time.Second
 	jm.retryDelays = []time.Duration{20 * time.Millisecond}
-	defer jm.stopAll()
+	defer jm.StopAll()
 
 	var (
 		mu     sync.Mutex
@@ -213,8 +216,8 @@ func TestJobManagerLifecycleNotifyReadKillAndStall(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		cmd = "echo line1 & echo line2"
 	}
-	snap, err := jm.Start(jobSpec{
-		Exec:        execSpec{Command: cmd, Dir: dir},
+	snap, err := jm.Start(JobSpec{
+		Exec:        ExecSpec{Command: cmd, Dir: dir},
 		ProjectRoot: dir,
 		Label:       "demo-job",
 		Timeout:     10 * time.Second,
@@ -252,8 +255,8 @@ func TestJobManagerLifecycleNotifyReadKillAndStall(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		sleepCmd = "echo starting & ping -n 15 127.0.0.1 >nul"
 	}
-	snap2, err := jm.Start(jobSpec{
-		Exec:        execSpec{Command: sleepCmd, Dir: dir},
+	snap2, err := jm.Start(JobSpec{
+		Exec:        ExecSpec{Command: sleepCmd, Dir: dir},
 		ProjectRoot: dir,
 		Label:       "stall-job",
 		Timeout:     15 * time.Second,
@@ -288,10 +291,10 @@ func TestJobManagerLifecycleNotifyReadKillAndStall(t *testing.T) {
 
 func TestJobManagerNotifyRetryAndExpiry(t *testing.T) {
 	dir := t.TempDir()
-	jm := newJobManager(t.TempDir())
+	jm := NewJobManager(t.TempDir())
 	jm.notifyTTL = 500 * time.Millisecond
 	jm.retryDelays = []time.Duration{25 * time.Millisecond}
-	defer jm.stopAll()
+	defer jm.StopAll()
 
 	attempts := 0
 	done := make(chan struct{})
@@ -305,8 +308,8 @@ func TestJobManagerNotifyRetryAndExpiry(t *testing.T) {
 	}
 
 	cmd := "echo ok"
-	snap, err := jm.Start(jobSpec{
-		Exec:        execSpec{Command: cmd, Dir: dir},
+	snap, err := jm.Start(JobSpec{
+		Exec:        ExecSpec{Command: cmd, Dir: dir},
 		ProjectRoot: dir,
 		Timeout:     5 * time.Second,
 		Notify:      true,
@@ -338,7 +341,7 @@ func TestToolBatchAndAdminJobs(t *testing.T) {
 	withServeToken(t, "test-secret-token-123456")
 
 	// 1. Multi-op batch succeeds sequentially.
-	raw, err := callTool("muse.batch", map[string]any{
+	raw, err := CallTool("muse.batch", map[string]any{
 		"ops": []any{
 			map[string]any{"id": "w1", "tool": "muse.write", "args": map[string]any{"path": "b.txt", "content": "one two"}},
 			map[string]any{"id": "e1", "tool": "muse.edit", "args": map[string]any{"path": "b.txt", "old_text": "two", "new_text": "TWO"}},
@@ -348,7 +351,7 @@ func TestToolBatchAndAdminJobs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("batch failed: %v", err)
 	}
-	var resp batchResponse
+	var resp BatchResponse
 	if err := json.Unmarshal([]byte(raw), &resp); err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +360,7 @@ func TestToolBatchAndAdminJobs(t *testing.T) {
 	}
 
 	// 2. stop_on_error halts cleanly and reports ok=false with err==nil.
-	rawErr, err := callTool("muse.batch", map[string]any{
+	rawErr, err := CallTool("muse.batch", map[string]any{
 		"stop_on_error": true,
 		"ops": []any{
 			map[string]any{"tool": "muse.read", "args": map[string]any{"path": "missing.txt"}},
@@ -367,7 +370,7 @@ func TestToolBatchAndAdminJobs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("batch with op error should return structured response, got err: %v", err)
 	}
-	var errResp batchResponse
+	var errResp BatchResponse
 	if err := json.Unmarshal([]byte(rawErr), &errResp); err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +379,7 @@ func TestToolBatchAndAdminJobs(t *testing.T) {
 	}
 
 	// 3. Nested muse.batch is rejected.
-	if _, err := callTool("muse.batch", map[string]any{
+	if _, err := CallTool("muse.batch", map[string]any{
 		"ops": []any{map[string]any{"tool": "muse.batch", "args": map[string]any{}}},
 	}); err == nil {
 		t.Fatal("expected nested muse.batch to fail")
@@ -385,13 +388,13 @@ func TestToolBatchAndAdminJobs(t *testing.T) {
 	// 4. /admin/jobs enforces bearer auth and returns JSON.
 	req := httptest.NewRequest(http.MethodGet, "/admin/jobs", nil)
 	rec := httptest.NewRecorder()
-	handleAdminJobs(rec, req)
+	HandleAdminJobs(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 without token, got %d", rec.Code)
 	}
 	req.Header.Set("Authorization", "Bearer test-secret-token-123456")
 	rec = httptest.NewRecorder()
-	handleAdminJobs(rec, req)
+	HandleAdminJobs(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 with valid token, got %d", rec.Code)
 	}
@@ -402,10 +405,10 @@ func TestFreshProjectSessionAndFireAndForget(t *testing.T) {
 	withTempConfig(t, dir)
 
 	// Simulate another muse process updating muse-config.json on disk.
-	updated := config{
+	updated := cfg.Config{
 		NodeID:  "test",
 		Current: dir,
-		Projects: []project{{
+		Projects: []cfg.Project{{
 			Name:         filepath.Base(dir),
 			Path:         dir,
 			SessionID:    "sess-disk-999",
@@ -414,20 +417,20 @@ func TestFreshProjectSessionAndFireAndForget(t *testing.T) {
 	}
 	b, _ := json.MarshalIndent(updated, "", "  ")
 	time.Sleep(15 * time.Millisecond)
-	if err := os.WriteFile(configPath(), b, 0o600); err != nil {
+	if err := os.WriteFile(cfg.ConfigPath(), b, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// Ensure mtime is strictly newer than cfgModTime on coarse filesystems.
 	future := time.Now().Add(2 * time.Second)
-	_ = os.Chtimes(configPath(), future, future)
+	_ = os.Chtimes(cfg.ConfigPath(), future, future)
 
-	id, title, ok := freshProjectSession(dir)
+	id, title, ok := cfg.FreshProjectSession(dir)
 	if !ok || id != "sess-disk-999" || title != "muse: disk" {
-		t.Fatalf("freshProjectSession did not pick up on-disk update: id=%q title=%q ok=%v", id, title, ok)
+		t.Fatalf("FreshProjectSession did not pick up on-disk update: id=%q title=%q ok=%v", id, title, ok)
 	}
 
 	var gotSession, gotText string
-	s := &gatewaySender{
+	s := &sess.GatewaySender{
 		SendFn: func(sessionID, text string, onPartial, onTool func(string)) (string, error) {
 			gotSession = sessionID
 			gotText = text
@@ -451,7 +454,7 @@ func TestWindowsNativePwshUTF8AndBatchGuard(t *testing.T) {
 	withServeRoot(t, dir)
 
 	// 1. Real pwsh -EncodedCommand with CJK UTF-8 output and separate stderr.
-	raw, err := callTool("muse.exec", map[string]any{
+	raw, err := CallTool("muse.exec", map[string]any{
 		"command": "Write-Output '測試UTF8-OK'; [Console]::Error.WriteLine('err-中文'); exit 3",
 		"shell":   "pwsh",
 		"format":  "json",
@@ -459,7 +462,7 @@ func TestWindowsNativePwshUTF8AndBatchGuard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pwsh exec failed: %v", err)
 	}
-	var res execResult
+	var res ExecResult
 	if err := json.Unmarshal([]byte(raw), &res); err != nil {
 		t.Fatalf("unmarshal: %v (raw=%q)", err, raw)
 	}
@@ -478,17 +481,17 @@ func TestWindowsNativePwshUTF8AndBatchGuard(t *testing.T) {
 	if err := os.WriteFile(batPath, []byte("@echo %*\r\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := callTool("muse.exec", map[string]any{
+	if _, err := CallTool("muse.exec", map[string]any{
 		"argv": []any{batPath, "bad\narg"},
 	}); err == nil || !strings.Contains(err.Error(), ".bat/.cmd") {
 		t.Fatalf("expected .bat/.cmd safety rejection, got %v", err)
 	}
 
-	// 3. Real Windows Job Object process-tree kill via jobManager.
-	jm := newJobManager(t.TempDir())
-	defer jm.stopAll()
-	snap, err := jm.Start(jobSpec{
-		Exec: execSpec{
+	// 3. Real Windows Job Object process-tree kill via JobManager.
+	jm := NewJobManager(t.TempDir())
+	defer jm.StopAll()
+	snap, err := jm.Start(JobSpec{
+		Exec: ExecSpec{
 			Command: "Write-Output 'tree-ready'; Start-Sleep -Seconds 30",
 			Shell:   "pwsh",
 			Dir:     dir,
@@ -510,10 +513,10 @@ func TestWindowsNativePwshUTF8AndBatchGuard(t *testing.T) {
 
 func TestExecAutoDetachHandoffPreservesOutputAndNotifies(t *testing.T) {
 	dir := t.TempDir()
-	jm := newJobManager(t.TempDir())
+	jm := NewJobManager(t.TempDir())
 	jm.notifyTTL = 2 * time.Second
 	jm.retryDelays = []time.Duration{20 * time.Millisecond}
-	defer jm.stopAll()
+	defer jm.StopAll()
 
 	notified := make(chan string, 2)
 	jm.notifyFn = func(projectRoot, sessionTarget, text string) error {
@@ -522,13 +525,13 @@ func TestExecAutoDetachHandoffPreservesOutputAndNotifies(t *testing.T) {
 	}
 
 	// Command prints before detach, sleeps past detach threshold, prints after detach, then exits 0.
-	spec := execSpec{
+	spec := ExecSpec{
 		Command: "echo before-detach; sleep 0.6; echo after-detach",
 		Dir:     dir,
 		Timeout: 10 * time.Second,
 	}
 	if runtime.GOOS == "windows" {
-		spec = execSpec{
+		spec = ExecSpec{
 			Command: "Write-Output 'before-detach'; Start-Sleep -Milliseconds 700; Write-Output 'after-detach'",
 			Shell:   "pwsh",
 			Dir:     dir,
@@ -536,7 +539,7 @@ func TestExecAutoDetachHandoffPreservesOutputAndNotifies(t *testing.T) {
 		}
 	}
 
-	res, err := runExecSpecWithAutoDetach(spec, autoDetachOpts{
+	res, err := RunExecSpecWithAutoDetach(spec, AutoDetachOpts{
 		Manager:     jm,
 		DetachAfter: 180 * time.Millisecond,
 		JobTimeout:  10 * time.Second,
@@ -545,7 +548,7 @@ func TestExecAutoDetachHandoffPreservesOutputAndNotifies(t *testing.T) {
 		Notify:      true,
 	})
 	if err != nil {
-		t.Fatalf("runExecSpecWithAutoDetach failed: %v", err)
+		t.Fatalf("RunExecSpecWithAutoDetach failed: %v", err)
 	}
 	if !res.Detached || res.JobID == "" || !res.Notify {
 		t.Fatalf("expected auto-detached result, got %+v", res)
@@ -572,8 +575,8 @@ func TestExecAutoDetachHandoffPreservesOutputAndNotifies(t *testing.T) {
 	}
 
 	// Verify resolveExecDetachAfter defaults and overrides.
-	if d := resolveExecDetachAfter(map[string]any{}, 60*time.Second); d != defaultExecDetachAfter {
-		t.Fatalf("default detach = %s, want %s", d, defaultExecDetachAfter)
+	if d := resolveExecDetachAfter(map[string]any{}, 60*time.Second); d != DefaultExecDetachAfter {
+		t.Fatalf("default detach = %s, want %s", d, DefaultExecDetachAfter)
 	}
 	if d := resolveExecDetachAfter(map[string]any{"detach_after_seconds": float64(0)}, 60*time.Second); d != 0 {
 		t.Fatalf("explicit 0 detach = %s, want 0", d)

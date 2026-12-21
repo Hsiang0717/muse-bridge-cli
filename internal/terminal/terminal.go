@@ -1,4 +1,4 @@
-package main
+package terminal
 
 // Herdr (hc) terminal mode: line/multiline protocol loop with immediate
 // <<<MUSE-RECEIVED #N>>> acknowledgements, <<<MUSE-REPLY-BEGIN/END>>>
@@ -11,9 +11,29 @@ import (
 	"os"
 	"strings"
 	"sync"
+
+	cfg "muse/internal/config"
+	"muse/internal/i18n"
+	"muse/internal/mcp"
+	sess "muse/internal/session"
 )
 
-// runTerminal is the hc-friendly loop. Protocol (stable):
+// TerminalSender is the minimal send contract for RunTerminal.
+type TerminalSender interface {
+	Send(text string) (string, error)
+}
+
+// sessionTerminalSender binds terminal mode to one session.
+type sessionTerminalSender struct {
+	s         *sess.GatewaySender
+	sessionID string
+}
+
+func (t sessionTerminalSender) Send(text string) (string, error) {
+	return t.s.SendIn(t.sessionID, text)
+}
+
+// RunTerminal is the hc-friendly loop. Protocol (stable):
 //   - prints <<<MUSE-READY>>> when ready for a message
 //   - one line = one message; <<<BEGIN>>> ... <<<SEND>>> = multiline
 //   - prints <<<MUSE-RECEIVED #N>>> as soon as a complete message is
@@ -28,21 +48,7 @@ import (
 //
 // Partial text is NOT printed in terminal mode; hc wait/read must see
 // exactly one complete reply between the markers.
-type terminalSender interface {
-	Send(text string) (string, error)
-}
-
-// sessionTerminalSender binds terminal mode to one session.
-type sessionTerminalSender struct {
-	s         *gatewaySender
-	sessionID string
-}
-
-func (t sessionTerminalSender) Send(text string) (string, error) {
-	return t.s.SendIn(t.sessionID, text)
-}
-
-func runTerminal(in io.Reader, out io.Writer, s terminalSender) {
+func RunTerminal(in io.Reader, out io.Writer, s TerminalSender) {
 	// The reader goroutine acknowledges each complete message the
 	// moment it arrives; the main loop generates replies one at a
 	// time. All output goes through one mutex, and a reply block is
@@ -58,8 +64,8 @@ func runTerminal(in io.Reader, out io.Writer, s terminalSender) {
 	// terminal so piped protocol output stays clean. The sequence
 	// is zero-width and never lands inside the REPLY markers.
 	report := func(state string) {
-		if f, ok := out.(*os.File); ok && isTerminal(f) {
-			print(osc7501Sequence(state, ""))
+		if f, ok := out.(*os.File); ok && cfg.IsTerminal(f) {
+			print(sess.OSC7501Sequence(state, ""))
 		}
 	}
 	report("idle")
@@ -110,18 +116,18 @@ func runTerminal(in io.Reader, out io.Writer, s terminalSender) {
 		// (file MCP root follows it), so no [project: ...] prefix.
 		// Record a local fingerprint so the TUI can label this
 		// message's origin （hc） without a marker in the body.
-		recordHCSent(q.text)
+		sess.RecordHCSent(q.text)
 		report("working")
-		reply, err := s.Send(outgoingMessage(q.text, true))
+		reply, err := s.Send(sess.OutgoingMessage(q.text, true))
 		var b strings.Builder
 		b.WriteString("<<<MUSE-REPLY-BEGIN>>>\n")
 		if err != nil {
-			b.WriteString("error: " + sanitizeDisplayText(err.Error()) + "\n")
+			b.WriteString("error: " + sess.SanitizeDisplayText(err.Error()) + "\n")
 		} else {
 			// Sanitized body: widget tokens / internal markers
 			// never leak to other agents, and a marker inside
 			// the reply cannot break the REPLY framing.
-			b.WriteString(sanitizeDisplayText(reply) + "\n")
+			b.WriteString(sess.SanitizeDisplayText(reply) + "\n")
 		}
 		b.WriteString("<<<MUSE-REPLY-END>>>\n<<<MUSE-READY>>>\n")
 		print(b.String())
@@ -133,7 +139,7 @@ func runTerminal(in io.Reader, out io.Writer, s terminalSender) {
 	}
 }
 
-func cmdTerminal(args []string) int {
+func CmdTerminal(args []string, ensureLogin func() error) int {
 	sessionArg := ""
 	projectArg := ""
 	for i := 0; i < len(args); i++ {
@@ -149,12 +155,14 @@ func cmdTerminal(args []string) int {
 			return 2
 		}
 	}
-	if !ensureLogin() {
-		return 1
+	if ensureLogin != nil {
+		if err := ensureLogin(); err != nil {
+			return 1
+		}
 	}
-	projPath := currentProject()
+	projPath := cfg.CurrentProject()
 	if projectArg != "" {
-		resolved, err := resolveOrRegisterProject(projectArg)
+		resolved, err := cfg.ResolveOrRegisterProject(projectArg)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			return 1
@@ -165,10 +173,10 @@ func cmdTerminal(args []string) int {
 	// operate projects while other agents talk through hc, without
 	// binding :8765 inside the terminal process or clobbering the
 	// daemon's default root when --project is specified.
-	if _, err := ensureFileMCPDaemonNoSync(projPath); err != nil {
-		fmt.Fprintln(os.Stderr, tr("file MCP daemon 未啟動:"), err)
+	if _, err := mcp.EnsureFileMCPDaemonNoSync(projPath); err != nil {
+		fmt.Fprintln(os.Stderr, i18n.T("file MCP daemon 未啟動:"), err)
 	}
-	s := &gatewaySender{AgentsProject: projPath}
+	s := &sess.GatewaySender{AgentsProject: projPath}
 	if err := s.Ensure(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 1
@@ -179,29 +187,29 @@ func cmdTerminal(args []string) int {
 	// name muse-<name>); --session main opts into the main chat.
 	// --project <path|name> binds this terminal worker to a distinct
 	// project/worktree without affecting global currentProject.
-	var sess session
+	var activeSess sess.Session
 	var err error
 	if sessionArg != "" {
-		sess, err = s.ResolveSession(sessionArg, true)
+		activeSess, err = s.ResolveSession(sessionArg, true)
 	} else if projectArg != "" {
-		sess, err = s.ResolveProjectSessionFor(projPath)
+		activeSess, err = s.ResolveProjectSessionFor(projPath)
 	} else {
-		sess, err = s.ResolveTerminalSession()
+		activeSess, err = s.ResolveTerminalSession()
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, tr("session 解析失敗，改用主對話:"), err)
-		sess = session{Title: "main"}
+		fmt.Fprintln(os.Stderr, i18n.T("session 解析失敗，改用主對話:"), err)
+		activeSess = sess.Session{Title: "main"}
 	}
 	// Explicit --session: remember the title so a mid-run 404 can
 	// recreate it; the default project session is already registered
-	// (with persistence) by resolveTerminalSession / resolveProjectSessionFor.
+	// (with persistence) by ResolveTerminalSession / ResolveProjectSessionFor.
 	if sessionArg != "" {
-		s.RegisterSessionBinding(sess, nil)
+		s.RegisterSessionBinding(activeSess, nil)
 	}
 	if projectArg != "" {
 		fmt.Fprintln(os.Stderr, "project:", projPath)
 	}
-	fmt.Fprintln(os.Stderr, "session:", sess.Label())
-	runTerminal(os.Stdin, os.Stdout, sessionTerminalSender{s: s, sessionID: sess.ID})
+	fmt.Fprintln(os.Stderr, "session:", activeSess.Label())
+	RunTerminal(os.Stdin, os.Stdout, sessionTerminalSender{s: s, sessionID: activeSess.ID})
 	return 0
 }

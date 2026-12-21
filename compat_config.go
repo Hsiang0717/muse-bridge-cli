@@ -8,14 +8,10 @@ import (
 	cfg "muse/internal/config"
 )
 
-// Temporary strangler bridge wiring root package callbacks and thin aliases
+// Temporary strangler bridge wiring root package thin aliases
 // to muse/internal/config until all callers migrate.
-
-func init() {
-	cfg.OnProjectChanged = syncServeRoot
-	cfg.ServeRootFunc = getServeRoot
-	cfg.ServeTokenFunc = getServeToken
-}
+// Config hooks (OnProjectChanged, ServeRootFunc, ServeTokenFunc) are wired by
+// muse/internal/mcp's init().
 
 type (
 	project      = cfg.Project

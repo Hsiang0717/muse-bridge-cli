@@ -1,6 +1,6 @@
 //go:build windows
 
-package main
+package mcp
 
 import (
 	"context"
@@ -12,6 +12,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	cfg "muse/internal/config"
 )
 
 // procHandle owns the Windows Job Object attached to a spawned command so
@@ -24,7 +26,7 @@ type procHandle struct {
 }
 
 func prepareProcTree(cmd *exec.Cmd) {
-	hideCmdWindow(cmd)
+	cfg.HideCmdWindow(cmd)
 }
 
 func attachProcTree(cmd *exec.Cmd) *procHandle {
@@ -94,7 +96,7 @@ func (h *procHandle) Kill() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		tk := exec.CommandContext(ctx, "taskkill", "/PID", strconv.Itoa(pid), "/T", "/F")
-		hideCmdWindow(tk)
+		cfg.HideCmdWindow(tk)
 		if err := tk.Run(); err == nil {
 			return nil
 		}

@@ -1,4 +1,4 @@
-package main
+package mcp
 
 import (
 	"encoding/json"
@@ -8,14 +8,16 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	cfg "muse/internal/config"
 )
 
 func TestJobStoreDefaultRespectsMuseHome(t *testing.T) {
 	dir := t.TempDir()
 	withTempConfig(t, dir)
-	wantDir := filepath.Join(museHomeDir(), "jobs")
-	if got := defaultJobManager.stateDir(); !samePath(got, wantDir) {
-		t.Fatalf("defaultJobManager.stateDir() = %q, want %q", got, wantDir)
+	wantDir := filepath.Join(cfg.MuseHomeDir(), "jobs")
+	if got := DefaultJobManager.stateDir(); !cfg.SamePath(got, wantDir) {
+		t.Fatalf("DefaultJobManager.stateDir() = %q, want %q", got, wantDir)
 	}
 }
 
@@ -23,13 +25,13 @@ func TestJobStorePersistsCompletedJobAcrossRestart(t *testing.T) {
 	dir := t.TempDir()
 	storeDir := t.TempDir()
 
-	jm1 := newJobManager(storeDir)
+	jm1 := NewJobManager(storeDir)
 	jm1.notifyFn = func(projectRoot, sessionTarget, text string) error { return nil }
-	defer jm1.stopAll()
+	defer jm1.StopAll()
 
 	cmd := "echo persisted-output"
-	snap, err := jm1.Start(jobSpec{
-		Exec:        execSpec{Command: cmd, Dir: dir},
+	snap, err := jm1.Start(JobSpec{
+		Exec:        ExecSpec{Command: cmd, Dir: dir},
 		ProjectRoot: dir,
 		Label:       "persist-test",
 		Timeout:     10 * time.Second,
@@ -47,9 +49,9 @@ func TestJobStorePersistsCompletedJobAcrossRestart(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	// Simulate restart with a fresh jobManager pointed at the same storeDir.
-	jm2 := newJobManager(storeDir)
-	defer jm2.stopAll()
+	// Simulate restart with a fresh JobManager pointed at the same storeDir.
+	jm2 := NewJobManager(storeDir)
+	defer jm2.StopAll()
 
 	got, ok := jm2.Get(snap.JobID)
 	if !ok || got.Status != "done" || got.Label != "persist-test" {
@@ -83,9 +85,9 @@ func TestJobStoreCrashRecoveryOrphansAndTamperGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	store := persistedJobStore{
-		Version: jobStoreVersion,
-		Jobs: []persistedJob{
+	store := PersistedJobStore{
+		Version: JobStoreVersion,
+		Jobs: []PersistedJob{
 			{
 				JobID:        "job-11111111",
 				Project:      dir,
@@ -127,14 +129,14 @@ func TestJobStoreCrashRecoveryOrphansAndTamperGuard(t *testing.T) {
 		},
 	}
 	b, _ := json.MarshalIndent(store, "", "  ")
-	if err := os.WriteFile(filepath.Join(storeDir, jobStoreFileName), b, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(storeDir, JobStoreFileName), b, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	jm := newJobManager(storeDir)
+	jm := NewJobManager(storeDir)
 	jm.notifyTTL = 20 * time.Minute
 	jm.retryDelays = []time.Duration{20 * time.Millisecond}
-	defer jm.stopAll()
+	defer jm.StopAll()
 
 	// Orphan log must be deleted.
 	if _, err := os.Stat(orphanLog); !os.IsNotExist(err) {
@@ -146,7 +148,7 @@ func TestJobStoreCrashRecoveryOrphansAndTamperGuard(t *testing.T) {
 	}
 	// Tampered log_path must be rewritten to <storeDir>/<job_id>.log.
 	tampered, ok := jm.Get("job-33333333")
-	if !ok || !samePath(tampered.LogPath, tamperLog) {
+	if !ok || !cfg.SamePath(tampered.LogPath, tamperLog) {
 		t.Fatalf("tampered log path not sanitized: ok=%v got=%q want=%q", ok, tampered.LogPath, tamperLog)
 	}
 	// Running job reconciled to interrupted.
@@ -192,7 +194,7 @@ func TestJobStoreGracefulStopAllPreservesPendingNotification(t *testing.T) {
 	dir := t.TempDir()
 	storeDir := t.TempDir()
 
-	jm1 := newJobManager(storeDir)
+	jm1 := NewJobManager(storeDir)
 	shutdownNotified := make(chan string, 2)
 	jm1.notifyFn = func(projectRoot, sessionTarget, text string) error {
 		shutdownNotified <- text
@@ -203,8 +205,8 @@ func TestJobStoreGracefulStopAllPreservesPendingNotification(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		sleepCmd = "ping -n 25 127.0.0.1 >nul"
 	}
-	snap, err := jm1.Start(jobSpec{
-		Exec:        execSpec{Command: sleepCmd, Dir: dir},
+	snap, err := jm1.Start(JobSpec{
+		Exec:        ExecSpec{Command: sleepCmd, Dir: dir},
 		ProjectRoot: dir,
 		Label:       "stop-test",
 		Timeout:     30 * time.Second,
@@ -214,18 +216,18 @@ func TestJobStoreGracefulStopAllPreservesPendingNotification(t *testing.T) {
 		t.Fatalf("Start failed: %v", err)
 	}
 	time.Sleep(150 * time.Millisecond)
-	jm1.stopAll()
+	jm1.StopAll()
 
 	// Must NOT have notified during shutdown.
 	select {
 	case msg := <-shutdownNotified:
-		t.Fatalf("unexpected notification during stopAll: %q", msg)
+		t.Fatalf("unexpected notification during StopAll: %q", msg)
 	case <-time.After(150 * time.Millisecond):
 	}
 
 	// Next daemon instance loads the interrupted job and delivers notification once.
-	jm2 := newJobManager(storeDir)
-	defer jm2.stopAll()
+	jm2 := NewJobManager(storeDir)
+	defer jm2.StopAll()
 	resumed := make(chan string, 2)
 	jm2.notifyFn = func(projectRoot, sessionTarget, text string) error {
 		resumed <- text
@@ -233,7 +235,7 @@ func TestJobStoreGracefulStopAllPreservesPendingNotification(t *testing.T) {
 	}
 	got, ok := jm2.Get(snap.JobID)
 	if !ok || got.Status != "interrupted" || got.NotifyStatus != "pending" {
-		t.Fatalf("expected interrupted+pending after stopAll, got ok=%v snap=%+v", ok, got)
+		t.Fatalf("expected interrupted+pending after StopAll, got ok=%v snap=%+v", ok, got)
 	}
 	jm2.ResumeNotifications()
 
@@ -243,6 +245,6 @@ func TestJobStoreGracefulStopAllPreservesPendingNotification(t *testing.T) {
 			t.Fatalf("unexpected resumed notification: %q", msg)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for resumed notification after stopAll")
+		t.Fatal("timed out waiting for resumed notification after StopAll")
 	}
 }

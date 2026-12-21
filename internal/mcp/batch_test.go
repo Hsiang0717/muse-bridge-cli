@@ -1,4 +1,4 @@
-package main
+package mcp
 
 import (
 	"encoding/json"
@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	cfg "muse/internal/config"
 )
 
 func TestBatchParallelReadOnlyOrderingAndBudget(t *testing.T) {
@@ -23,7 +25,7 @@ func TestBatchParallelReadOnlyOrderingAndBudget(t *testing.T) {
 		}
 	}
 
-	raw, err := callTool("muse.batch", map[string]any{
+	raw, err := CallTool("muse.batch", map[string]any{
 		"parallel": true,
 		"ops": []any{
 			map[string]any{"id": "r1", "tool": "muse.read", "args": map[string]any{"path": "a.txt"}},
@@ -35,7 +37,7 @@ func TestBatchParallelReadOnlyOrderingAndBudget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parallel batch failed: %v", err)
 	}
-	var resp batchResponse
+	var resp BatchResponse
 	if err := json.Unmarshal([]byte(raw), &resp); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +52,7 @@ func TestBatchParallelReadOnlyOrderingAndBudget(t *testing.T) {
 	}
 
 	// Missing file in parallel batch defaults to stop_on_error=false so siblings finish.
-	rawPartial, err := callTool("muse.batch", map[string]any{
+	rawPartial, err := CallTool("muse.batch", map[string]any{
 		"parallel": true,
 		"ops": []any{
 			map[string]any{"id": "miss", "tool": "muse.read", "args": map[string]any{"path": "nope.txt"}},
@@ -60,7 +62,7 @@ func TestBatchParallelReadOnlyOrderingAndBudget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parallel batch with op error should return structured JSON: %v", err)
 	}
-	var partResp batchResponse
+	var partResp BatchResponse
 	if err := json.Unmarshal([]byte(rawPartial), &partResp); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +71,7 @@ func TestBatchParallelReadOnlyOrderingAndBudget(t *testing.T) {
 	}
 
 	// Verify audit log contains per-op entries from parallel batch.
-	auditBytes, err := os.ReadFile(filepath.Join(museHomeDir(), "muse-audit.log"))
+	auditBytes, err := os.ReadFile(filepath.Join(cfg.MuseHomeDir(), "muse-audit.log"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +90,7 @@ func TestBatchParallelReadOnlyOrderingAndBudget(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "big2.txt"), []byte(bigContent), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rawBig, err := callTool("muse.batch", map[string]any{
+	rawBig, err := CallTool("muse.batch", map[string]any{
 		"parallel": true,
 		"ops": []any{
 			map[string]any{"id": "b1", "tool": "muse.read", "args": map[string]any{"path": "big1.txt"}},
@@ -98,7 +100,7 @@ func TestBatchParallelReadOnlyOrderingAndBudget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("big parallel batch failed: %v", err)
 	}
-	var bigResp batchResponse
+	var bigResp BatchResponse
 	if err := json.Unmarshal([]byte(rawBig), &bigResp); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +121,7 @@ func TestBatchParallelRejectsMutatingOpsBeforeExecution(t *testing.T) {
 	}
 
 	for _, tool := range []string{"muse.write", "muse.edit", "muse.exec", "muse.job_start", "muse.job_kill", "herdr.hc"} {
-		_, err := callTool("muse.batch", map[string]any{
+		_, err := CallTool("muse.batch", map[string]any{
 			"parallel": true,
 			"ops": []any{
 				map[string]any{"tool": "muse.read", "args": map[string]any{"path": "ok.txt"}},

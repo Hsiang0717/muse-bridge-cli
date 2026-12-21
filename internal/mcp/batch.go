@@ -1,4 +1,4 @@
-package main
+package mcp
 
 // muse.batch: execute multiple MCP tool operations in one round trip to
 // amortize Tailscale/gateway RTT while preserving per-op root isolation,
@@ -13,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"muse/internal/i18n"
 )
 
 const (
@@ -35,7 +37,7 @@ type batchOpOutcome struct {
 	durMs int64
 }
 
-type batchOpResult struct {
+type BatchOpResult struct {
 	Index      int    `json:"index"`
 	ID         string `json:"id,omitempty"`
 	Tool       string `json:"tool"`
@@ -45,13 +47,13 @@ type batchOpResult struct {
 	DurationMs int64  `json:"duration_ms"`
 }
 
-type batchResponse struct {
+type BatchResponse struct {
 	OK        bool            `json:"ok"`
 	Completed int             `json:"completed"`
 	Total     int             `json:"total"`
 	Parallel  bool            `json:"parallel,omitempty"`
 	Truncated bool            `json:"truncated,omitempty"`
-	Results   []batchOpResult `json:"results"`
+	Results   []BatchOpResult `json:"results"`
 }
 
 func isReadOnlyBatchTool(name string) bool {
@@ -99,8 +101,8 @@ func parseBatchOps(rawOps []any, defaultProject string, parallel bool) ([]batchO
 	return ops, nil
 }
 
-func appendBatchOutcome(resp *batchResponse, op batchOp, text string, err error, durMs int64, usedBytes *int) {
-	res := batchOpResult{
+func appendBatchOutcome(resp *BatchResponse, op batchOp, text string, err error, durMs int64, usedBytes *int) {
+	res := BatchOpResult{
 		Index:      op.index,
 		ID:         op.id,
 		Tool:       op.toolName,
@@ -113,10 +115,10 @@ func appendBatchOutcome(resp *batchResponse, op batchOp, text string, err error,
 	} else {
 		rem := maxBatchOutputBytes - *usedBytes
 		if rem <= 0 {
-			res.Result = tr("…（batch 總輸出超過 2MB 已截斷）")
+			res.Result = i18n.T("…（batch 總輸出超過 2MB 已截斷）")
 			resp.Truncated = true
 		} else if len(text) > rem {
-			res.Result = text[:rem] + tr("\n…（batch 總輸出超過 2MB 已截斷）")
+			res.Result = text[:rem] + i18n.T("\n…（batch 總輸出超過 2MB 已截斷）")
 			*usedBytes = maxBatchOutputBytes
 			resp.Truncated = true
 		} else {
@@ -148,11 +150,11 @@ func toolBatch(defaultProject string, args map[string]any) (string, error) {
 	}
 	deadline := time.Now().Add(timeoutArg(args, 180*time.Second))
 
-	resp := batchResponse{
+	resp := BatchResponse{
 		OK:       true,
 		Total:    len(ops),
 		Parallel: parallel,
-		Results:  make([]batchOpResult, 0, len(ops)),
+		Results:  make([]BatchOpResult, 0, len(ops)),
 	}
 	usedBytes := 0
 
@@ -178,9 +180,9 @@ func toolBatch(defaultProject string, args map[string]any) (string, error) {
 					return
 				}
 				start := time.Now()
-				text, callErr := callTool(op.toolName, op.args)
+				text, callErr := CallTool(op.toolName, op.args)
 				durMs := time.Since(start).Milliseconds()
-				audit(fmt.Sprintf("batch[%d] %s %s", op.index, op.toolName, auditTarget(op.args)), callErr)
+				Audit(fmt.Sprintf("batch[%d] %s %s", op.index, op.toolName, AuditTarget(op.args)), callErr)
 				if callErr != nil {
 					anyErr.Store(true)
 				}
@@ -200,7 +202,7 @@ func toolBatch(defaultProject string, args map[string]any) (string, error) {
 		for _, op := range ops {
 			if time.Now().After(deadline) {
 				resp.OK = false
-				resp.Results = append(resp.Results, batchOpResult{
+				resp.Results = append(resp.Results, BatchOpResult{
 					Index: op.index,
 					OK:    false,
 					Error: "batch timeout exceeded",
@@ -208,9 +210,9 @@ func toolBatch(defaultProject string, args map[string]any) (string, error) {
 				break
 			}
 			start := time.Now()
-			text, callErr := callTool(op.toolName, op.args)
+			text, callErr := CallTool(op.toolName, op.args)
 			durMs := time.Since(start).Milliseconds()
-			audit(fmt.Sprintf("batch[%d] %s %s", op.index, op.toolName, auditTarget(op.args)), callErr)
+			Audit(fmt.Sprintf("batch[%d] %s %s", op.index, op.toolName, AuditTarget(op.args)), callErr)
 
 			appendBatchOutcome(&resp, op, text, callErr, durMs, &usedBytes)
 			if callErr != nil && stopOnError {

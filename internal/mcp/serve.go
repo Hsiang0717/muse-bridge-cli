@@ -1,4 +1,4 @@
-package main
+package mcp
 
 // File MCP server: muse.read/edit/write/exec + herdr.hc over HTTP
 // JSON-RPC on 127.0.0.1:8765, root-confined, bearer serveToken, audit log.
@@ -22,7 +22,22 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	cfg "muse/internal/config"
+	"muse/internal/i18n"
 )
+
+func init() {
+	WireConfigHooks()
+}
+
+// WireConfigHooks binds the config package's project/root/token callbacks to
+// the file MCP server state. Called automatically by init().
+func WireConfigHooks() {
+	cfg.OnProjectChanged = SyncServeRoot
+	cfg.ServeRootFunc = GetServeRoot
+	cfg.ServeTokenFunc = GetServeToken
+}
 
 var (
 	serveRootMu sync.RWMutex
@@ -30,17 +45,17 @@ var (
 	serveToken  string
 
 	serveStateMu sync.RWMutex
-	serveState   fileMCPState
+	serveState   FileMCPState
 	serveHTTP    *http.Server
 	serveStopCh  chan struct{}
 
 	auditMu sync.Mutex
 )
 
-// fileMCPState is what the TUI header/status shows about the file
+// FileMCPState is what the TUI header/status shows about the file
 // MCP in this process. Attempted distinguishes "not started here"
 // from "start failed" (usually another muse already owns :8765).
-type fileMCPState struct {
+type FileMCPState struct {
 	Attempted bool
 	Running   bool
 	Daemon    bool
@@ -49,68 +64,68 @@ type fileMCPState struct {
 	Err       string
 }
 
-func getFileMCPState() fileMCPState {
+func GetFileMCPState() FileMCPState {
 	serveStateMu.RLock()
 	defer serveStateMu.RUnlock()
 	st := serveState
 	if st.Root == "" {
-		st.Root = getServeRoot()
+		st.Root = GetServeRoot()
 	}
 	return st
 }
 
-func setFileMCPState(st fileMCPState) {
+func SetFileMCPState(st FileMCPState) {
 	serveStateMu.Lock()
 	serveState = st
 	serveStateMu.Unlock()
 }
 
-// fileMCPStatusText renders the state for header (short) or the
+// FileMCPStatusText renders the state for header (short) or the
 // welcome block / /status (detailed).
-func fileMCPStatusText(detailed bool) string {
-	st := getFileMCPState()
+func FileMCPStatusText(detailed bool) string {
+	st := GetFileMCPState()
 	suffix := ""
 	if st.Daemon {
-		suffix = tr("（daemon）")
+		suffix = i18n.T("（daemon）")
 	}
 	switch {
 	case st.Running && st.URL != "":
 		if detailed {
-			return tr("file MCP: 執行中 127.0.0.1:8765") + suffix + " · " + st.URL + tr(" · 根目錄 ") + st.Root
+			return i18n.T("file MCP: 執行中 127.0.0.1:8765") + suffix + " · " + st.URL + i18n.T(" · 根目錄 ") + st.Root
 		}
-		return tr("file MCP: 執行中 :8765") + suffix
+		return i18n.T("file MCP: 執行中 :8765") + suffix
 	case st.Running:
 		if detailed {
 			if st.Daemon {
-				return tr("file MCP: 執行中 127.0.0.1:8765（daemon）· 根目錄 ") + st.Root
+				return i18n.T("file MCP: 執行中 127.0.0.1:8765（daemon）· 根目錄 ") + st.Root
 			}
-			return tr("file MCP: 執行中 127.0.0.1:8765（Tailscale Serve 未啟動）· 根目錄 ") + st.Root
+			return i18n.T("file MCP: 執行中 127.0.0.1:8765（Tailscale Serve 未啟動）· 根目錄 ") + st.Root
 		}
 		if st.Daemon {
-			return tr("file MCP: 執行中 :8765（daemon）")
+			return i18n.T("file MCP: 執行中 :8765（daemon）")
 		}
-		return tr("file MCP: 執行中 :8765（無 Serve）")
+		return i18n.T("file MCP: 執行中 :8765（無 Serve）")
 	case st.Attempted && strings.Contains(st.Err, "another muse"):
 		if detailed {
-			return tr("file MCP: port 8765 已被占用（可能另一個 muse 執行中）· 根目錄 ") + st.Root
+			return i18n.T("file MCP: port 8765 已被占用（可能另一個 muse 執行中）· 根目錄 ") + st.Root
 		}
-		return tr("file MCP: :8765 已被占用")
+		return i18n.T("file MCP: :8765 已被占用")
 	case st.Attempted:
 		if detailed {
-			return tr("file MCP: 未啟動（") + st.Err + tr("）")
+			return i18n.T("file MCP: 未啟動（") + st.Err + i18n.T("）")
 		}
-		return tr("file MCP: 未啟動")
+		return i18n.T("file MCP: 未啟動")
 	default:
 		if detailed {
-			return tr("file MCP: 尚未啟動（雙擊 muse 或執行 muse serve）· 根目錄 ") + st.Root
+			return i18n.T("file MCP: 尚未啟動（雙擊 muse 或執行 muse serve）· 根目錄 ") + st.Root
 		}
-		return tr("file MCP: 尚未啟動")
+		return i18n.T("file MCP: 尚未啟動")
 	}
 }
 
-// setServeRoot switches the file MCP root (project switch). Safe to
+// SetServeRoot switches the file MCP root (project switch). Safe to
 // call before the server starts.
-func setServeRoot(path string) {
+func SetServeRoot(path string) {
 	serveRootMu.Lock()
 	serveRoot = path
 	serveRootMu.Unlock()
@@ -119,24 +134,24 @@ func setServeRoot(path string) {
 	serveStateMu.Unlock()
 }
 
-// syncServeRoot updates the local root and, if another muse instance
+// SyncServeRoot updates the local root and, if another muse instance
 // (or the background daemon) owns :8765, best-effort notifies it over
 // the authenticated local admin endpoint so TUI and Herdr stay in sync.
-func syncServeRoot(path string) {
-	setServeRoot(path)
-	st := getFileMCPState()
+func SyncServeRoot(path string) {
+	SetServeRoot(path)
+	st := GetFileMCPState()
 	if st.Running && !st.Daemon {
 		return
 	}
-	syncServeRootTo(mcpDefaultURL, readExistingToken(), path)
+	SyncServeRootTo(MCPDefaultURL, ReadExistingToken(), path)
 }
 
-func syncServeRootTo(baseURL, tok, path string) {
+func SyncServeRootTo(baseURL, tok, path string) {
 	if tok == "" {
 		return
 	}
 	if baseURL == "" {
-		baseURL = mcpDefaultURL
+		baseURL = MCPDefaultURL
 	}
 	body, err := json.Marshal(map[string]string{"root": path})
 	if err != nil {
@@ -155,8 +170,8 @@ func syncServeRootTo(baseURL, tok, path string) {
 	}
 }
 
-func readExistingToken() string {
-	if b, err := os.ReadFile(filepath.Join(museHomeDir(), "muse-token.txt")); err == nil {
+func ReadExistingToken() string {
+	if b, err := os.ReadFile(filepath.Join(cfg.MuseHomeDir(), "muse-token.txt")); err == nil {
 		if tok := strings.TrimSpace(string(b)); len(tok) >= 16 {
 			return tok
 		}
@@ -164,8 +179,8 @@ func readExistingToken() string {
 	return ""
 }
 
-func ensureServeToken() (tokPath, tok string, err error) {
-	dir := ensureMuseHomeDir()
+func EnsureServeToken() (tokPath, tok string, err error) {
+	dir := cfg.EnsureMuseHomeDir()
 	tokPath = filepath.Join(dir, "muse-token.txt")
 	if b, readErr := os.ReadFile(tokPath); readErr == nil && len(strings.TrimSpace(string(b))) >= 16 {
 		return tokPath, strings.TrimSpace(string(b)), nil
@@ -181,14 +196,14 @@ func ensureServeToken() (tokPath, tok string, err error) {
 	return tokPath, tok, nil
 }
 
-func fileMCPStopChan() <-chan struct{} {
+func FileMCPStopChan() <-chan struct{} {
 	serveStateMu.RLock()
 	defer serveStateMu.RUnlock()
 	return serveStopCh
 }
 
-func stopFileMCP() {
-	defaultJobManager.stopAll()
+func StopFileMCP() {
+	DefaultJobManager.StopAll()
 	serveStateMu.Lock()
 	srv := serveHTTP
 	serveHTTP = nil
@@ -206,22 +221,22 @@ func stopFileMCP() {
 	}
 }
 
-func getServeRoot() string {
+func GetServeRoot() string {
 	serveRootMu.RLock()
 	defer serveRootMu.RUnlock()
 	if serveRoot == "" {
-		return exeDir()
+		return cfg.ExeDir()
 	}
 	return serveRoot
 }
 
-func getServeToken() string {
+func GetServeToken() string {
 	serveRootMu.RLock()
 	defer serveRootMu.RUnlock()
 	return serveToken
 }
 
-func setServeToken(tok string) {
+func SetServeToken(tok string) {
 	serveRootMu.Lock()
 	serveToken = tok
 	serveRootMu.Unlock()
@@ -231,50 +246,50 @@ func setServeToken(tok string) {
 // shared by the MCP and local admin endpoints.
 func requireBearerAuth(w http.ResponseWriter, r *http.Request) bool {
 	auth := r.Header.Get("Authorization")
-	if subtle.ConstantTimeCompare([]byte(auth), []byte("Bearer "+getServeToken())) != 1 {
+	if subtle.ConstantTimeCompare([]byte(auth), []byte("Bearer "+GetServeToken())) != 1 {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return false
 	}
 	return true
 }
 
-// fileMCPInfo summarizes the running file MCP for the wizard/status.
-type fileMCPInfo struct {
+// FileMCPInfo summarizes the running file MCP for the wizard/status.
+type FileMCPInfo struct {
 	Root      string
 	TokenPath string
 	ServeURL  string // tailscale serve https URL, "" if unavailable
 	ServeErr  string
 }
 
-// startFileMCP starts the server in the background and best-effort
+// StartFileMCP starts the server in the background and best-effort
 // runs `tailscale serve --bg 8765`. Token file lives next to the exe
 // (muse-token.txt; legacy muse-agent-token.txt is reused if present
 // so an already-registered connector keeps working).
-func startFileMCP(rootDir string) (*fileMCPInfo, error) {
+func StartFileMCP(rootDir string) (*FileMCPInfo, error) {
 	abs, err := filepath.Abs(rootDir)
 	if err != nil {
 		return nil, err
 	}
-	setServeRoot(abs)
-	info := &fileMCPInfo{Root: abs}
+	SetServeRoot(abs)
+	info := &FileMCPInfo{Root: abs}
 
-	tokPath, tok, err := ensureServeToken()
+	tokPath, tok, err := EnsureServeToken()
 	if err != nil {
 		return nil, err
 	}
 	info.TokenPath = tokPath
-	setServeToken(tok)
+	SetServeToken(tok)
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/mcp", handleMCP)
-	mux.HandleFunc("/admin/root", handleAdminRoot)
-	mux.HandleFunc("/admin/status", handleAdminStatus)
-	mux.HandleFunc("/admin/jobs", handleAdminJobs)
-	mux.HandleFunc("/admin/shutdown", handleAdminShutdown)
+	mux.HandleFunc("/mcp", HandleMCP)
+	mux.HandleFunc("/admin/root", HandleAdminRoot)
+	mux.HandleFunc("/admin/status", HandleAdminStatus)
+	mux.HandleFunc("/admin/jobs", HandleAdminJobs)
+	mux.HandleFunc("/admin/shutdown", HandleAdminShutdown)
 	ln, err := net.Listen("tcp", "127.0.0.1:8765")
 	if err != nil {
 		wrapped := fmt.Errorf("file MCP port 8765: %w (another muse already running?)", err)
-		setFileMCPState(fileMCPState{Attempted: true, Root: abs, Err: wrapped.Error()})
+		SetFileMCPState(FileMCPState{Attempted: true, Root: abs, Err: wrapped.Error()})
 		return info, wrapped
 	}
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
@@ -283,12 +298,12 @@ func startFileMCP(rootDir string) (*fileMCPInfo, error) {
 	serveStopCh = make(chan struct{})
 	serveStateMu.Unlock()
 	go srv.Serve(ln)
-	defaultJobManager.Init(filepath.Join(ensureMuseHomeDir(), "jobs"))
-	defaultJobManager.ResumeNotifications()
-	setFileMCPState(fileMCPState{Attempted: true, Running: true, Root: abs})
+	DefaultJobManager.Init(filepath.Join(cfg.EnsureMuseHomeDir(), "jobs"))
+	DefaultJobManager.ResumeNotifications()
+	SetFileMCPState(FileMCPState{Attempted: true, Running: true, Root: abs})
 
 	tsCmd := exec.Command("tailscale", "serve", "--bg", "8765")
-	hideCmdWindow(tsCmd)
+	cfg.HideCmdWindow(tsCmd)
 	if out, err := tsCmd.CombinedOutput(); err == nil {
 		if m := regexp.MustCompile(`https://[^\s]+`).FindString(string(out)); m != "" {
 			info.ServeURL = m
@@ -299,7 +314,7 @@ func startFileMCP(rootDir string) (*fileMCPInfo, error) {
 			info.ServeErr = err.Error()
 		}
 	}
-	setFileMCPState(fileMCPState{
+	SetFileMCPState(FileMCPState{
 		Attempted: true, Running: true, Root: abs,
 		URL: info.ServeURL, Err: info.ServeErr,
 	})
@@ -315,7 +330,7 @@ type rpcReq struct {
 	Params  json.RawMessage `json:"params"`
 }
 
-func handleMCP(w http.ResponseWriter, r *http.Request) {
+func HandleMCP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
 		return
@@ -339,7 +354,7 @@ func handleMCP(w http.ResponseWriter, r *http.Request) {
 	case "notifications/initialized":
 		w.WriteHeader(http.StatusAccepted)
 	case "tools/list":
-		writeResult(w, req.ID, map[string]any{"tools": toolDefs()})
+		writeResult(w, req.ID, map[string]any{"tools": ToolDefs()})
 	case "tools/call":
 		var p struct {
 			Name      string         `json:"name"`
@@ -349,8 +364,8 @@ func handleMCP(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, req.ID, -32602, "bad params")
 			return
 		}
-		text, err := callTool(p.Name, p.Arguments)
-		audit(p.Name+" "+auditTarget(p.Arguments), err)
+		text, err := CallTool(p.Name, p.Arguments)
+		Audit(p.Name+" "+AuditTarget(p.Arguments), err)
 		if err != nil {
 			writeResult(w, req.ID, map[string]any{
 				"content": []any{map[string]any{"type": "text", "text": "error: " + err.Error()}},
@@ -379,7 +394,7 @@ func writeErr(w http.ResponseWriter, id json.RawMessage, code int, msg string) {
 	})
 }
 
-func handleAdminRoot(w http.ResponseWriter, r *http.Request) {
+func HandleAdminRoot(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
 		return
@@ -404,12 +419,12 @@ func handleAdminRoot(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "root is not a directory", http.StatusBadRequest)
 		return
 	}
-	setServeRoot(abs)
+	SetServeRoot(abs)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "root": abs})
 }
 
-func handleAdminStatus(w http.ResponseWriter, r *http.Request) {
+func HandleAdminStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "GET only", http.StatusMethodNotAllowed)
 		return
@@ -417,18 +432,18 @@ func handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 	if !requireBearerAuth(w, r) {
 		return
 	}
-	st := getFileMCPState()
+	st := GetFileMCPState()
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(daemonStatus{
+	_ = json.NewEncoder(w).Encode(DaemonStatus{
 		OK:      true,
-		Root:    getServeRoot(),
-		Version: buildVersion,
+		Root:    GetServeRoot(),
+		Version: cfg.BuildVersion,
 		PID:     os.Getpid(),
 		URL:     st.URL,
 	})
 }
 
-func handleAdminShutdown(w http.ResponseWriter, r *http.Request) {
+func HandleAdminShutdown(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
 		return
@@ -441,13 +456,13 @@ func handleAdminShutdown(w http.ResponseWriter, r *http.Request) {
 	if f, ok := w.(http.Flusher); ok {
 		f.Flush()
 	}
-	go stopFileMCP()
+	go StopFileMCP()
 }
 
-// auditTarget is a short, single-line summary of a tool call's
+// AuditTarget is a short, single-line summary of a tool call's
 // target for the audit log / TUI activity feed. Never includes
 // file contents or message bodies.
-func auditTarget(args map[string]any) string {
+func AuditTarget(args map[string]any) string {
 	projPrefix := ""
 	if p := strings.TrimSpace(strArg(args, "project")); p != "" {
 		projPrefix = "[" + filepath.Base(p) + "] "
@@ -481,10 +496,10 @@ func auditTarget(args map[string]any) string {
 	return strings.TrimSpace(projPrefix)
 }
 
-func audit(tool string, err error) {
+func Audit(tool string, err error) {
 	auditMu.Lock()
 	defer auditMu.Unlock()
-	f, e := os.OpenFile(filepath.Join(ensureMuseHomeDir(), "muse-audit.log"),
+	f, e := os.OpenFile(filepath.Join(cfg.EnsureMuseHomeDir(), "muse-audit.log"),
 		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if e != nil {
 		return
