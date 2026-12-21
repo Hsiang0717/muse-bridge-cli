@@ -1,0 +1,182 @@
+# External Cognitive Layer (ECL) — High-Signal Causal & Business Invariant Ledger
+# Captures ONLY business logic, causal chains, decoupled dependencies, and event ordering (NEVER literal code comments).
+
+clusters:
+  - cluster_id: flow_hc_attribution_and_sanitization
+    summary: >
+      Cross-process Herdr (hc) sender attribution and centralized display sanitization.
+      Terminal mode sends clean text without [via hc]/[project:] wire clutter while
+      recording content fingerprints locally so a separate TUI process attributes
+      synced messages to hc/agent senders and strips all internal machine markers.
+    entrypoint:
+      id: terminal.go#L45-134
+      symbol: runTerminal
+      anchor: "func runTerminal(in io.Reader, out io.Writer, s terminalSender)"
+    chain:
+      - node: hc_sent.go#L48-81
+        symbol: recordHCSent
+        effect: Persists contentFingerprint("user", text) + extractHCFrom(text) to MUSE_HOME/muse-hc-sent.jsonl before gateway send so TUI sync can attribute origin without wire prefixes.
+      - node: hc_sent.go#L101-117
+        symbol: hcSentSender
+        effect: Matches synced user message fingerprints against muse-hc-sent.jsonl (7-day window) to recover viaHC and <hc from="..."> sender identity.
+      - node: tui_sanitize.go#L148-155
+        symbol: sanitizeDisplay
+        effect: Central sanitizer stripping <agents-md>, <muse-session-identity>, <hc>, [hc-target], [[hatch_widget:...]], [Choices shown...], and <<<MUSE-*>>> markers across all surfaces.
+      - node: tui_sanitize.go#L280-285
+        symbol: sanitizeStreamingText
+        effect: Applies holdBackPartialMarker before sanitizeDisplayText so truncated marker prefixes never flash raw during streaming deltas.
+      - node: tui_dedupe.go#L20-34
+        symbol: normalizeForDedupe
+        effect: Runs sanitizeDisplayText before hashing/matching so hc_sent fingerprints and own-send echoes stay aligned with gateway display_text.
+      - node: tui.go#L398-524
+        symbol: renderSync
+        effect: Combines sanitizeDisplay metadata with hcSentSender(text) to render agent/hc headers and one-line AGENTS.md indicators.
+      - node: tui.go#L668-689
+        symbol: refresh
+        effect: Enforces sanitizeDisplayText as last-line defense over the full composed viewport buffer before wrapping into m.contentLines.
+    rules:
+      - "recordHCSent MUST execute before s.Send in runTerminal so concurrent TUI history sync finds the fingerprint on disk."
+      - "hcSentSender and normalizeForDedupe share contentFingerprint('user', text); changing marker stripping in tui_sanitize.go or normalization in tui_dedupe.go silently breaks cross-process hc attribution and echo deduplication."
+      - "runTerminal MUST write <<<MUSE-REPLY-BEGIN>>>..<<<MUSE-REPLY-END>>> and <<<MUSE-READY>>> in one mutex-locked write with sanitizeDisplayText(reply) so async <<<MUSE-RECEIVED #N>>> acks or internal markers never corrupt Herdr framing."
+      - "Every new internal marker stripped by sanitizeDisplay MUST also be added to markerPrefixes (for streaming hold-back) and containsInternalMarker (for leak tests)."
+
+  - cluster_id: flow_tui_layout_and_mouse_geometry
+    summary: >
+      Single-contract geometry coupling between TUI frame rendering, viewport line
+      wrapping, and mouse hit-testing (scroll wheel, scrollbar drag, text selection,
+      completion menu, and pinned option prompts).
+    entrypoint:
+      id: tui.go#L3-96
+      symbol: layout
+      anchor: "func (m *tuiModel) layout()"
+    chain:
+      - node: tui.go#L175-183
+        symbol: chatLeftOffset
+        effect: Computes centered reading-column horizontal margin on wide terminals, shared by rendering and mouse selection column mapping.
+      - node: tui.go#L668-689
+        symbol: refresh
+        effect: Wraps sanitized conversation lines to m.view.Width and stores m.contentLines so viewport YOffset and selection extraction share one wrapped coordinate space.
+      - node: tui_view.go#L3-59
+        symbol: View
+        effect: Renders header(2) -> updateBanner? -> body(highlight -> padBodyLeft -> scrollbar -> sidebar?) -> completionMenu? -> optionMenu? -> composer -> footer.
+      - node: tui_scroll.go#L167-261
+        symbol: handleMouse
+        effect: Hit-tests panel, selection, scrollbarX(), menuRowRange(), optionRowRange(), composerStart, and footerRow directly from layout chrome heights.
+      - node: tui_select.go#L279-294
+        symbol: screenToContent
+        effect: Maps screen (X, Y) into m.contentLines using bodyTop(), m.view.YOffset, and chatLeftOffset(); excludes scrollbar columns.
+      - node: tui_options.go#L77-87
+        symbol: optionRowRange
+        effect: Positions pinned choice buttons at bodyTop() + m.view.Height + compMenuRows() and triggers m.layout() on prompt open/expire/dismiss.
+    rules:
+      - "tui_view.go:View() vertical stacking order and row counts MUST exactly match tui.go:layout(), bodyTop(), composerChromeRows(), tui_scroll.go:menuRowRange(), and tui_options.go:optionRowRange()."
+      - "tui.go:refresh() MUST wrap lines to m.view.Width into m.contentLines; mutating viewport content without updating m.contentLines desynchronizes mouse drag selection and clipboard extraction."
+      - "applySelectionHighlight MUST run before padBodyLeft in tui_view.go:View(), and screenToContent MUST subtract chatLeftOffset(), or wide-terminal selections shift horizontally."
+      - "Any state change affecting updateBanner, activeOptions, comp.Open, multiLines, or sidebarVisible MUST invoke m.layout() before rendering."
+
+  - cluster_id: flow_background_jobs_and_notify_routing
+    summary: >
+      Daemon-managed background job persistence, auto-detach promotion, cross-process
+      TUI live log visibility, and session-aware completion notify routing via injected
+      session identity blocks.
+    entrypoint:
+      id: mcp_exec.go#L367-382
+      symbol: runExecSpecWithAutoDetach
+      anchor: "func runExecSpecWithAutoDetach(spec execSpec, opts autoDetachOpts) (execResult, error)"
+    chain:
+      - node: mcp_jobs.go#L246-315
+        symbol: Start
+        effect: Creates managedJob with log file, process-tree attachment, and async notify_session validation, then persists jobs.json.
+      - node: mcp_jobs_store.go#L105-108
+        symbol: loadFromDisk
+        effect: Restores MUSE_HOME/jobs/jobs.json on daemon start, converts prior 'running' jobs to 'interrupted', expires stale notifications past notifyTTL, and deletes orphaned job-*.log files.
+      - node: mcp_jobs_store.go#L324-369
+        symbol: ResumeNotifications
+        effect: Re-dispatches pending/failed terminal notifications that survived a daemon restart or muse update while within notifyTTL.
+      - node: mcp_jobs.go#L914-919
+        symbol: defaultNotify
+        effect: Routes job completion events via SendFireAndForgetIn to explicit notify_session ('main', title, or raw ID), falling back to freshProjectSession(projectRoot) when omitted.
+      - node: notify_identity.go#L41-51
+        symbol: sessionIdentityBlock
+        effect: Declares the target session's notify_session ID inside resident-instruction injection so non-default sessions route background job completions back to themselves.
+      - node: agents.go#L380-392
+        symbol: agentsInjection
+        effect: Appends sessionIdentityBlock(sessionID) to agentsBlock(files) and mixes sessionIdentityVersion into agentsFingerprint so older sessions re-inject once.
+      - node: tui_jobs.go#L36-51
+        symbol: readTUIJobs
+        effect: Polls MUSE_HOME/jobs/jobs.json and live os.Stat(LogPath) from the separate TUI process on the 2s tick to drive the status bar and /jobs log tail panel.
+    rules:
+      - "File MCP requests carry no caller identity; agents.go:agentsInjection MUST include sessionIdentityBlock(sessionID) and mix sessionIdentityVersion into agentsFingerprint so non-default sessions pass notify_session instead of waking the project default session."
+      - "mcp_jobs_store.go and tui_jobs.go share the persistedJobStore JSON schema at MUSE_HOME/jobs/jobs.json; writes MUST remain atomic (writeFileAtomic) to prevent TUI read corruption."
+      - "loadFromDisk MUST transition leftover 'running' jobs to 'interrupted' and expire past-TTL notifications before ResumeNotifications runs across daemon restarts."
+      - "stripAgentsBlockInfo MUST call stripSessionIdentityBlocks so <muse-session-identity> blocks never leak into TUI display, exports, or clipboard."
+
+  - cluster_id: flow_subscribe_events_and_reconciliation
+    summary: >
+      Dual-stream chat.subscribe event architecture (global + session-scoped),
+      adaptive history reconciliation, and multi-path message deduplication with
+      interactive option widget extraction.
+    entrypoint:
+      id: api_endpoints.go#L143-251
+      symbol: parseGatewayEvent
+      anchor: "func parseGatewayEvent(line []byte) (gatewayEvent, bool)"
+    chain:
+      - node: api_endpoints.go#L70-84
+        symbol: openChatSubscribeSession
+        effect: Single protocol boundary opening global (sessionID=='') or session-scoped chat.subscribe streams; side sessions only emit task.status/agent.status on scoped streams.
+      - node: tui_events.go#L141-150
+        symbol: consumeSubscribe
+        effect: Streams ndjson events into progCell with a 90s streamIdleTimeout silent-drop watchdog; exits to trigger reconnect catch-up sync.
+      - node: tui_events.go#L34-55
+        symbol: setSession
+        effect: Retargets scopedSubscribeSource on session switch (idling when viewing main chat) so side-session subagent/activity updates stay live.
+      - node: tui_events.go#L93-105
+        symbol: shouldReconcile
+        effect: Drives state-aware safety-net history pulls (exponential error backoff, 3s active/warm, 60s idle, plus one-shot syncFollowUpDelay) instead of fixed polling.
+      - node: tui.go#L791-803
+        symbol: handleEventWakeMsg
+        effect: Routes approvals.* directly, applies statusOnly updates without history fetch, coalesces busy/in-flight wakes via syncPending, and triggers syncCmd.
+      - node: tui.go#L793-803
+        symbol: handleSyncMsg
+        effect: Renders synced messages, schedules one-shot syncFollowUpDelay when an event beat history commit, and drains queued syncPending.
+      - node: tui_dedupe.go#L61-81
+        symbol: consumeEcho
+        effect: Skips history echoes of locally rendered sends/replies via normalized content equality/containment while replacePartial swaps interrupted partials in place.
+      - node: tui_options.go#L89-139
+        symbol: noteSyncMessageForOptions
+        effect: Activates/expires interactive optionPrompt from synced payload.widgets even when consumeEcho suppresses re-rendering the reply text.
+    rules:
+      - "All reverse-engineered gateway URLs, route tables, and chat.subscribe wire event parsing MUST stay isolated in api_endpoints.go."
+      - "Global chat.subscribe never pushes task.status/agent.status for side sessions; scopedSubscribeSource.setSession MUST be updated on every session init/switch and remain idle for main chat (empty sessionID)."
+      - "In tui.go:renderSync, m.noteSyncMessageForOptions(msg) MUST execute before replacePartial/consumeEcho early-continues, because live streaming replies carry no widget payload."
+      - "consumeSubscribe MUST enforce streamIdleTimeout and loop() MUST emit eventWakeMsg{reconnected: true} on reconnect so silent half-open drops never miss messages."
+
+  - cluster_id: flow_config_multiprocess_i18n_theme
+    summary: >
+      Multi-process muse-config.json merge semantics, transparent stale-session 404
+      recovery, two-way git worktree isolation, and live TUI theme/i18n state syncing.
+    entrypoint:
+      id: config.go#L208-223
+      symbol: saveConfigLockedWithAgents
+      anchor: "func saveConfigLockedWithAgents(agentsOverride map[string]string)"
+    chain:
+      - node: config.go#L144-206
+        symbol: mergeDiskConfigLocked
+        effect: Merges concurrent disk edits from sibling muse processes (TUI, hc terminal, daemon) before atomic temp-file rename; disk AgentsInjected always wins over stale in-memory state.
+      - node: session_recovery.go#L84-141
+        symbol: recoverStaleSession
+        effect: Clears stale session_id in config, recreates/re-resolves by title, persists the new binding, and populates oldID->live.ID remap for callers still holding oldID.
+      - node: project_isolation.go#L82-85
+        symbol: isGitWorktreeOfAny
+        effect: Authorizes cross-worktree file MCP tool calls only after two-way .git <-> .git/worktrees/<name>/gitdir verification against whitelisted roots.
+      - node: tui_i18n.go#L67-74
+        symbol: initLangFromConfig
+        effect: Loads persisted config.Lang at TUI startup while preserving explicit MUSE_LANG env override; /lang persists via saveLangConfig and calls m.refresh().
+      - node: tui_theme.go#L272-340
+        symbol: applyThemeStyles
+        effect: Atomically mutates package-level lipgloss.Style globals and glamourStyle (consumed by tui.go:renderMarkdown) when applyTheme runs.
+    rules:
+      - "In mergeDiskConfigLocked, disk AgentsInjected MUST win regardless of file mtime; only saveConfigLockedWithAgents(override) may intentionally write/clear an injection fingerprint so sibling processes never clobber /agents reload or trigger duplicate injections."
+      - "recoverStaleSession MUST clear the stale config binding before creating/persisting the replacement session, and callers MUST resolve liveSessionID before retrying so concurrent TUI/terminal ops share one recovery."
+      - "isGitWorktreeOfAny MUST verify both forward (.git file -> worktrees/<name>) and reverse (<wtGitDir>/gitdir -> .git) links to prevent forged worktree escapes."
+      - "MUSE_LANG env var MUST take precedence over persisted config.Lang in initLangFromConfig, and applyThemeStyles MUST update glamourStyle alongside lipgloss globals so markdown matches TUI chrome."
