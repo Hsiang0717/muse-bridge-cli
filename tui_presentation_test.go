@@ -34,6 +34,29 @@ func TestPresentationFallbackLines(t *testing.T) {
 		t.Fatalf("browser_task lines = %q", lines)
 	}
 
+	// Detail shape verified live 2026-12-21 (probe-history, main).
+	detail := presentationEvent("browser_task", "盯台積電", "盯台積電", "browser-task:browser-task:y")
+	detail["payload"].(map[string]any)["data"] = map[string]any{
+		"activity_title": "盯台積電", "display_state": "completed",
+		"display_status": "已完成", "status": "Completed",
+		"step_count": float64(12),
+		"current_site": map[string]any{
+			"domain": "github.com", "page_title": "examples/MUSE.md",
+			"url": "https://github.com/example",
+		},
+		"latest_tab": map[string]any{"title": "t", "url": "https://github.com/example"},
+		"latest_screenshot": map[string]any{
+			"bytes": float64(2048), "width": float64(1280), "height": float64(720),
+		},
+	}
+	lines = presentationFallbackLines(detail)
+	joined := strings.Join(lines, "\n")
+	for _, want := range []string{"[瀏覽器任務] 盯台積電", "已完成 · 12 步", "github.com — examples/MUSE.md", "https://github.com/example", "截圖 1280x720, 2.0KB"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("browser_task detail missing %q: %q", want, joined)
+		}
+	}
+
 	tomb := presentationEvent("browser_task", "Task completed", "Task completed", "browser-task-tombstone:browser-task:x")
 	if lines := presentationFallbackLines(tomb); lines != nil {
 		t.Fatalf("tombstone lines = %q, want nil", lines)

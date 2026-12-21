@@ -40,7 +40,7 @@ const remoteActivityTTL = 45 * time.Second
 func formatRemoteActivity(status, detail string) (string, bool) {
 	st := strings.ToLower(strings.TrimSpace(status))
 	switch st {
-	case "idle", "ready", "done", "completed", "finished", "failed", "error", "cancelled", "canceled", "stopped":
+	case "idle", "ready", "done", "completed", "finished", "failed", "error", "cancelled", "canceled", "stopped", "online", "offline", "pending_init":
 		return "", false
 	}
 

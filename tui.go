@@ -335,6 +335,11 @@ func (m *tuiModel) renderSync(msgs []syncMessage) int {
 		// makes the prompt interactive only arrives here.
 		m.noteSyncMessageForOptions(msg)
 		fpText := msg.Text
+		for _, a := range msg.Attachments {
+			// Attachment-only messages share empty text; keep their
+			// fingerprints distinct by filename.
+			fpText += "\x00att:" + a.Filename
+		}
 		if len(msg.PresentationLines) > 0 {
 			fpText = msg.ID + "\x00" + strings.Join(msg.PresentationLines, "\x00")
 		}
@@ -406,6 +411,9 @@ func (m *tuiModel) renderSync(msgs []syncMessage) int {
 		}
 		for _, w := range msg.Widgets {
 			m.lines = append(m.lines, statusStyle.Render(widgetSummary(w)))
+		}
+		for _, l := range attachmentLines(msg.Attachments) {
+			m.lines = append(m.lines, statusStyle.Render(l))
 		}
 		if len(msg.ImageLines) > 0 {
 			m.lines = append(m.lines, msg.ImageLines...)
@@ -941,6 +949,9 @@ func (m tuiModel) handleEventWakeMsg(msg eventWakeMsg) (tea.Model, tea.Cmd) {
 	if msg.ev.hasModelLock {
 		m.modelLocked = msg.ev.modelLocked
 		m.modelLockInfo = sanitizeDisplayText(msg.ev.modelLockInfo)
+	}
+	if msg.ev.hasSubagentCount {
+		m.activeSubagents = msg.ev.activeSubagents
 	}
 	if msg.ev.remoteStatus != "" || msg.ev.remoteDetail != "" {
 		if label, active := formatRemoteActivity(msg.ev.remoteStatus, msg.ev.remoteDetail); active {

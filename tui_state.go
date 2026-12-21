@@ -127,6 +127,7 @@ type tuiSyncState struct {
 	remoteActivityAt time.Time
 	modelLocked      bool
 	modelLockInfo    string
+	activeSubagents  int // task.status active_subagent_count, 0 = none/unknown
 }
 
 // resetSessionSync clears per-session deduplication, watermark, and error
@@ -145,6 +146,7 @@ func (s *tuiSyncState) resetSessionSync(now time.Time) {
 	s.lastSyncAt = now
 	s.remoteActivity = ""
 	s.remoteActivityAt = time.Time{}
+	s.activeSubagents = 0
 }
 
 // tuiApprovalState owns the approval picker modal (approvals.go).

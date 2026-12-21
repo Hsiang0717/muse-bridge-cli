@@ -198,7 +198,10 @@ type syncMessage struct {
 	Source  string // surface hint when the event carries one
 	Text    string
 	Widgets []displayWidget // payload.widgets (choice buttons, cards)
-	Images  []presentationImage
+	// Attachments is payload.metadata.attachments (user uploads);
+	// rendered as summary lines under the message text.
+	Attachments []historyAttachment
+	Images      []presentationImage
 	// ImageLines is the prepared half-block rendering of Images
 	// (caption + block lines), filled by prepareImageLines on the
 	// sync goroutine before the message reaches the TUI.
@@ -283,13 +286,14 @@ func syncMessages(events []map[string]any) []syncMessage {
 			continue
 		}
 		text := eventText(e)
-		if strings.TrimSpace(text) == "" {
+		atts := parseHistoryAttachments(e)
+		if strings.TrimSpace(text) == "" && len(atts) == 0 {
 			continue
 		}
 		out = append(out, syncMessage{
 			Seq: eventSeq(e), ID: eventMessageID(e), Role: role,
 			Source: eventSource(e), Text: text,
-			Widgets: parseEventWidgets(e),
+			Widgets: parseEventWidgets(e), Attachments: atts,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })

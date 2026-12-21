@@ -103,6 +103,11 @@ type gatewayEvent struct {
 	hasModelLock  bool
 	modelLocked   bool
 	modelLockInfo string
+	// activeSubagents is task.status payload.active_subagent_count
+	// (verified live 2026-12-21); hasSubagentCount distinguishes a
+	// real 0 from events that carry no count.
+	activeSubagents  int
+	hasSubagentCount bool
 }
 
 func firstStringField(m map[string]any, keys ...string) string {
@@ -148,29 +153,42 @@ func parseGatewayEvent(line []byte) (gatewayEvent, bool) {
 		}
 		return ge, true
 	case name == "task.status":
+		// Verified live 2026-12-21 (probe-subscribe): payload is
+		// {status, active_subagent_count, task_id, root_agent_id,
+		// is_thread, session_id}; idle status is "pending_init".
+		// There is no title/label detail field.
 		st := strings.ToLower(firstStringField(p, "status", "state"))
-		detail := firstStringField(p, "activity_text", "title", "label", "summary", "step", "task_name", "message")
+		detail := firstStringField(p, "activity_text")
+		if n, ok := p["active_subagent_count"].(float64); ok {
+			ge.activeSubagents = int(n)
+			ge.hasSubagentCount = true
+		}
 		switch st {
 		case "done", "completed", "finished", "failed", "error", "cancelled", "canceled":
 			ge.remoteStatus = st
 			ge.remoteDetail = detail
 			return ge, true
 		}
-		if st != "" || detail != "" {
+		if st != "" || detail != "" || ge.hasSubagentCount {
 			ge.statusOnly = true
 			ge.remoteStatus = st
 			ge.remoteDetail = detail
 			return ge, true
 		}
 	case name == "agent.status":
-		st := strings.ToLower(firstStringField(p, "status", "state", "phase", "activity"))
-		detail := firstStringField(p, "activity_text", "detail", "message", "tool_name", "current_task")
+		// Verified live 2026-12-21 (probe-subscribe): payload is
+		// {activity_code, activity_text, agent_id, is_thread,
+		// session_id}; idle activity_code is "online". There is
+		// no status/tool_name field; older guesses stay as
+		// fallbacks only.
+		st := strings.ToLower(firstStringField(p, "activity_code", "status", "state", "phase", "activity"))
+		detail := firstStringField(p, "activity_text", "detail", "message")
 		if agentMap, ok := p["agent"].(map[string]any); ok {
 			if st == "" {
-				st = strings.ToLower(firstStringField(agentMap, "status", "state", "phase", "activity"))
+				st = strings.ToLower(firstStringField(agentMap, "activity_code", "status", "state", "phase", "activity"))
 			}
 			if detail == "" {
-				detail = firstStringField(agentMap, "activity_text", "detail", "message", "tool_name", "current_task")
+				detail = firstStringField(agentMap, "activity_text", "detail", "message")
 			}
 		}
 		if st == "" {
@@ -203,10 +221,11 @@ func parseGatewayEvent(line []byte) (gatewayEvent, bool) {
 		if !ok {
 			return gatewayEvent{}, false
 		}
+		// Verified live 2026-12-21: payload is {locked, version}
+		// only; no model/reason text exists to show.
 		ge.statusOnly = true
 		ge.hasModelLock = true
 		ge.modelLocked = locked
-		ge.modelLockInfo = firstStringField(p, "model", "reason", "message")
 		return ge, true
 	}
 	return gatewayEvent{}, false
