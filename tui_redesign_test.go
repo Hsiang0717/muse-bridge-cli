@@ -167,6 +167,9 @@ func TestActiveAgentsSummaryAndDisplaySourceLabel(t *testing.T) {
 		{"hatch-ios", "App"},
 		{"muse-android-beta", "App"},
 		{"hatch-app", "App"},
+		// Verified live 2026-12-21: Android client_app_id is a
+		// numeric app id; never render it raw.
+		{"4331325740476680", "App"},
 	} {
 		if got := displaySourceLabel(tc.in); got != tc.want {
 			t.Errorf("displaySourceLabel(%q) = %q, want %q", tc.in, got, tc.want)

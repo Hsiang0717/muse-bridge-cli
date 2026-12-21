@@ -65,7 +65,21 @@ func displaySourceLabel(source string) string {
 	case "runtime", "gateway", "server", "agent", "api", "system", "default", "unknown", "chat":
 		return ""
 	}
+	// Verified live 2026-12-21: web sends client_app_id
+	// "hatch-web"; the Android app sends a numeric app id
+	// (e.g. "4331325740476680") with no other platform field,
+	// so an all-digits id is the mobile App badge. Never show
+	// the raw id.
+	allDigits := true
+	for _, r := range clean {
+		if r < '0' || r > '9' {
+			allDigits = false
+			break
+		}
+	}
 	switch {
+	case allDigits:
+		return tr("role.source.app")
 	case strings.Contains(lower, "web"):
 		return tr("role.source.web")
 	case strings.Contains(lower, "ios"),
