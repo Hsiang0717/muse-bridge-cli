@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"time"
 
 	cfg "muse/internal/config"
@@ -33,6 +34,7 @@ func samePath(a, b string) bool                 { return cfg.SamePath(a, b) }
 func isWithinRoot(root, target string) bool     { return cfg.IsWithinRoot(root, target) }
 func isTerminal(f *os.File) bool                { return cfg.IsTerminal(f) }
 func truncateUTF8(s string, maxBytes int) string { return cfg.TruncateUTF8(s, maxBytes) }
+func hideCmdWindow(cmd *exec.Cmd)                { cfg.HideCmdWindow(cmd) }
 
 // Config
 func saveLangConfig(lang string)                         { cfg.SaveLangConfig(lang) }

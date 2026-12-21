@@ -15,14 +15,14 @@ func TestTerminalAndTUIShareProjectSession(t *testing.T) {
 	dir := t.TempDir()
 	withTempConfig(t, dir)
 	s := mockRecoverySender()
-	s.historyFn = func(sessionID string, limit int) ([]map[string]any, error) {
+	s.HistoryFn = func(sessionID string, limit int) ([]map[string]any, error) {
 		return nil, nil
 	}
-	tuiSess, err := s.resolveProjectSession()
+	tuiSess, err := s.ResolveProjectSession()
 	if err != nil {
 		t.Fatal(err)
 	}
-	termSess, err := s.resolveTerminalSession()
+	termSess, err := s.ResolveTerminalSession()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestSessionNewSubAgentDoesNotRebindDefault(t *testing.T) {
 	setProjectSession(dir, session{ID: "default-id", Title: "muse: proj", IsThread: true})
 
 	s := mockRecoverySender()
-	s.historyFn = func(sessionID string, limit int) ([]map[string]any, error) {
+	s.HistoryFn = func(sessionID string, limit int) ([]map[string]any, error) {
 		return nil, nil
 	}
 	m := &tuiModel{sender: s, tuiSyncState: tuiSyncState{seen: map[string]bool{}}}

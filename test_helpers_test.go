@@ -49,3 +49,16 @@ func withFileMCPState(t *testing.T, st fileMCPState) {
 	setFileMCPState(st)
 	t.Cleanup(func() { setFileMCPState(prev) })
 }
+
+// mockRecoverySender returns a gatewaySender stub whose EnsureNamedFn and
+// StartFn succeed deterministically without a live gateway.
+func mockRecoverySender() *gatewaySender {
+	s := &gatewaySender{}
+	s.EnsureNamedFn = func(title string) (session, error) {
+		return session{ID: "live-id", Title: title, IsThread: true}, nil
+	}
+	s.StartFn = func(title string) (session, error) {
+		return session{ID: "fresh-id", Title: title, IsThread: true}, nil
+	}
+	return s
+}

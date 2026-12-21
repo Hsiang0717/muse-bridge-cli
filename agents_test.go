@@ -140,9 +140,9 @@ func TestSendStreamInInjectsAgentsOnce(t *testing.T) {
 	defer clearAgentsInjected(sess)
 	var sent []string
 	s := &gatewaySender{
-		agentsProject: proj,
-		agentsHome:    t.TempDir(),
-		sendFn: func(sessionID, text string, _, _ func(string)) (string, error) {
+		AgentsProject: proj,
+		AgentsHome:    t.TempDir(),
+		SendFn: func(sessionID, text string, _, _ func(string)) (string, error) {
 			sent = append(sent, text)
 			return "ok", nil
 		},

@@ -10,8 +10,8 @@ import (
 func TestParseGatewayEventSessionsUpdated(t *testing.T) {
 	line := []byte(`{"event":"sessions.updated","payload":{"change":"activity","session_id":"42e467b9-bd97-4f39-9607-00561222d0ab","session":{"is_thread":true,"status":"running"}},"seq":4760,"type":"event"}`)
 	ge, ok := parseGatewayEvent(line)
-	if !ok || ge.name != "sessions.updated" || ge.change != "activity" ||
-		ge.sessionID != "42e467b9-bd97-4f39-9607-00561222d0ab" {
+	if !ok || ge.Name != "sessions.updated" || ge.Change != "activity" ||
+		ge.SessionID != "42e467b9-bd97-4f39-9607-00561222d0ab" {
 		t.Fatalf("got %+v ok=%v", ge, ok)
 	}
 }
@@ -19,7 +19,7 @@ func TestParseGatewayEventSessionsUpdated(t *testing.T) {
 func TestParseGatewayEventApprovalsSnapshot(t *testing.T) {
 	line := []byte(`{"event":"approvals.snapshot","payload":{"pending_approvals":[{"approval_id":"a1","status":"pending","display":{"action_label":"Do thing"}}]},"type":"event"}`)
 	ge, ok := parseGatewayEvent(line)
-	if !ok || !ge.hasPending || len(ge.pending) != 1 || ge.pending[0].ID != "a1" {
+	if !ok || !ge.HasPending || len(ge.Pending) != 1 || ge.Pending[0].ID != "a1" {
 		t.Fatalf("got %+v ok=%v", ge, ok)
 	}
 }
@@ -40,25 +40,25 @@ func TestParseGatewayEventIgnoresOthers(t *testing.T) {
 func TestParseGatewayEventStatusOnlyEvents(t *testing.T) {
 	// Shapes verified live 2026-12-21 (probe-subscribe).
 	ge, ok := parseGatewayEvent([]byte(`{"event":"agent.status","payload":{"activity_code":"online","activity_text":"online","agent_id":"a1","is_thread":true,"session_id":"s1"},"seq":1,"ts_ms":1,"type":"event"}`))
-	if !ok || !ge.statusOnly || ge.sessionID != "s1" || ge.remoteStatus != "online" || ge.remoteDetail != "online" {
+	if !ok || !ge.StatusOnly || ge.SessionID != "s1" || ge.RemoteStatus != "online" || ge.RemoteDetail != "online" {
 		t.Fatalf("unexpected agent.status: %+v ok=%v", ge, ok)
 	}
-	if _, active := formatRemoteActivity(ge.remoteStatus, ge.remoteDetail); active {
+	if _, active := formatRemoteActivity(ge.RemoteStatus, ge.RemoteDetail); active {
 		t.Fatalf("online activity_code must be inactive")
 	}
 	ge, ok = parseGatewayEvent([]byte(`{"event":"model_lock.updated","payload":{"locked":true,"version":3},"seq":2,"ts_ms":1,"type":"event"}`))
-	if !ok || !ge.statusOnly || !ge.hasModelLock || !ge.modelLocked || ge.modelLockInfo != "" {
+	if !ok || !ge.StatusOnly || !ge.HasModelLock || !ge.ModelLocked || ge.ModelLockInfo != "" {
 		t.Fatalf("unexpected model_lock.updated: %+v ok=%v", ge, ok)
 	}
 	ge, ok = parseGatewayEvent([]byte(`{"event":"task.status","payload":{"active_subagent_count":2,"agent_id":"a1","is_thread":true,"root_agent_id":"a0","session_id":"s1","status":"running","task_id":"t1"},"seq":3,"ts_ms":1,"type":"event"}`))
-	if !ok || !ge.statusOnly || ge.remoteStatus != "running" || !ge.hasSubagentCount || ge.activeSubagents != 2 {
+	if !ok || !ge.StatusOnly || ge.RemoteStatus != "running" || !ge.HasSubagentCount || ge.ActiveSubagents != 2 {
 		t.Fatalf("unexpected in-progress task.status: %+v ok=%v", ge, ok)
 	}
 	ge, ok = parseGatewayEvent([]byte(`{"event":"task.status","payload":{"active_subagent_count":0,"session_id":"s1","status":"pending_init"},"type":"event"}`))
-	if !ok || !ge.statusOnly || !ge.hasSubagentCount || ge.activeSubagents != 0 {
+	if !ok || !ge.StatusOnly || !ge.HasSubagentCount || ge.ActiveSubagents != 0 {
 		t.Fatalf("unexpected idle task.status: %+v ok=%v", ge, ok)
 	}
-	if _, active := formatRemoteActivity(ge.remoteStatus, ge.remoteDetail); active {
+	if _, active := formatRemoteActivity(ge.RemoteStatus, ge.RemoteDetail); active {
 		t.Fatalf("pending_init must be inactive")
 	}
 }
@@ -69,21 +69,21 @@ func TestEventWakeCoalescesAndFilters(t *testing.T) {
 	m.sessReady = true
 
 	// Activity in another session: no sync.
-	next, cmd := m.update(eventWakeMsg{ev: gatewayEvent{name: "sessions.updated", sessionID: "other"}})
+	next, cmd := m.update(eventWakeMsg{ev: gatewayEvent{Name: "sessions.updated", SessionID: "other"}})
 	m = next.(tuiModel)
 	if cmd != nil || m.syncInFlight {
 		t.Fatal("other-session event must not sync")
 	}
 
 	// Activity in current session: one sync starts.
-	next, cmd = m.update(eventWakeMsg{ev: gatewayEvent{name: "sessions.updated", sessionID: "sess-1"}})
+	next, cmd = m.update(eventWakeMsg{ev: gatewayEvent{Name: "sessions.updated", SessionID: "sess-1"}})
 	m = next.(tuiModel)
 	if cmd == nil || !m.syncInFlight {
 		t.Fatal("current-session event must start sync")
 	}
 
 	// Burst while in flight: coalesced into one pending sync.
-	next, cmd = m.update(eventWakeMsg{ev: gatewayEvent{name: "sessions.updated", sessionID: "sess-1"}})
+	next, cmd = m.update(eventWakeMsg{ev: gatewayEvent{Name: "sessions.updated", SessionID: "sess-1"}})
 	m = next.(tuiModel)
 	if cmd != nil || !m.syncPending {
 		t.Fatal("burst must coalesce to pending")
@@ -112,7 +112,7 @@ func TestSyncErrorIsNoticeNotConversation(t *testing.T) {
 	}
 }
 
-var errTest502 = &gatewayError{502, "service unavailable"}
+var errTest502 = &gatewayError{Status: 502, Payload: "service unavailable"}
 
 func TestParseGatewayEventChatAndTaskCompletion(t *testing.T) {
 	for _, line := range []string{
@@ -122,7 +122,7 @@ func TestParseGatewayEventChatAndTaskCompletion(t *testing.T) {
 		`{"event":"task.status","payload":{"session_id":"s1","status":"failed"},"type":"event"}`,
 	} {
 		ge, ok := parseGatewayEvent([]byte(line))
-		if !ok || ge.statusOnly {
+		if !ok || ge.StatusOnly {
 			t.Fatalf("expected wake (statusOnly=false) for %s, got %+v ok=%v", line, ge, ok)
 		}
 	}
@@ -136,7 +136,7 @@ func TestParseGatewayEventChatAndTaskCompletion(t *testing.T) {
 		}
 	}
 	ge, ok := parseGatewayEvent([]byte(`{"event":"task.status","payload":{"status":"running"},"type":"event"}`))
-	if !ok || !ge.statusOnly || ge.remoteStatus != "running" {
+	if !ok || !ge.StatusOnly || ge.RemoteStatus != "running" {
 		t.Fatalf("expected statusOnly for running task.status, got %+v ok=%v", ge, ok)
 	}
 }
@@ -148,7 +148,7 @@ func TestRemoteActivityStatusDoesNotTriggerSync(t *testing.T) {
 
 	// Other session agent.status is ignored.
 	next, cmd := m.update(eventWakeMsg{ev: gatewayEvent{
-		name: "agent.status", sessionID: "other", statusOnly: true, remoteStatus: "thinking",
+		Name: "agent.status", SessionID: "other", StatusOnly: true, RemoteStatus: "thinking",
 	}})
 	m = next.(tuiModel)
 	if cmd != nil || m.remoteActivity != "" || m.syncPending {
@@ -157,7 +157,7 @@ func TestRemoteActivityStatusDoesNotTriggerSync(t *testing.T) {
 
 	// Current session status updates label without firing sync or marking syncPending.
 	next, cmd = m.update(eventWakeMsg{ev: gatewayEvent{
-		name: "agent.status", sessionID: "sess-1", statusOnly: true, remoteStatus: "thinking", remoteDetail: "檢查測試",
+		Name: "agent.status", SessionID: "sess-1", StatusOnly: true, RemoteStatus: "thinking", RemoteDetail: "檢查測試",
 	}})
 	m = next.(tuiModel)
 	if cmd != nil || m.syncInFlight || m.syncPending {
@@ -169,7 +169,7 @@ func TestRemoteActivityStatusDoesNotTriggerSync(t *testing.T) {
 
 	// model_lock.updated sets lock indicator without sync.
 	next, cmd = m.update(eventWakeMsg{ev: gatewayEvent{
-		name: "model_lock.updated", statusOnly: true, hasModelLock: true, modelLocked: true,
+		Name: "model_lock.updated", StatusOnly: true, HasModelLock: true, ModelLocked: true,
 	}})
 	m = next.(tuiModel)
 	if cmd != nil || !m.modelLocked || !strings.Contains(m.buildStatusText(), "模型鎖定") {
@@ -178,16 +178,16 @@ func TestRemoteActivityStatusDoesNotTriggerSync(t *testing.T) {
 
 	// task.status subagent count reaches the status bar and clears at 0.
 	next, cmd = m.update(eventWakeMsg{ev: gatewayEvent{
-		name: "task.status", sessionID: "sess-1", statusOnly: true,
-		remoteStatus: "running", hasSubagentCount: true, activeSubagents: 2,
+		Name: "task.status", SessionID: "sess-1", StatusOnly: true,
+		RemoteStatus: "running", HasSubagentCount: true, ActiveSubagents: 2,
 	}})
 	m = next.(tuiModel)
 	if cmd != nil || m.activeSubagents != 2 || !strings.Contains(m.buildStatusText(), "subagent 2") {
 		t.Fatalf("subagent count not reflected: cmd=%v count=%d status=%q", cmd, m.activeSubagents, m.buildStatusText())
 	}
 	next, _ = m.update(eventWakeMsg{ev: gatewayEvent{
-		name: "task.status", sessionID: "sess-1", statusOnly: true,
-		remoteStatus: "pending_init", hasSubagentCount: true, activeSubagents: 0,
+		Name: "task.status", SessionID: "sess-1", StatusOnly: true,
+		RemoteStatus: "pending_init", HasSubagentCount: true, ActiveSubagents: 0,
 	}})
 	m = next.(tuiModel)
 	if m.activeSubagents != 0 || strings.Contains(m.buildStatusText(), "subagent") {
@@ -196,7 +196,7 @@ func TestRemoteActivityStatusDoesNotTriggerSync(t *testing.T) {
 
 	// Idle status clears remoteActivity.
 	next, _ = m.update(eventWakeMsg{ev: gatewayEvent{
-		name: "agent.status", sessionID: "sess-1", statusOnly: true, remoteStatus: "idle",
+		Name: "agent.status", SessionID: "sess-1", StatusOnly: true, RemoteStatus: "idle",
 	}})
 	m = next.(tuiModel)
 	if m.remoteActivity != "" {
@@ -297,7 +297,7 @@ func TestEventWakeZeroNewMsgsSchedulesSingleFollowUp(t *testing.T) {
 	m.sessReady = true
 
 	// Event wake starts sync with syncFromEvent=true.
-	next, cmd := m.update(eventWakeMsg{ev: gatewayEvent{name: "sessions.updated", sessionID: "sess-1"}})
+	next, cmd := m.update(eventWakeMsg{ev: gatewayEvent{Name: "sessions.updated", SessionID: "sess-1"}})
 	m = next.(tuiModel)
 	if cmd == nil || !m.syncFromEvent {
 		t.Fatal("event wake should start event-triggered sync")

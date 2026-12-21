@@ -11,32 +11,8 @@ package main
 // which looked like interleaved duplication in the conversation.
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"strings"
-	"unicode"
 )
-
-// normalizeForDedupe reduces text to its letter/digit/CJK core so
-// markdown markers, punctuation, whitespace, and any legacy
-// [project: ...] / [via hc] prefixes do not defeat echo matching.
-func normalizeForDedupe(text string) string {
-	// Same cleaned text the user sees, so a raw history echo
-	// (widget token, markers) matches the rendered summary.
-	text = sanitizeDisplayText(text)
-	var b strings.Builder
-	for _, r := range strings.ToLower(text) {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
-func contentFingerprint(role, text string) string {
-	sum := sha256.Sum256([]byte(role + "\x00" + normalizeForDedupe(text)))
-	return hex.EncodeToString(sum[:8])
-}
 
 // echoEntry is one message this TUI already rendered itself (own
 // send or own reply). Its history echo must be skipped exactly once.

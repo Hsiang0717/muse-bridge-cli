@@ -114,14 +114,14 @@ func TestDecodeImageBytesWebP(t *testing.T) {
 
 func TestPrepareImageLinesWithStubFetch(t *testing.T) {
 	raw, _ := base64.StdEncoding.DecodeString("UklGRhwAAABXRUJQVlA4TA8AAAAvA8AAAAcQ/Y/+ByKi/wEA")
-	s := &gatewaySender{mediaFn: func(path string) ([]byte, error) {
+	s := &gatewaySender{MediaFn: func(path string) ([]byte, error) {
 		if path != "/media/raw/workspace/ts-spaces/small-magic/icon.webp" {
 			t.Errorf("fetch path = %q", path)
 		}
 		return raw, nil
 	}}
 	msgs := syncMessages([]map[string]any{imagePresentationEvent()})
-	s.prepareImageLines(msgs)
+	prepareImageLines(s, msgs)
 	if len(msgs[0].ImageLines) < 2 {
 		t.Fatalf("ImageLines = %q", msgs[0].ImageLines)
 	}

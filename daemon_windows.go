@@ -34,14 +34,3 @@ func clearBreakawayFlag(cmd *exec.Cmd) {
 		cmd.SysProcAttr.CreationFlags &^= createBreakawayFromJob
 	}
 }
-
-// hideCmdWindow prevents Windows from flashing a transient console
-// window when a detached background process spawns CLI tools (cmd,
-// hc, tailscale, etc.).
-func hideCmdWindow(cmd *exec.Cmd) {
-	if cmd.SysProcAttr == nil {
-		cmd.SysProcAttr = &syscall.SysProcAttr{}
-	}
-	cmd.SysProcAttr.CreationFlags |= createNoWindow
-	cmd.SysProcAttr.HideWindow = true
-}

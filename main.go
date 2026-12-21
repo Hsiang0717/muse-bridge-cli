@@ -42,18 +42,6 @@ func init() {
 	cfg.BuildVersion = buildVersion
 }
 
-func loadCookiesOrErr() (string, error) {
-	path := cookiesPath()
-	cookies, err := loadCookiesFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", fmt.Errorf(tr("尚未登入（找不到 %s）；執行 muse login"), path)
-		}
-		return "", err
-	}
-	return cookies, nil
-}
-
 // ensureLogin validates saved cookies; on failure opens the browser
 // login flow (dedicated profile, auto-save). Returns true if logged in.
 func ensureLogin() bool {
@@ -68,16 +56,6 @@ func ensureLogin() bool {
 		return false
 	}
 	return true
-}
-
-func connect() (*gateway, config, error) {
-	cfg := loadConfig()
-	cookies, err := loadCookiesOrErr()
-	if err != nil {
-		return nil, cfg, err
-	}
-	gw, err := connectGateway(cookies, cfg.VMID)
-	return gw, cfg, err
 }
 
 // --- wizard (double-click) ---
@@ -215,15 +193,15 @@ func cmdStatus() int {
 		fmt.Fprintln(os.Stderr, "gateway: connect failed:", err)
 		return 1
 	}
-	defer gw.close()
+	defer gw.Close()
 	fmt.Println("gateway: connected (Noise XX)")
-	if list, err := gw.listSessions(); err == nil {
+	if list, err := listSessions(gw); err == nil {
 		fmt.Println("sessions:", len(list))
 	}
-	if unread, err := gw.unreadCount(); err == nil {
+	if unread, err := gw.UnreadCount(); err == nil {
 		fmt.Println("unread:", unread)
 	}
-	if pending, err := gw.fetchApprovals(); err == nil {
+	if pending, err := gw.FetchApprovals(); err == nil {
 		fmt.Println("pending approvals:", len(pending))
 	}
 	return 0
@@ -267,8 +245,8 @@ func cmdSend(args []string) int {
 			return 1
 		}
 		sessionID = sess.ID
-		s.registerSessionBinding(sess, nil)
-		fmt.Fprintln(os.Stderr, "session:", sess.label())
+		s.RegisterSessionBinding(sess, nil)
+		fmt.Fprintln(os.Stderr, "session:", sess.Label())
 	}
 	var onPartial func(string)
 	if wait > 0 {

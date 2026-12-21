@@ -161,7 +161,7 @@ func detectArgMenu(input string, cursor int, files []projectFile, skills []agent
 				desc += tr("（目前）")
 			}
 			items = append(items, completionItem{
-				Label: s.label(), Desc: desc,
+				Label: s.Label(), Desc: desc,
 				Insert: "/session " + s.ID,
 				Action: "/session " + s.ID,
 			})

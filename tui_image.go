@@ -21,12 +21,12 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
 
 	_ "golang.org/x/image/webp"
+	sess "muse/internal/session"
 )
 
 const (
@@ -37,71 +37,13 @@ const (
 	imageFailBackoff = 5 * time.Minute
 )
 
-// presentationImage is one image from a delta.presentation event.
-type presentationImage struct {
-	Label         string
-	MIME          string
-	SandboxPath   string // sandbox://workspace/… as emitted
-	URLPath       string // /media/raw/… path replayed via the gateway
-	ByteLen       int64
-	Missing       bool
-	PublicationID string
-}
-
-// parsePresentationImages extracts images from a history event.
-// Non-presentation events and non-image kinds return nil.
-func parsePresentationImages(e map[string]any) []presentationImage {
-	if e["event_name"] != "delta.presentation" {
-		return nil
-	}
-	p := eventPayload(e)
-	if strField(p, "kind") != "image" {
-		return nil
-	}
-	data, _ := p["data"].(map[string]any)
-	rawImages, _ := data["images"].([]any)
-	var out []presentationImage
-	for _, raw := range rawImages {
-		img, _ := raw.(map[string]any)
-		if img == nil {
-			continue
-		}
-		pi := presentationImage{
-			Label:         strField(img, "label"),
-			MIME:          strField(img, "mime"),
-			SandboxPath:   strField(img, "path"),
-			PublicationID: strField(img, "publication_id"),
-		}
-		if n, ok := img["byte_len"].(float64); ok {
-			pi.ByteLen = int64(n)
-		}
-		pi.Missing, _ = img["missing"].(bool)
-		if variants, ok := img["variants"].(map[string]any); ok {
-			if orig := strField(variants, "original"); orig != "" {
-				if u, err := url.Parse(orig); err == nil {
-					pi.URLPath = u.Path
-				}
-			}
-		}
-		out = append(out, pi)
-	}
-	return out
-}
-
-// imageCaptionLines is the text stand-in when no rendered lines are
-// prepared (fetch failed, file missing, or a manually built message).
+// imageCaptionLines is the styled text stand-in when no rendered lines
+// are prepared (fetch failed, file missing, or a manually built message).
 func imageCaptionLines(images []presentationImage) []string {
-	var lines []string
-	for _, img := range images {
-		label := img.Label
-		if label == "" {
-			label = tr("圖片")
-		}
-		suffix := ""
-		if img.Missing {
-			suffix = tr("（檔案不存在）")
-		}
-		lines = append(lines, statusStyle.Render(tr("[圖片] ")+sanitizeDisplayText(label)+suffix))
+	plain := sess.ImageCaptionLines(images)
+	lines := make([]string, len(plain))
+	for i, l := range plain {
+		lines[i] = statusStyle.Render(l)
 	}
 	return lines
 }
@@ -117,20 +59,20 @@ var imageLineCache = struct {
 // goroutine (HistoryMessages), never on the Bubble Tea update loop.
 // Results are cached by media path so idle syncs do not refetch;
 // failures back off instead of retrying every sync.
-func (s *gatewaySender) prepareImageLines(msgs []syncMessage) {
+func prepareImageLines(s *gatewaySender, msgs []syncMessage) {
 	for i := range msgs {
 		if len(msgs[i].Images) == 0 || len(msgs[i].ImageLines) > 0 {
 			continue
 		}
 		var lines []string
 		for _, img := range msgs[i].Images {
-			lines = append(lines, s.imageLines(img)...)
+			lines = append(lines, imageLines(s, img)...)
 		}
 		msgs[i].ImageLines = lines
 	}
 }
 
-func (s *gatewaySender) imageLines(img presentationImage) []string {
+func imageLines(s *gatewaySender, img presentationImage) []string {
 	caption := imageCaptionLines([]presentationImage{img})
 	if img.Missing || img.URLPath == "" || img.ByteLen > imageMaxBytes {
 		if img.ByteLen > imageMaxBytes && !img.Missing {
@@ -149,7 +91,7 @@ func (s *gatewaySender) imageLines(img presentationImage) []string {
 	}
 	imageLineCache.Unlock()
 
-	body, err := s.fetchMedia(img.URLPath)
+	body, err := s.FetchMedia(img.URLPath)
 	if err == nil {
 		var decoded image.Image
 		decoded, err = decodeImageBytes(body)
@@ -166,19 +108,6 @@ func (s *gatewaySender) imageLines(img presentationImage) []string {
 	imageLineCache.fail[img.URLPath] = time.Now()
 	imageLineCache.Unlock()
 	return append(caption, statusStyle.Render(tr("（圖片載入失敗）")))
-}
-
-// fetchMedia downloads one media path through the gateway tunnel
-// (test hook aware).
-func (s *gatewaySender) fetchMedia(path string) ([]byte, error) {
-	if s.mediaFn != nil {
-		return s.mediaFn(path)
-	}
-	gw, _, err := s.get()
-	if err != nil {
-		return nil, err
-	}
-	return gw.fetchMediaRaw(path)
 }
 
 // decodeImageBytes decodes png/jpeg/gif/webp with a pixel cap checked

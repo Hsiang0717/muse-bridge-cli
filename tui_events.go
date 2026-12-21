@@ -128,10 +128,10 @@ func (e *subscribeSource) loop(s *gatewaySender) {
 	backoff := time.Second
 	connectedOnce := false
 	for {
-		gw, _, err := s.get()
+		gw, _, err := s.Get()
 		if err == nil {
 			var ch chan serviceFrame
-			ch, err = gw.openChatSubscribe()
+			ch, err = gw.OpenChatSubscribe()
 			if err == nil {
 				if connectedOnce {
 					e.deliver(eventWakeMsg{reconnected: true})
@@ -139,7 +139,7 @@ func (e *subscribeSource) loop(s *gatewaySender) {
 				connectedOnce = true
 				backoff = time.Second
 				consumeSubscribe(gw, ch, nil)
-				gw.unregisterStream(ch)
+				gw.UnregisterStream(ch)
 			}
 		}
 		// Stream dropped or gateway unreachable (e.g. cloud 502
@@ -175,7 +175,7 @@ func consumeSubscribe(gw *gateway, ch chan serviceFrame, restart <-chan struct{}
 		select {
 		case <-restart:
 			return true
-		case <-gw.done:
+		case <-gw.Done():
 			return false
 		case <-idle.C:
 			// Silent drop / half-open stream: exit so loop() reconnects
@@ -183,14 +183,14 @@ func consumeSubscribe(gw *gateway, ch chan serviceFrame, restart <-chan struct{}
 			return false
 		case sf := <-ch:
 			resetIdle()
-			if sf.reset != nil {
+			if sf.Reset != nil {
 				return false
 			}
 			var data []byte
-			if sf.response != nil {
-				data = sf.response.body
-			} else if sf.chunk != nil {
-				data = sf.chunk.data
+			if sf.Response != nil {
+				data = sf.Response.Body
+			} else if sf.Chunk != nil {
+				data = sf.Chunk.Data
 			}
 			if len(data) == 0 {
 				continue
@@ -274,10 +274,10 @@ func (e *scopedSubscribeSource) loop(s *gatewaySender) {
 			<-e.restart
 			continue
 		}
-		gw, _, err := s.get()
+		gw, _, err := s.Get()
 		if err == nil {
 			var ch chan serviceFrame
-			ch, err = gw.openChatSubscribeSession(id)
+			ch, err = gw.OpenChatSubscribeSession(id)
 			if err == nil {
 				backoff = time.Second
 				// Drop a stale restart signal queued while the
@@ -289,11 +289,11 @@ func (e *scopedSubscribeSource) loop(s *gatewaySender) {
 				default:
 				}
 				if e.current() != id {
-					gw.unregisterStream(ch)
+					gw.UnregisterStream(ch)
 					continue
 				}
 				restarted := consumeSubscribe(gw, ch, e.restart)
-				gw.unregisterStream(ch)
+				gw.UnregisterStream(ch)
 				if restarted {
 					continue
 				}

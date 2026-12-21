@@ -101,7 +101,7 @@ func renderWelcomeHero(sess session, sessReady bool, hc hcStatus, width int) []s
 		width = 80
 	}
 	proj := currentProject()
-	sessText := sess.label()
+	sessText := sess.Label()
 	if !sessReady {
 		sessText = trf("welcome.sess.connecting", defaultProjectSessionTitle(proj))
 	} else if sess.ID != "" {
@@ -133,7 +133,7 @@ func renderWelcomeHero(sess session, sessReady bool, hc hcStatus, width int) []s
 		subtleStyle.Render(tr("welcome.project"))+accentStyle.Render(projectDisplayName(proj))+subtleStyle.Render("  "+shortenPath(proj, max(innerW-22, 10))),
 		subtleStyle.Render(tr("welcome.session"))+renderStatusDot(sessReady)+" "+statusStyle.Render(sessText),
 		subtleStyle.Render(tr("welcome.mcp"))+renderStatusDot(mcpOK)+" "+statusStyle.Render(fileMCPStatusText(true)),
-		subtleStyle.Render(tr("welcome.herdr"))+renderStatusDot(hc.Found)+" "+statusStyle.Render("Herdr/"+hc.text(true)),
+		subtleStyle.Render(tr("welcome.herdr"))+renderStatusDot(hc.Found)+" "+statusStyle.Render("Herdr/"+hc.Text(true)),
 		subtleStyle.Render(tr("welcome.collab"))+statusStyle.Render(tr("welcome.collab.text")),
 	)
 	if agentsLine != "" {

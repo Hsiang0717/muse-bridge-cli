@@ -17,11 +17,11 @@ func TestOSC7501Sequence(t *testing.T) {
 
 func TestStatusReporterDedupes(t *testing.T) {
 	var buf bytes.Buffer
-	r := &statusReporter{w: &buf}
-	r.report("idle", "")
-	r.report("idle", "")
-	r.report("working", "")
-	r.report("done", "")
+	r := newStatusReporter(&buf)
+	r.Report("idle", "")
+	r.Report("idle", "")
+	r.Report("working", "")
+	r.Report("done", "")
 	want := osc7501Sequence("idle", "") + osc7501Sequence("working", "") + osc7501Sequence("done", "")
 	if buf.String() != want {
 		t.Errorf("got %q want %q", buf.String(), want)

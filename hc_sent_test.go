@@ -47,8 +47,8 @@ func TestOutgoingMessagePrefix(t *testing.T) {
 // message body stays plain; unrelated (web/phone) text is not
 // mislabelled.
 func TestHCSentFingerprintLabel(t *testing.T) {
-	hcSentPathOverride = filepath.Join(t.TempDir(), "hc.jsonl")
-	defer func() { hcSentPathOverride = "" }()
+	prev := setHCSentPathOverride(filepath.Join(t.TempDir(), "hc.jsonl"))
+	defer func() { setHCSentPathOverride(prev) }()
 
 	recordHCSent("請 review 這個 PR")
 	if !wasSentViaHC("請 review 這個 PR") {

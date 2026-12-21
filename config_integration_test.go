@@ -241,8 +241,8 @@ func TestResolveProjectSessionForIsolatedProject(t *testing.T) {
 	setProjectSession(projA, session{ID: "sess-a", Title: "muse: proj-a", IsThread: true})
 
 	s := mockRecoverySender()
-	s.historyFn = func(sessionID string, limit int) ([]map[string]any, error) { return nil, nil }
-	sessB, err := s.resolveProjectSessionFor(projB)
+	s.HistoryFn = func(sessionID string, limit int) ([]map[string]any, error) { return nil, nil }
+	sessB, err := s.ResolveProjectSessionFor(projB)
 	if err != nil {
 		t.Fatal(err)
 	}

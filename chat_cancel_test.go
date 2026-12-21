@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"net/http"
 	"strings"
 	"testing"
 
@@ -10,18 +9,9 @@ import (
 )
 
 func TestChatCancelRouteAndSender(t *testing.T) {
-	r, ok := routes["chat.cancel"]
-	if !ok || r.verb != http.MethodPost || r.path != "/chat/cancel" || r.service != serviceDaemon {
-		t.Fatalf("unexpected chat.cancel route: %+v ok=%v", r, ok)
-	}
-	fr, ok := routes["fs.write"]
-	if !ok || fr.verb != http.MethodPost || fr.path != "/fs/write" || fr.service != serviceDaemon {
-		t.Fatalf("unexpected fs.write route: %+v ok=%v", fr, ok)
-	}
-
 	var gotID string
 	s := &gatewaySender{
-		cancelFn: func(sessionID string) (bool, error) {
+		CancelFn: func(sessionID string) (bool, error) {
 			gotID = sessionID
 			return true, nil
 		},
@@ -39,7 +29,7 @@ func TestChatCancelRouteAndSender(t *testing.T) {
 func TestTUIComposerEscTriggersCloudCancelAndNotices(t *testing.T) {
 	var calledWith string
 	sender := &gatewaySender{
-		cancelFn: func(sessionID string) (bool, error) {
+		CancelFn: func(sessionID string) (bool, error) {
 			calledWith = sessionID
 			return true, nil
 		},

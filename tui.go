@@ -368,7 +368,7 @@ func (m *tuiModel) refreshWelcomeHC() {
 // of the main chat by default.
 func initSessionCmd(s *gatewaySender) tea.Cmd {
 	return func() tea.Msg {
-		sess, err := s.resolveProjectSession()
+		sess, err := s.ResolveProjectSession()
 		if err != nil {
 			return sessionMsg{action: "init", err: err}
 		}
@@ -382,7 +382,7 @@ func switchSessionCmd(s *gatewaySender, sess session) tea.Cmd {
 		// Title on record so a stale id can be recreated by name;
 		// HistoryMessages recovers + retries on 404, and the
 		// old->live remap keeps later send/sync on the new id.
-		s.registerSessionBinding(sess, nil)
+		s.RegisterSessionBinding(sess, nil)
 		msgs, err := s.HistoryMessages(sess.ID, 60)
 		return sessionMsg{action: "switch", current: sess, history: msgs, err: err}
 	}
@@ -456,8 +456,8 @@ func (m *tuiModel) renderSync(msgs []syncMessage) int {
 				headerLine = renderSystemEventHeader(ev.displayLabel(), ev.Status)
 				text = formatJobEventSummary(ev)
 			} else {
-				viaHC := info.viaHC
-				hcFrom := info.hcFrom
+				viaHC := info.ViaHC
+				hcFrom := info.HCFrom
 				if !viaHC || hcFrom == "" {
 					if from, ok := hcSentSender(text); ok {
 						viaHC = true
@@ -475,9 +475,9 @@ func (m *tuiModel) renderSync(msgs []syncMessage) int {
 					headerLine = renderUserHeader("")
 				}
 			}
-			if info.agentsFiles > 0 {
+			if info.AgentsFiles > 0 {
 				// One-line stand-in; never render the block itself.
-				indicator := agentsLoadedIndicator(info.agentsFiles)
+				indicator := agentsLoadedIndicator(info.AgentsFiles)
 				if text == "" {
 					text = indicator
 				} else {
@@ -976,7 +976,7 @@ func (m *tuiModel) handleSessionMsg(msg sessionMsg) tea.Cmd {
 				desc += tr("（目前）")
 			}
 			items = append(items, panelItem{
-				Label: sess.label(), Desc: desc,
+				Label: sess.Label(), Desc: desc,
 				Action: "/session " + sess.ID, Current: cur,
 			})
 		}
@@ -1000,7 +1000,7 @@ func (m *tuiModel) handleSessionMsg(msg sessionMsg) tea.Cmd {
 		if m.scopedEvents != nil {
 			m.scopedEvents.setSession(msg.current.ID)
 		}
-		m.setNotice(tr("已切換 session: ") + msg.current.label())
+		m.setNotice(tr("已切換 session: ") + msg.current.Label())
 		if msg.current.ID != "" {
 			found := false
 			for i, ks := range m.knownSessions {
@@ -1041,25 +1041,25 @@ func (m *tuiModel) handleSessionMsg(msg sessionMsg) tea.Cmd {
 }
 
 func (m tuiModel) handleEventWakeMsg(msg eventWakeMsg) (tea.Model, tea.Cmd) {
-	if msg.ev.hasPending {
+	if msg.ev.HasPending {
 		// approvals.snapshot / approvals.* carry the pending list
 		// directly; reuse the approvals handler.
-		return m.update(approvalsMsg{pending: msg.ev.pending})
+		return m.update(approvalsMsg{pending: msg.ev.Pending})
 	}
-	if !msg.reconnected && m.sess.ID != "" && msg.ev.sessionID != "" &&
-		msg.ev.sessionID != m.sess.ID {
+	if !msg.reconnected && m.sess.ID != "" && msg.ev.SessionID != "" &&
+		msg.ev.SessionID != m.sess.ID {
 		return m, nil // activity in another session
 	}
 	now := time.Now()
-	if msg.ev.hasModelLock {
-		m.modelLocked = msg.ev.modelLocked
-		m.modelLockInfo = sanitizeDisplayText(msg.ev.modelLockInfo)
+	if msg.ev.HasModelLock {
+		m.modelLocked = msg.ev.ModelLocked
+		m.modelLockInfo = sanitizeDisplayText(msg.ev.ModelLockInfo)
 	}
-	if msg.ev.hasSubagentCount {
-		m.activeSubagents = msg.ev.activeSubagents
+	if msg.ev.HasSubagentCount {
+		m.activeSubagents = msg.ev.ActiveSubagents
 	}
-	if msg.ev.remoteStatus != "" || msg.ev.remoteDetail != "" {
-		if label, active := formatRemoteActivity(msg.ev.remoteStatus, msg.ev.remoteDetail); active {
+	if msg.ev.RemoteStatus != "" || msg.ev.RemoteDetail != "" {
+		if label, active := formatRemoteActivity(msg.ev.RemoteStatus, msg.ev.RemoteDetail); active {
 			m.remoteActivity = label
 			m.remoteActivityAt = now
 			m.lastActivityAt = now
@@ -1068,7 +1068,7 @@ func (m tuiModel) handleEventWakeMsg(msg eventWakeMsg) (tea.Model, tea.Cmd) {
 			m.remoteActivityAt = time.Time{}
 		}
 	}
-	if msg.ev.statusOnly && !msg.reconnected {
+	if msg.ev.StatusOnly && !msg.reconnected {
 		return m, nil
 	}
 	if !m.sessReady {
@@ -1223,7 +1223,7 @@ func cancelChatCmd(s *gatewaySender, sessionID string) tea.Cmd {
 
 func runTUI() int {
 	sender := &gatewaySender{}
-	if err := sender.ensure(); err != nil {
+	if err := sender.Ensure(); err != nil {
 		fmt.Println(tr("連線失敗:"), err)
 		pauseIfInteractive()
 		return 1

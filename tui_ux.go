@@ -97,7 +97,7 @@ func displaySourceLabel(source string) string {
 
 func welcomeHCLine(hc hcStatus) string {
 	return cardBarStyle.Render("┃ ") + subtleStyle.Render("Herdr    ") +
-		renderStatusDot(hc.Found) + " " + statusStyle.Render("Herdr/"+hc.text(true))
+		renderStatusDot(hc.Found) + " " + statusStyle.Render("Herdr/"+hc.Text(true))
 }
 
 // welcomeLines is the startup hero block: responsive gradient ASCII
@@ -119,7 +119,7 @@ func welcomeLinesForWidth(sess session, sessReady bool, hc hcStatus, width int) 
 // the project name ellipsizes instead. Line 2: MCP · Herdr · path.
 func headerLines(sess session, sessReady bool, hc hcStatus, width int) []string {
 	proj := currentProject()
-	sessText := sess.label()
+	sessText := sess.Label()
 	if !sessReady {
 		sessText = tr("header.connecting")
 	}
@@ -133,7 +133,7 @@ func headerLines(sess session, sessReady bool, hc hcStatus, width int) []string 
 
 	// Line 2: semantic telemetry strip + shortened path.
 	mcpText := fileMCPStatusText(false)
-	hcText := hc.text(false)
+	hcText := hc.Text(false)
 	prefix := "  " + renderStatusDot(mcpOK) + " " + statusStyle.Render(mcpText) +
 		sep + renderStatusDot(hc.Found) + " " + statusStyle.Render(hcText) + sep
 	line2 := prefix + subtleStyle.Render(

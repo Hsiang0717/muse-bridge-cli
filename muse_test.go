@@ -22,7 +22,7 @@ func TestParseDelta(t *testing.T) {
 	}
 	for _, c := range cases {
 		d := parseDelta([]byte(c.line))
-		if d.kind != c.kind || d.text != c.text {
+		if d.Kind != c.kind || d.Text != c.text {
 			t.Fatalf("%s: got %+v want %s/%s", c.line, d, c.kind, c.text)
 		}
 	}

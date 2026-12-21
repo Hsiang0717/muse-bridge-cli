@@ -980,7 +980,7 @@ func (m *jobManager) getSender(projectRoot string) *gatewaySender {
 	m.senderMu.Lock()
 	defer m.senderMu.Unlock()
 	if m.sender == nil {
-		m.sender = &gatewaySender{agentsProject: projectRoot}
+		m.sender = &gatewaySender{AgentsProject: projectRoot}
 	}
 	return m.sender
 }
@@ -1033,11 +1033,11 @@ func (m *jobManager) defaultNotify(projectRoot, sessionTarget, text string) erro
 	default:
 		if id, title, ok := freshProjectSession(projectRoot); ok {
 			sessionID = id
-			s.registerSessionBinding(session{ID: id, Title: title, IsThread: true}, func(ns session) {
+			s.RegisterSessionBinding(session{ID: id, Title: title, IsThread: true}, func(ns session) {
 				setProjectSession(projectRoot, ns)
 			})
 		} else {
-			sess, err := s.resolveProjectSessionFor(projectRoot)
+			sess, err := s.ResolveProjectSessionFor(projectRoot)
 			if err != nil {
 				return err
 			}

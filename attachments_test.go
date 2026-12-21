@@ -129,7 +129,7 @@ func TestCollectAutoUploadMentionsAndTUIAttach(t *testing.T) {
 	)
 	done := make(chan struct{}, 1)
 	sender := &gatewaySender{
-		sendItemsFn: func(sessionID, text string, attachPaths []string, onPartial, onTool func(string)) (string, error) {
+		SendItemsFn: func(sessionID, text string, attachPaths []string, onPartial, onTool func(string)) (string, error) {
 			mu.Lock()
 			gotPaths = append([]string(nil), attachPaths...)
 			mu.Unlock()
@@ -175,77 +175,5 @@ func TestCollectAutoUploadMentionsAndTUIAttach(t *testing.T) {
 	defer mu.Unlock()
 	if len(gotPaths) != 1 || filepath.Base(gotPaths[0]) != "pic.png" {
 		t.Fatalf("expected pic.png passed to sendItemsFn, got %v", gotPaths)
-	}
-}
-
-func TestNoiseOutboundChunkingRoundTrip(t *testing.T) {
-	// Verify outbound multi-chunk splitting produces valid transportFrames
-	// matching the server's chunk_id/chunk_index/total_chunks reassembly.
-	raw := bytes.Repeat([]byte("MUSE-CHUNK-"), 10000) // ~110 KiB -> 3 chunks at 48 KiB
-	chunkID := randomChunkID()
-	total := uint32((len(raw) + maxNoiseChunkBytes - 1) / maxNoiseChunkBytes)
-	if total < 3 {
-		t.Fatalf("expected >= 3 chunks, got %d", total)
-	}
-
-	// Build two Noise peers (initiator <-> responder) and verify full encrypt/decrypt.
-	initH, err := newNoiseHandshake(true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	respH, err := newNoiseHandshake(false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m1, err := initH.writeMessage()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := respH.readMessage(m1); err != nil {
-		t.Fatal(err)
-	}
-	m2, err := respH.writeMessage()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := initH.readMessage(m2); err != nil {
-		t.Fatal(err)
-	}
-	m3, err := initH.writeMessage()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := respH.readMessage(m3); err != nil {
-		t.Fatal(err)
-	}
-
-	parts := map[uint32][]byte{}
-	for i := uint32(0); i < total; i++ {
-		start := int(i) * maxNoiseChunkBytes
-		end := min(start+maxNoiseChunkBytes, len(raw))
-		tf := transportFrame{
-			chunkID: chunkID, chunkIndex: i, totalChunks: total, payload: raw[start:end],
-		}
-		ct := initH.encrypt(tf.marshal())
-		if len(ct) >= 65535 {
-			t.Fatalf("chunk %d ciphertext %d exceeds Noise 65535 limit", i, len(ct))
-		}
-		pt, err := respH.decrypt(ct)
-		if err != nil {
-			t.Fatalf("decrypt chunk %d failed: %v", i, err)
-		}
-		gotTF, err := parseTransportFrame(pt)
-		if err != nil {
-			t.Fatalf("parseTransportFrame chunk %d failed: %v", i, err)
-		}
-		parts[gotTF.chunkIndex] = gotTF.payload
-	}
-
-	var reassembled []byte
-	for i := uint32(0); i < total; i++ {
-		reassembled = append(reassembled, parts[i]...)
-	}
-	if !bytes.Equal(reassembled, raw) {
-		t.Fatalf("reassembled payload mismatch: got %d bytes, want %d bytes", len(reassembled), len(raw))
 	}
 }

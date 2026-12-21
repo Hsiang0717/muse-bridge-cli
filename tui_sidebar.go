@@ -63,7 +63,7 @@ func (m tuiModel) renderSidebar(height int) string {
 	addHead(tr("sidebar.workspace"))
 	addRow(accentStyle.Render(projectDisplayName(proj)))
 	addRow(subtleStyle.Render(shortenPath(proj, inner)))
-	sessText := m.sess.label()
+	sessText := m.sess.Label()
 	if !m.sessReady {
 		sessText = tr("header.connecting")
 	}
@@ -79,7 +79,7 @@ func (m tuiModel) renderSidebar(height int) string {
 	// 2. CONNECTION
 	addHead(tr("sidebar.connection"))
 	addRow(renderStatusDot(mcpOK) + " " + statusStyle.Render(fileMCPStatusText(false)))
-	addRow(renderStatusDot(m.hc.Found) + " " + statusStyle.Render("Herdr/"+m.hc.text(false)))
+	addRow(renderStatusDot(m.hc.Found) + " " + statusStyle.Render("Herdr/"+m.hc.Text(false)))
 	if agents := activeAgentsSummary(m.hc.Agents, os.Getenv("HC_TERMINAL_ID")); agents != "" {
 		addRow(subtleStyle.Render(tr("sidebar.collab")) + statusStyle.Render(agents))
 	}

@@ -428,7 +428,7 @@ func TestFreshProjectSessionAndFireAndForget(t *testing.T) {
 
 	var gotSession, gotText string
 	s := &gatewaySender{
-		sendFn: func(sessionID, text string, onPartial, onTool func(string)) (string, error) {
+		SendFn: func(sessionID, text string, onPartial, onTool func(string)) (string, error) {
 			gotSession = sessionID
 			gotText = text
 			return "", nil

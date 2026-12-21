@@ -168,8 +168,8 @@ func cmdTerminal(args []string) int {
 	if _, err := ensureFileMCPDaemonNoSync(projPath); err != nil {
 		fmt.Fprintln(os.Stderr, tr("file MCP daemon 未啟動:"), err)
 	}
-	s := &gatewaySender{agentsProject: projPath}
-	if err := s.ensure(); err != nil {
+	s := &gatewaySender{AgentsProject: projPath}
+	if err := s.Ensure(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 1
 	}
@@ -184,9 +184,9 @@ func cmdTerminal(args []string) int {
 	if sessionArg != "" {
 		sess, err = s.ResolveSession(sessionArg, true)
 	} else if projectArg != "" {
-		sess, err = s.resolveProjectSessionFor(projPath)
+		sess, err = s.ResolveProjectSessionFor(projPath)
 	} else {
-		sess, err = s.resolveTerminalSession()
+		sess, err = s.ResolveTerminalSession()
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, tr("session 解析失敗，改用主對話:"), err)
@@ -196,12 +196,12 @@ func cmdTerminal(args []string) int {
 	// recreate it; the default project session is already registered
 	// (with persistence) by resolveTerminalSession / resolveProjectSessionFor.
 	if sessionArg != "" {
-		s.registerSessionBinding(sess, nil)
+		s.RegisterSessionBinding(sess, nil)
 	}
 	if projectArg != "" {
 		fmt.Fprintln(os.Stderr, "project:", projPath)
 	}
-	fmt.Fprintln(os.Stderr, "session:", sess.label())
+	fmt.Fprintln(os.Stderr, "session:", sess.Label())
 	runTerminal(os.Stdin, os.Stdout, sessionTerminalSender{s: s, sessionID: sess.ID})
 	return 0
 }

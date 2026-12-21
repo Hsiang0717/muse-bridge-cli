@@ -148,8 +148,8 @@ func TestParseHCList(t *testing.T) {
 	if err != nil || !st.Found || st.Address != "t8j" || st.State != "live" {
 		t.Fatalf("parse failed: %+v %v", st, err)
 	}
-	if !strings.Contains(st.text(false), "muse@t8j") {
-		t.Fatalf("text missing address: %s", st.text(false))
+	if !strings.Contains(st.Text(false), "muse@t8j") {
+		t.Fatalf("text missing address: %s", st.Text(false))
 	}
 	st, err = parseHCList([]byte(`{"terminals":[{"address":"t1","agent":"codex","state":"live"}]}`))
 	if err != nil || st.Found || !st.Available {
@@ -159,7 +159,7 @@ func TestParseHCList(t *testing.T) {
 		t.Fatal("bad json accepted")
 	}
 	// Status text covers missing hc.
-	if s := (hcStatus{Checked: true}).text(true); !strings.Contains(s, "未安裝") {
+	if s := (hcStatus{Checked: true}).Text(true); !strings.Contains(s, "未安裝") {
 		t.Fatalf("missing hc text: %s", s)
 	}
 }

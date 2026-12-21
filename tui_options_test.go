@@ -19,7 +19,7 @@ func optionSyncMsg(seq int64, id string, options ...string) syncMessage {
 }
 
 func captureSender(sent chan string) *gatewaySender {
-	return &gatewaySender{sendFn: func(sessionID, text string, _, _ func(string)) (string, error) {
+	return &gatewaySender{SendFn: func(sessionID, text string, _, _ func(string)) (string, error) {
 		sent <- text
 		return "好", nil
 	}}

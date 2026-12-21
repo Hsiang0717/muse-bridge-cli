@@ -43,9 +43,9 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 		projects, current := listProjects()
 		m.openPanel(tr("/status 狀態"), []string{
 			fmt.Sprintf(tr("專案: %s（%s，共 %d 個）"), projectDisplayName(current), current, len(projects)),
-			"Session: " + m.sess.label(),
+			"Session: " + m.sess.Label(),
 			fileMCPStatusText(true),
-			"Herdr/" + m.hc.text(true),
+			"Herdr/" + m.hc.Text(true),
 			fmt.Sprintf(tr("待核准: %d · 其他 agent: hc send muse \"...\""), len(m.pending)),
 		}, nil, 0)
 	case "/attach":
@@ -88,7 +88,7 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 		m.slashSearch(parts)
 	case "/export":
 		arg := strings.TrimSpace(strings.TrimPrefix(text, "/export"))
-		path, err := exportTranscript(m.lines, currentProject(), m.sess.label(), arg)
+		path, err := exportTranscript(m.lines, currentProject(), m.sess.Label(), arg)
 		if err != nil {
 			m.setNotice(tr("匯出失敗: ") + err.Error())
 		} else {
@@ -361,7 +361,7 @@ func (m *tuiModel) sessionSlash(parts []string) tea.Cmd {
 			if err != nil {
 				return sessionMsg{action: "switch", err: err}
 			}
-			sender.registerSessionBinding(sess, nil)
+			sender.RegisterSessionBinding(sess, nil)
 			return sessionMsg{action: "switch", current: sess}
 		}
 	}

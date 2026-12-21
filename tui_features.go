@@ -62,7 +62,7 @@ func transcriptText(lines []string, project, sessionLabel string) string {
 		// even if an older render left them in the lines; keep
 		// the one-line indicators instead.
 		clean, info := sanitizeDisplay(stripANSI(l), nil)
-		agentsFiles := info.agentsFiles
+		agentsFiles := info.AgentsFiles
 		if agentsFiles > 0 && !strings.Contains(clean, "[AGENTS.md 已載入:") {
 			indicator := agentsLoadedIndicator(agentsFiles)
 			if clean == "" {
@@ -176,13 +176,6 @@ func bellCmd() tea.Cmd {
 		fmt.Fprint(os.Stdout, "\a")
 		return nil
 	}
-}
-
-func firstLine(text string) string {
-	if i := strings.Index(text, "\n"); i >= 0 {
-		return text[:i] + " …"
-	}
-	return text
 }
 
 // queueNotice renders the queued-messages hint for the footer.
