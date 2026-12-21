@@ -90,6 +90,14 @@ func TestSyncSourceLabel(t *testing.T) {
 	if len(msgs) != 1 || msgs[0].Source != "web" {
 		t.Fatalf("source: %+v", msgs)
 	}
+	// Live gateway shape: metadata.client_app_id="hatch-web" even when source="runtime".
+	w := histEvent(3, "message.user", "from web", "")
+	w["source"] = "runtime"
+	w["payload"].(map[string]any)["metadata"] = map[string]any{"client_app_id": "hatch-web"}
+	msgs = syncMessages([]map[string]any{w})
+	if len(msgs) != 1 || msgs[0].Source != "hatch-web" {
+		t.Fatalf("client_app_id source: %+v", msgs)
+	}
 	// Proactive push: self-referential reply_to.
 	p := histEvent(2, "message.assistant", "背景通知", "")
 	p["reply_to_message_id"] = "m2"

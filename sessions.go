@@ -225,6 +225,19 @@ func eventMessageID(e map[string]any) string {
 
 func eventSource(e map[string]any) string {
 	p := eventPayload(e)
+	// Prefer metadata.client_app_id (verified live gateway field,
+	// e.g. "hatch-web") so an internal source like "runtime" never
+	// shadows the real client origin.
+	for _, src := range []map[string]any{p, e} {
+		if md, ok := src["metadata"].(map[string]any); ok {
+			if v := strField(md, "client_app_id"); v != "" {
+				return v
+			}
+		}
+		if v := strField(src, "client_app_id"); v != "" {
+			return v
+		}
+	}
 	for _, src := range []map[string]any{p, e} {
 		for _, k := range []string{"source", "origin", "channel", "device", "surface", "client"} {
 			if v := strField(src, k); v != "" {

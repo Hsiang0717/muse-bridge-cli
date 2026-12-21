@@ -368,6 +368,26 @@ func renderProactiveHeader() string {
 	return borderWarnStyle.Render("▎") + " " + warnStyle.Render("⚡ "+tr("role.proactive"))
 }
 
+func renderSystemEventHeader(label, status string) string {
+	head := "⚙ " + tr("role.system")
+	if clean := strings.TrimSpace(sanitizeDisplayText(label)); clean != "" {
+		head += " · " + clean
+	}
+	icon := jobStatusIcon(status)
+	var iconRendered string
+	switch status {
+	case "done":
+		iconRendered = successStyle.Render(icon)
+	case "failed", "interrupted", "killed", "timeout":
+		iconRendered = errorStyle.Render(icon)
+	case "stalled":
+		iconRendered = warnStyle.Render("⚠")
+	default:
+		iconRendered = subtleStyle.Render(icon)
+	}
+	return toolGutterStyle.Render("▎") + " " + toolStyle.Render(head) + " " + iconRendered
+}
+
 func renderMuseHeader(streaming bool) string {
 	if streaming {
 		return museBarStyle.Render("▎") + " " + museStyle.Render("✦ "+tr("role.muse")) + " " + pillAccentStyle.Render(tr("role.streaming"))

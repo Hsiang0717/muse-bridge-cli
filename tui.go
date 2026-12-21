@@ -452,23 +452,28 @@ func (m *tuiModel) renderSync(msgs []syncMessage) int {
 		srcLabel := displaySourceLabel(msg.Source)
 		var headerLine string
 		if msg.Role == "user" {
-			viaHC := info.viaHC
-			hcFrom := info.hcFrom
-			if !viaHC || hcFrom == "" {
-				if from, ok := hcSentSender(text); ok {
-					viaHC = true
-					if hcFrom == "" {
-						hcFrom = from
+			if ev, ok := parseMuseJobEvent(text); ok {
+				headerLine = renderSystemEventHeader(ev.displayLabel(), ev.Status)
+				text = formatJobEventSummary(ev)
+			} else {
+				viaHC := info.viaHC
+				hcFrom := info.hcFrom
+				if !viaHC || hcFrom == "" {
+					if from, ok := hcSentSender(text); ok {
+						viaHC = true
+						if hcFrom == "" {
+							hcFrom = from
+						}
 					}
 				}
-			}
-			switch {
-			case viaHC:
-				headerLine = renderAgentHeader(hcFrom)
-			case srcLabel != "":
-				headerLine = renderUserHeader(" · " + srcLabel)
-			default:
-				headerLine = renderUserHeader("")
+				switch {
+				case viaHC:
+					headerLine = renderAgentHeader(hcFrom)
+				case srcLabel != "":
+					headerLine = renderUserHeader(" · " + srcLabel)
+				default:
+					headerLine = renderUserHeader("")
+				}
 			}
 			if info.agentsFiles > 0 {
 				// One-line stand-in; never render the block itself.

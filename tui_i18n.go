@@ -119,6 +119,7 @@ var tuiLocales = map[string]tuiLocale{
 			"role.streaming":  "回覆中",
 			"role.agent":      "Agent",
 			"role.proactive":  "背景通知",
+			"role.system":     "系統事件",
 			"role.source.web": "Web",
 			"role.source.app": "App",
 
@@ -220,6 +221,7 @@ var tuiLocales = map[string]tuiLocale{
 			"role.streaming":  "streaming",
 			"role.agent":      "Agent",
 			"role.proactive":  "Notification",
+			"role.system":     "System Event",
 			"role.source.web": "Web",
 			"role.source.app": "App",
 

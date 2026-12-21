@@ -28,10 +28,10 @@ clusters:
       - node: tui_dedupe.go#L20-34
         symbol: normalizeForDedupe
         effect: Runs sanitizeDisplayText before hashing/matching so hc_sent fingerprints and own-send echoes stay aligned with gateway display_text.
-      - node: tui.go#L398-524
+      - node: tui.go#L398-529
         symbol: renderSync
         effect: Combines sanitizeDisplay metadata with hcSentSender(text) to render agent/hc headers and one-line AGENTS.md indicators.
-      - node: tui.go#L668-689
+      - node: tui.go#L673-694
         symbol: refresh
         effect: Enforces sanitizeDisplayText as last-line defense over the full composed viewport buffer before wrapping into m.contentLines.
     rules:
@@ -53,7 +53,7 @@ clusters:
       - node: tui.go#L175-183
         symbol: chatLeftOffset
         effect: Computes centered reading-column horizontal margin on wide terminals, shared by rendering and mouse selection column mapping.
-      - node: tui.go#L668-689
+      - node: tui.go#L673-694
         symbol: refresh
         effect: Wraps sanitized conversation lines to m.view.Width and stores m.contentLines so viewport YOffset and selection extraction share one wrapped coordinate space.
       - node: tui_view.go#L3-59
@@ -133,10 +133,10 @@ clusters:
       - node: tui_events.go#L93-105
         symbol: shouldReconcile
         effect: Drives state-aware safety-net history pulls (exponential error backoff, 3s active/warm, 60s idle, plus one-shot syncFollowUpDelay) instead of fixed polling.
-      - node: tui.go#L791-803
+      - node: tui.go#L796-808
         symbol: handleEventWakeMsg
         effect: Routes approvals.* directly, applies statusOnly updates without history fetch, coalesces busy/in-flight wakes via syncPending, and triggers syncCmd.
-      - node: tui.go#L793-803
+      - node: tui.go#L798-808
         symbol: handleSyncMsg
         effect: Renders synced messages, schedules one-shot syncFollowUpDelay when an event beat history commit, and drains queued syncPending.
       - node: tui_dedupe.go#L61-81

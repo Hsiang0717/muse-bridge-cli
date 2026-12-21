@@ -93,9 +93,108 @@ func jobStatusIcon(status string) string {
 		return "✓"
 	case "failed", "interrupted", "killed", "timeout":
 		return "✗"
+	case "stalled":
+		return "⚠"
 	default:
 		return "·"
 	}
+}
+
+// parsedJobEvent holds fields extracted from a [MUSE-JOB-EVENT]
+// system wake-up message produced by mcp_jobs.go.
+type parsedJobEvent struct {
+	JobID    string
+	Status   string
+	Exit     string
+	Duration string
+	Project  string
+	Label    string
+	Tail     string
+}
+
+const jobEventTailMaxRunes = 80
+
+// parseMuseJobEvent detects and parses a [MUSE-JOB-EVENT] line,
+// tolerating an optional leading AGENTS.md indicator line.
+func parseMuseJobEvent(text string) (parsedJobEvent, bool) {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	evLine := ""
+	for i, raw := range lines {
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			continue
+		}
+		if strings.HasPrefix(t, "[MUSE-JOB-EVENT]") {
+			evLine = t
+			break
+		}
+		// Allow an optional leading AGENTS.md indicator line.
+		if i == 0 && strings.HasPrefix(t, "[AGENTS.md ") {
+			continue
+		}
+		return parsedJobEvent{}, false
+	}
+	if evLine == "" {
+		return parsedJobEvent{}, false
+	}
+	head, tail, _ := strings.Cut(evLine, " | tail: ")
+	head = strings.TrimSpace(strings.TrimPrefix(head, "[MUSE-JOB-EVENT]"))
+	var ev parsedJobEvent
+	for _, tok := range strings.Fields(head) {
+		k, v, ok := strings.Cut(tok, "=")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "job":
+			ev.JobID = v
+		case "status":
+			ev.Status = v
+		case "exit":
+			ev.Exit = v
+		case "duration":
+			ev.Duration = v
+		case "project":
+			ev.Project = v
+		case "label":
+			ev.Label = v
+		}
+	}
+	ev.Tail = strings.TrimSpace(tail)
+	return ev, true
+}
+
+func (e parsedJobEvent) displayLabel() string {
+	if e.Label != "" {
+		return e.Label
+	}
+	return e.JobID
+}
+
+// formatJobEventSummary renders one compact summary line for a
+// parsed [MUSE-JOB-EVENT]: job, exit, duration, and truncated tail.
+func formatJobEventSummary(e parsedJobEvent) string {
+	var parts []string
+	if e.JobID != "" {
+		parts = append(parts, "job="+e.JobID)
+	}
+	if e.Exit != "" && e.Exit != "-" {
+		parts = append(parts, "exit "+e.Exit)
+	}
+	if e.Duration != "" {
+		parts = append(parts, e.Duration)
+	}
+	if e.Tail != "" {
+		t := e.Tail
+		if r := []rune(t); len(r) > jobEventTailMaxRunes {
+			t = string(r[:jobEventTailMaxRunes]) + "…"
+		}
+		parts = append(parts, t)
+	}
+	if len(parts) == 0 {
+		return e.Status
+	}
+	return strings.Join(parts, " · ")
 }
 
 func (j tuiJob) panelLabel(now time.Time) string {

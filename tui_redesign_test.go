@@ -161,6 +161,59 @@ func TestActiveAgentsSummaryAndDisplaySourceLabel(t *testing.T) {
 	if l := displaySourceLabel("ios"); l != "App" {
 		t.Errorf("displaySourceLabel(ios) = %q", l)
 	}
+	for _, tc := range []struct{ in, want string }{
+		{"hatch-web", "Web"},
+		{"hatch-web-app", "Web"},
+		{"hatch-ios", "App"},
+		{"muse-android-beta", "App"},
+		{"hatch-app", "App"},
+	} {
+		if got := displaySourceLabel(tc.in); got != tc.want {
+			t.Errorf("displaySourceLabel(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestJobEventSystemTurnRole(t *testing.T) {
+	t.Cleanup(func() { applyLang("zh-TW") })
+
+	longTail := strings.Repeat("x", 120)
+	doneRaw := "[MUSE-JOB-EVENT] job=job-42 status=done exit=0 duration=18.2s project=muse label=verify_full log=/tmp/job-42.log | tail: " + longTail
+	failRaw := "[AGENTS.md 已載入: 1 檔]\n[MUSE-JOB-EVENT] job=job-99 status=failed exit=1 duration=3.5s project=muse label=go_build log=/tmp/job-99.log | tail: compile error"
+
+	m := &tuiModel{tuiSyncState: tuiSyncState{seen: map[string]bool{}}}
+	m.renderSync([]syncMessage{
+		{Seq: 1, ID: "j1", Role: "user", Source: "hatch-web", Text: "web hello"},
+		{Seq: 2, ID: "j2", Role: "user", Text: doneRaw},
+		{Seq: 3, ID: "j3", Role: "user", Text: failRaw},
+	})
+	joined := stripANSI(strings.Join(m.lines, "\n"))
+	if !strings.Contains(joined, "● You · Web") {
+		t.Fatalf("hatch-web should render as You · Web:\n%s", joined)
+	}
+	if !strings.Contains(joined, "⚙ 系統事件 · verify_full ✓") {
+		t.Fatalf("done job event header missing:\n%s", joined)
+	}
+	if !strings.Contains(joined, "job=job-42 · exit 0 · 18.2s · ") || !strings.Contains(joined, "…") {
+		t.Fatalf("done job event summary/truncation wrong:\n%s", joined)
+	}
+	if !strings.Contains(joined, "⚙ 系統事件 · go_build ✗") {
+		t.Fatalf("failed job event (with AGENTS.md prefix) header missing:\n%s", joined)
+	}
+	if strings.Contains(joined, "[MUSE-JOB-EVENT]") {
+		t.Fatalf("raw [MUSE-JOB-EVENT] prefix should not appear:\n%s", joined)
+	}
+	// Only the genuine web user message should render as You.
+	if strings.Count(joined, "● You") != 1 {
+		t.Fatalf("job events must not render as You:\n%s", joined)
+	}
+
+	// English locale check.
+	applyLang("en")
+	enHead := stripANSI(renderSystemEventHeader("verify_full", "done"))
+	if !strings.Contains(enHead, "⚙ System Event · verify_full ✓") {
+		t.Fatalf("en system event header = %q", enHead)
+	}
 }
 
 func TestTurnRolesAndI18nSwitching(t *testing.T) {
