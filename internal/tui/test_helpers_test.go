@@ -1,15 +1,21 @@
 package tui
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"muse/internal/config"
-
 	"muse/internal/mcp"
 	"muse/internal/session"
 )
+
+func TestMain(m *testing.M) {
+	mcp.WireConfigHooks()
+	WireSessionHooks()
+	os.Exit(m.Run())
+}
 
 // withTempConfig isolates both the in-memory config cache and the on-disk
 // config file path in a per-test temporary directory, restoring all globals

@@ -59,7 +59,10 @@ var progCell atomic.Pointer[tea.Program]
 // after the Bubble Tea program exits cleanly.
 var ErrRestartRequested = errors.New("restart requested")
 
-func init() {
+// WireSessionHooks binds the session package's optional image-line renderer
+// to the TUI half-block preview helper. Call explicitly from cmd/muse/main.go
+// or TestMain so importing internal/tui has no cross-package init side effects.
+func WireSessionHooks() {
 	session.OnPrepareImageLines = prepareImageLines
 }
 
@@ -1238,6 +1241,9 @@ func cancelChatCmd(s *session.GatewaySender, sessionID string) tea.Cmd {
 // Run launches the interactive Bubble Tea TUI using the provided sender.
 // Returns ErrRestartRequested if the user invoked /restart.
 func Run(sender *session.GatewaySender) error {
+	if session.OnPrepareImageLines == nil {
+		WireSessionHooks()
+	}
 	model := initialTUIModel(sender)
 	p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	// The model is copied by Bubble Tea; hand it the program pointer

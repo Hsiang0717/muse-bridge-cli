@@ -42,12 +42,9 @@ import (
 )
 
 // buildVersion is stamped at build time:
-// go build -ldflags "-X main.buildVersion=<git-short-hash>"
+// go build -ldflags "-X main.buildVersion=<semver|git-short-hash>"
+// Unstamped dev builds keep "dev" so update-banner comparisons stay quiet.
 var buildVersion = "dev"
-
-func init() {
-	config.BuildVersion = buildVersion
-}
 
 // ensureLogin validates saved cookies; on failure opens the browser
 // login flow (dedicated profile, auto-save). Returns true if logged in.
@@ -342,6 +339,12 @@ func resolveProbeSession(sessionArg string) (*protocol.Gateway, string, string, 
 }
 
 func main() {
+	// Explicit composition root: sync build version and wire cross-package
+	// callbacks without hidden init() side effects.
+	config.BuildVersion = buildVersion
+	mcp.WireConfigHooks()
+	tui.WireSessionHooks()
+
 	args := os.Args[1:]
 	if len(args) == 0 {
 		os.Exit(cmdWizard(""))

@@ -27,12 +27,9 @@ import (
 	"muse/internal/i18n"
 )
 
-func init() {
-	WireConfigHooks()
-}
-
 // WireConfigHooks binds the config package's project/root/token callbacks to
-// the file MCP server state. Called automatically by init().
+// the file MCP server state. Call explicitly from the application entrypoint
+// (cmd/muse/main.go) or TestMain so importing internal/mcp has no side effects.
 func WireConfigHooks() {
 	cfg.OnProjectChanged = SyncServeRoot
 	cfg.ServeRootFunc = GetServeRoot

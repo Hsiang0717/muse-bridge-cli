@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -8,6 +9,11 @@ import (
 	cfg "muse/internal/config"
 	sess "muse/internal/session"
 )
+
+func TestMain(m *testing.M) {
+	WireConfigHooks()
+	os.Exit(m.Run())
+}
 
 func withTempConfig(t *testing.T, dir string) {
 	t.Helper()
