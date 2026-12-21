@@ -23,7 +23,7 @@ const (
 	mcpDefaultURL   = "http://127.0.0.1:8765"
 )
 
-var errLegacyPortBusy = errors.New("port 8765 仍由舊版程序占用，請在 TUI 執行 /restart 釋放")
+var errLegacyPortBusy = errors.New("legacy port busy")
 
 type daemonStatus struct {
 	OK      bool   `json:"ok"`
@@ -175,7 +175,7 @@ func ensureFileMCPDaemonWith(rootDir, baseURL, exePath string, spawn daemonSpawn
 	}
 	if err := spawn(exePath, abs); err != nil {
 		setFileMCPState(fileMCPState{Attempted: true, Root: abs, Err: err.Error()})
-		return info, fmt.Errorf("啟動 file MCP daemon 失敗: %w", err)
+		return info, fmt.Errorf(tr("啟動 file MCP daemon 失敗: %w"), err)
 	}
 
 	deadline := time.Now().Add(timeout)
@@ -190,7 +190,7 @@ func ensureFileMCPDaemonWith(rootDir, baseURL, exePath string, spawn daemonSpawn
 			return info, nil
 		}
 		if time.Now().After(deadline) {
-			err := fmt.Errorf("file MCP daemon 已啟動但 %s 內未就緒", timeout)
+			err := fmt.Errorf(tr("file MCP daemon 已啟動但 %s 內未就緒"), timeout)
 			setFileMCPState(fileMCPState{Attempted: true, Root: abs, Err: err.Error()})
 			return info, err
 		}
@@ -229,7 +229,7 @@ func restartFileMCPDaemonWith(baseURL, token, exePath string, run hcRunner, spaw
 	// process (e.g. pre-decoupling TUI) owns :8765.
 	if probeFileMCPDetail(baseURL, token).Reachable {
 		auditUpdate("restart-mcp skipped: port 8765 still held by legacy process")
-		return errLegacyPortBusy
+		return fmt.Errorf("%w: %s", errLegacyPortBusy, tr("port 8765 仍由舊版程序占用，請在 TUI 執行 /restart 釋放"))
 	}
 
 	if spawn == nil {
@@ -237,7 +237,7 @@ func restartFileMCPDaemonWith(baseURL, token, exePath string, run hcRunner, spaw
 	}
 	if err := spawn(exePath, currentProject()); err != nil {
 		auditUpdate(fmt.Sprintf("restart-mcp start failed: %v", err))
-		return fmt.Errorf("啟動 file MCP daemon 失敗: %w", err)
+		return fmt.Errorf(tr("啟動 file MCP daemon 失敗: %w"), err)
 	}
 
 	deadline := time.Now().Add(timeout)
@@ -249,7 +249,7 @@ func restartFileMCPDaemonWith(baseURL, token, exePath string, run hcRunner, spaw
 		}
 		if time.Now().After(deadline) {
 			auditUpdate("restart-mcp timeout waiting /admin/status")
-			return fmt.Errorf("file MCP daemon 已啟動但 %s 內未就緒", timeout)
+			return fmt.Errorf(tr("file MCP daemon 已啟動但 %s 內未就緒"), timeout)
 		}
 		time.Sleep(150 * time.Millisecond)
 	}

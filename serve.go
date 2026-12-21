@@ -76,35 +76,35 @@ func fileMCPStatusText(detailed bool) string {
 	switch {
 	case st.Running && st.URL != "":
 		if detailed {
-			return "file MCP: 執行中 127.0.0.1:8765" + suffix + " · " + st.URL + " · 根目錄 " + st.Root
+			return tr("file MCP: 執行中 127.0.0.1:8765") + suffix + " · " + st.URL + tr(" · 根目錄 ") + st.Root
 		}
-		return "file MCP: 執行中 :8765" + suffix
+		return tr("file MCP: 執行中 :8765") + suffix
 	case st.Running:
 		if detailed {
 			if st.Daemon {
-				return "file MCP: 執行中 127.0.0.1:8765（daemon）· 根目錄 " + st.Root
+				return tr("file MCP: 執行中 127.0.0.1:8765（daemon）· 根目錄 ") + st.Root
 			}
-			return "file MCP: 執行中 127.0.0.1:8765（Tailscale Serve 未啟動）· 根目錄 " + st.Root
+			return tr("file MCP: 執行中 127.0.0.1:8765（Tailscale Serve 未啟動）· 根目錄 ") + st.Root
 		}
 		if st.Daemon {
-			return "file MCP: 執行中 :8765（daemon）"
+			return tr("file MCP: 執行中 :8765（daemon）")
 		}
-		return "file MCP: 執行中 :8765（無 Serve）"
+		return tr("file MCP: 執行中 :8765（無 Serve）")
 	case st.Attempted && strings.Contains(st.Err, "another muse"):
 		if detailed {
-			return "file MCP: port 8765 已被占用（可能另一個 muse 執行中）· 根目錄 " + st.Root
+			return tr("file MCP: port 8765 已被占用（可能另一個 muse 執行中）· 根目錄 ") + st.Root
 		}
-		return "file MCP: :8765 已被占用"
+		return tr("file MCP: :8765 已被占用")
 	case st.Attempted:
 		if detailed {
-			return "file MCP: 未啟動（" + st.Err + "）"
+			return tr("file MCP: 未啟動（") + st.Err + "）"
 		}
-		return "file MCP: 未啟動"
+		return tr("file MCP: 未啟動")
 	default:
 		if detailed {
-			return "file MCP: 尚未啟動（雙擊 muse 或執行 muse serve）· 根目錄 " + st.Root
+			return tr("file MCP: 尚未啟動（雙擊 muse 或執行 muse serve）· 根目錄 ") + st.Root
 		}
-		return "file MCP: 尚未啟動"
+		return tr("file MCP: 尚未啟動")
 	}
 }
 

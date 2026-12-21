@@ -30,16 +30,16 @@ var placeholderHints = []string{
 func placeholderFor(busy bool, pendingApprovals int, sessReady bool, tick int) string {
 	switch {
 	case pendingApprovals > 0:
-		return "有核准請求待處理，按 F2 開啟"
+		return tr("有核准請求待處理，按 F2 開啟")
 	case busy:
-		return "Muse 回覆中…（Esc 中斷）"
+		return tr("Muse 回覆中…（Esc 中斷）")
 	case !sessReady:
-		return "連接 session 中…"
+		return tr("連接 session 中…")
 	default:
 		if tick < 0 {
 			tick = 0
 		}
-		return placeholderHints[(tick/3)%len(placeholderHints)]
+		return tr(placeholderHints[(tick/3)%len(placeholderHints)])
 	}
 }
 
@@ -47,7 +47,7 @@ func placeholderFor(busy bool, pendingApprovals int, sessReady bool, tick int) s
 
 func projectDisplayName(path string) string {
 	if path == "" {
-		return "(未設定)"
+		return tr("(未設定)")
 	}
 	return filepath.Base(path)
 }
@@ -59,6 +59,9 @@ func displaySourceLabel(source string) string {
 	clean := strings.TrimSpace(sanitizeDisplayText(source))
 	if clean == "" {
 		return ""
+	}
+	if clean == "背景" {
+		return tr("背景")
 	}
 	lower := strings.ToLower(clean)
 	switch lower {
@@ -258,47 +261,47 @@ func shortcutRow(key, desc string) string {
 // shortcutLines is the ? overlay content.
 func shortcutLines() []string {
 	return []string{
-		brandBadgeStyle.Render("✦ 快捷鍵指南") + subtleStyle.Render("  ↑↓/PgUp/PgDn 捲動 · Esc 或 ? 關閉"),
+		brandBadgeStyle.Render(tr("✦ 快捷鍵指南")) + subtleStyle.Render(tr("  ↑↓/PgUp/PgDn 捲動 · Esc 或 ? 關閉")),
 		"",
-		sectionHeadStyle.Render("▸ 輸入與編輯"),
-		shortcutRow("Enter", "送出訊息 / 補完選取項（回覆中送出 = 排入佇列）"),
-		shortcutRow("Ctrl+J", "多行輸入換行（Alt+Enter 亦可；Enter 送出整段）"),
-		shortcutRow("Ctrl+R", "搜尋輸入歷史（打字篩選，↑↓/Ctrl+R 找，PgUp/PgDn 跳，Enter 選取）"),
-		shortcutRow("Ctrl+G", "用外部編輯器（$EDITOR）編輯草稿"),
-		shortcutRow("!", "本機指令模式：提示符號變 !，Enter 在專案目錄執行（Esc 或刪掉 ! 離開）"),
+		sectionHeadStyle.Render(tr("▸ 輸入與編輯")),
+		shortcutRow("Enter", tr("送出訊息 / 補完選取項（回覆中送出 = 排入佇列）")),
+		shortcutRow("Ctrl+J", tr("多行輸入換行（Alt+Enter 亦可；Enter 送出整段）")),
+		shortcutRow("Ctrl+R", tr("搜尋輸入歷史（打字篩選，↑↓/Ctrl+R 找，PgUp/PgDn 跳，Enter 選取）")),
+		shortcutRow("Ctrl+G", tr("用外部編輯器（$EDITOR）編輯草稿")),
+		shortcutRow("!", tr("本機指令模式：提示符號變 !，Enter 在專案目錄執行（Esc 或刪掉 ! 離開）")),
 		"",
-		sectionHeadStyle.Render("▸ 選單與工作區"),
-		shortcutRow("/", "指令選單（↑↓ 選擇，→ 進子選單，Tab 填入，Enter 確認，Esc 返回/關閉）"),
-		shortcutRow("Ctrl+P", "指令面板"),
-		shortcutRow("Ctrl+B", "開關右側即時狀態欄（寬螢幕 >= 116 欄；或輸入 /sidebar）"),
-		shortcutRow("子選單", "/project /session /theme /skills /agents /bell /attach（打字篩選，←/Esc 回上層）"),
-		shortcutRow("@", "附加檔案選單（模糊搜尋專案檔案）"),
-		shortcutRow("?", "開關這個快捷鍵說明（輸入框空白時）"),
+		sectionHeadStyle.Render(tr("▸ 選單與工作區")),
+		shortcutRow("/", tr("指令選單（↑↓ 選擇，→ 進子選單，Tab 填入，Enter 確認，Esc 返回/關閉）")),
+		shortcutRow("Ctrl+P", tr("指令面板")),
+		shortcutRow("Ctrl+B", tr("開關右側即時狀態欄（寬螢幕 >= 116 欄；或輸入 /sidebar）")),
+		shortcutRow(tr("子選單"), tr("/project /session /theme /skills /agents /bell /attach（打字篩選，←/Esc 回上層）")),
+		shortcutRow("@", tr("附加檔案選單（模糊搜尋專案檔案）")),
+		shortcutRow("?", tr("開關這個快捷鍵說明（輸入框空白時）")),
 		"",
-		sectionHeadStyle.Render("▸ 捲動與選取"),
-		shortcutRow("↑ / ↓", "輸入歷史（選單開啟時改為選單導航）"),
-		shortcutRow("滑鼠滾輪", "捲動對話（Shift+滾輪更快；選單開啟時滾輪選取）"),
-		shortcutRow("PgUp / PgDn", "捲動對話"),
-		shortcutRow("Home / End", "回到頂部 / 回到底部（輸入框空白或有新訊息時）"),
-		shortcutRow("點卷軸", "跳到該位置；點輸入框聚焦；點 ↓ 新訊息回到底部"),
-		shortcutRow("滑鼠拖曳", "選取文字（反白顯示，放開自動複製；點一下清除）"),
-		shortcutRow("Ctrl+C", "複製選取文字（無選取時離開）"),
-		shortcutRow("Ctrl+Shift+C", "複製選取文字"),
-		shortcutRow("Shift+方向鍵", "擴大/縮小選取範圍"),
-		shortcutRow("Shift+拖曳", "終端機原生選取（仍可用）"),
+		sectionHeadStyle.Render(tr("▸ 捲動與選取")),
+		shortcutRow("↑ / ↓", tr("輸入歷史（選單開啟時改為選單導航）")),
+		shortcutRow(tr("滑鼠滾輪"), tr("捲動對話（Shift+滾輪更快；選單開啟時滾輪選取）")),
+		shortcutRow("PgUp / PgDn", tr("捲動對話")),
+		shortcutRow("Home / End", tr("回到頂部 / 回到底部（輸入框空白或有新訊息時）")),
+		shortcutRow(tr("點卷軸"), tr("跳到該位置；點輸入框聚焦；點 ↓ 新訊息回到底部")),
+		shortcutRow(tr("滑鼠拖曳"), tr("選取文字（反白顯示，放開自動複製；點一下清除）")),
+		shortcutRow("Ctrl+C", tr("複製選取文字（無選取時離開）")),
+		shortcutRow("Ctrl+Shift+C", tr("複製選取文字")),
+		shortcutRow(tr("Shift+方向鍵"), tr("擴大/縮小選取範圍")),
+		shortcutRow(tr("Shift+拖曳"), tr("終端機原生選取（仍可用）")),
 		"",
-		sectionHeadStyle.Render("▸ 核准與中斷"),
-		shortcutRow("Esc", "清除選取 · 關閉選單/說明 · 中斷回覆 · 清除輸入"),
-		shortcutRow("F2", "重開核准選單"),
-		shortcutRow("←/→/↑/↓/Tab", "核准選項移動，數字鍵直選（核准選單開啟時）"),
+		sectionHeadStyle.Render(tr("▸ 核准與中斷")),
+		shortcutRow("Esc", tr("清除選取 · 關閉選單/說明 · 中斷回覆 · 清除輸入")),
+		shortcutRow("F2", tr("重開核准選單")),
+		shortcutRow("←/→/↑/↓/Tab", tr("核准選項移動，數字鍵直選（核准選單開啟時）")),
 		"",
-		sectionHeadStyle.Render("▸ 常用指令與進階功能"),
-		statusStyle.Render("  指令: /help /project /session /status /attach /history /search /export /copy /theme /bell /agents /skills /skill /clear /restart /quit"),
-		statusStyle.Render("  主題: /theme " + strings.Join(tuiThemeOrder, " | ")),
-		statusStyle.Render("  自訂指令: <專案>/.muse/commands/<名稱>.md（$ARGUMENTS 代入參數）"),
-		statusStyle.Render("  Session = agent 實例: 專案預設與 hc 共用 · /session new <名稱> 開 sub-agent · /session default 回專案 agent"),
-		statusStyle.Render("  AGENTS.md: 專案 AGENTS.md/.agents/AGENTS.md/CLAUDE.md 常駐指令，/agents 查看、/agents reload 重新注入"),
-		statusStyle.Render("  Agent Skills: /skills 列出 · /skill <名稱> [參數] 或 /<skill名稱> 呼叫（.muse/skills/<名稱>/SKILL.md）"),
-		subtleStyle.Render("  按 Esc 或 ? 關閉"),
+		sectionHeadStyle.Render(tr("▸ 常用指令與進階功能")),
+		statusStyle.Render(tr("  指令: /help /project /session /status /attach /history /search /export /copy /theme /bell /agents /skills /skill /clear /restart /quit")),
+		statusStyle.Render(tr("  主題: /theme ") + strings.Join(tuiThemeOrder, " | ")),
+		statusStyle.Render(tr("  自訂指令: <專案>/.muse/commands/<名稱>.md（$ARGUMENTS 代入參數）")),
+		statusStyle.Render(tr("  Session = agent 實例: 專案預設與 hc 共用 · /session new <名稱> 開 sub-agent · /session default 回專案 agent")),
+		statusStyle.Render(tr("  AGENTS.md: 專案 AGENTS.md/.agents/AGENTS.md/CLAUDE.md 常駐指令，/agents 查看、/agents reload 重新注入")),
+		statusStyle.Render(tr("  Agent Skills: /skills 列出 · /skill <名稱> [參數] 或 /<skill名稱> 呼叫（.muse/skills/<名稱>/SKILL.md）")),
+		subtleStyle.Render(tr("  按 Esc 或 ? 關閉")),
 	}
 }

@@ -66,7 +66,7 @@ func attachmentLines(atts []historyAttachment) []string {
 			name = sanitizeDisplayText(a.Kind)
 		}
 		if name == "" {
-			name = "附件"
+			name = tr("附件")
 		}
 		var meta []string
 		if a.Mime != "" {
@@ -78,7 +78,7 @@ func attachmentLines(atts []historyAttachment) []string {
 		if a.Width > 0 && a.Height > 0 {
 			meta = append(meta, fmt.Sprintf("%dx%d", a.Width, a.Height))
 		}
-		line := "[附件] " + name
+		line := tr("[附件] ") + name
 		if len(meta) > 0 {
 			line += " (" + strings.Join(meta, ", ") + ")"
 		}
@@ -90,7 +90,7 @@ func attachmentLines(atts []historyAttachment) []string {
 			if r := []rune(t); len(r) > 200 {
 				t = string(r[:200]) + "…"
 			}
-			lines = append(lines, "  逐字稿："+t)
+			lines = append(lines, tr("  逐字稿：")+t)
 		}
 	}
 	return lines

@@ -65,8 +65,8 @@ func initialTUIModel(sender *gatewaySender) tuiModel {
 		tuiSyncState: tuiSyncState{
 			events:       &subscribeSource{},
 			scopedEvents: newScopedSubscribeSource(),
-			seen:       map[string]bool{},
-			renderedFP: map[string]bool{},
+			seen:         map[string]bool{},
+			renderedFP:   map[string]bool{},
 		},
 	}
 	m.lines = welcomeLines(m.sess, false, m.hc)
@@ -87,9 +87,9 @@ func initialTUIModel(sender *gatewaySender) tuiModel {
 			}
 		}
 		if st.Input != "" || len(st.MultiLines) > 0 {
-			m.setNotice("已重啟，草稿已還原")
+			m.setNotice(tr("已重啟，草稿已還原"))
 		} else {
-			m.setNotice("已重啟至最新版本")
+			m.setNotice(tr("已重啟至最新版本"))
 		}
 	}
 	return m
@@ -295,7 +295,7 @@ func (m *tuiModel) renderMarkdown(text string) string {
 func (m *tuiModel) updatePlaceholder() {
 	ph := placeholderFor(m.busy, len(m.pending), m.sessReady, m.placeholderTick)
 	if m.shellMode {
-		ph = "輸入本機指令，Enter 執行 · Esc 離開本機指令模式"
+		ph = tr("輸入本機指令，Enter 執行 · Esc 離開本機指令模式")
 	}
 	ph = strings.Split(ph, "\n")[0]
 	if m.width > 0 {
@@ -640,19 +640,19 @@ func (m *tuiModel) submitTextDisplay(display, text string) tea.Cmd {
 	}
 	for _, p := range m.pendingAttachments {
 		addAttach(p)
-		notes = append(notes, attachInfo(p)+"（上傳）")
+		notes = append(notes, attachInfo(p)+tr("（上傳）"))
 	}
 	m.pendingAttachments = nil
 	for _, p := range autoUploads {
 		addAttach(p)
 	}
 	for _, sp := range skippedSensitive {
-		notes = append(notes, "⚠ 跳過敏感檔案（不上傳）: "+sanitizeDisplayText(sp))
+		notes = append(notes, tr("⚠ 跳過敏感檔案（不上傳）: ")+sanitizeDisplayText(sp))
 	}
 
 	shownDisplay := display
 	if shownDisplay == "" && len(attachPaths) > 0 {
-		shownDisplay = "（送出附件）"
+		shownDisplay = tr("（送出附件）")
 	}
 
 	m.resetScrollToBottom()
@@ -802,9 +802,9 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case approvalDecidedMsg:
 		m.deciding = false
 		if msg.err != nil {
-			m.lines = append(m.lines, toolStyle.Render("核准送出失敗: "+msg.err.Error()))
+			m.lines = append(m.lines, toolStyle.Render(tr("核准送出失敗: ")+msg.err.Error()))
 		} else {
-			m.lines = append(m.lines, toolStyle.Render("已送出核准決定: "+msg.label))
+			m.lines = append(m.lines, toolStyle.Render(tr("已送出核准決定: ")+msg.label))
 		}
 		m.refresh()
 		return m, fetchApprovalsCmd(m.sender)
@@ -825,11 +825,11 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case cancelReplyMsg:
 		switch {
 		case msg.err != nil:
-			m.setNotice("已中斷本機顯示（雲端中斷請求失敗）")
+			m.setNotice(tr("已中斷本機顯示（雲端中斷請求失敗）"))
 		case msg.cancelled:
-			m.setNotice("已中斷雲端生成")
+			m.setNotice(tr("已中斷雲端生成"))
 		default:
-			m.setNotice("已中斷本機顯示（雲端無進行中回合）")
+			m.setNotice(tr("已中斷本機顯示（雲端無進行中回合）"))
 		}
 		m.refresh()
 		return m, nil
@@ -846,13 +846,13 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case editorMsg:
 		if msg.err != nil {
-			m.lines = append(m.lines, toolStyle.Render("編輯器失敗: "+msg.err.Error()))
+			m.lines = append(m.lines, toolStyle.Render(tr("編輯器失敗: ")+msg.err.Error()))
 		} else {
 			parts := strings.Split(msg.text, "\n")
 			m.multiLines = parts[:len(parts)-1]
 			m.input.SetValue(parts[len(parts)-1])
 			m.input.CursorEnd()
-			m.notice = "已從編輯器載入草稿"
+			m.notice = tr("已從編輯器載入草稿")
 			m.noticeTicks = 6
 		}
 		m.refresh()
@@ -933,7 +933,7 @@ func (m *tuiModel) handleAuditMsg(msg auditMsg) {
 		}
 		m.recordDiffEntry(d)
 		if m.diffExpanded {
-			m.lines = append(m.lines, toolStyle.Render("  ⚙ 修改檔案 "+sanitizeDisplayText(d.Path)))
+			m.lines = append(m.lines, toolStyle.Render(tr("  ⚙ 修改檔案 ")+sanitizeDisplayText(d.Path)))
 			m.lines = append(m.lines, formatDiffBodyLines(d)...)
 		} else {
 			m.lines = append(m.lines, formatDiffSummaryLine(d))
@@ -950,7 +950,7 @@ func (m *tuiModel) handleAuditMsg(msg auditMsg) {
 
 func (m *tuiModel) handleSessionMsg(msg sessionMsg) tea.Cmd {
 	if msg.err != nil && msg.action != "init" {
-		m.setNotice("session 操作失敗: " + msg.err.Error())
+		m.setNotice(tr("session 操作失敗: ") + msg.err.Error())
 		m.refresh()
 		return nil
 	}
@@ -958,9 +958,9 @@ func (m *tuiModel) handleSessionMsg(msg sessionMsg) tea.Cmd {
 	case "list":
 		m.knownSessions = msg.list
 		items := []panelItem{
-			{Label: "default", Desc: "回專案 agent（與 hc 共用）", Action: "/session default"},
-			{Label: "main", Desc: "主對話", Action: "/session main"},
-			{Label: "new …", Desc: "開 sub-agent 實例（接著打名稱）", Insert: "/session new "},
+			{Label: "default", Desc: tr("回專案 agent（與 hc 共用）"), Action: "/session default"},
+			{Label: "main", Desc: tr("主對話"), Action: "/session main"},
+			{Label: "new …", Desc: tr("開 sub-agent 實例（接著打名稱）"), Insert: "/session new "},
 		}
 		preselect := 0
 		for _, sess := range msg.list {
@@ -973,14 +973,14 @@ func (m *tuiModel) handleSessionMsg(msg sessionMsg) tea.Cmd {
 			}
 			desc := sess.ID
 			if cur {
-				desc += "（目前）"
+				desc += tr("（目前）")
 			}
 			items = append(items, panelItem{
 				Label: sess.label(), Desc: desc,
 				Action: "/session " + sess.ID, Current: cur,
 			})
 		}
-		m.openPanel("/session 切換 agent 實例", nil, items, preselect)
+		m.openPanel(tr("/session 切換 agent 實例"), nil, items, preselect)
 	case "init", "switch":
 		m.resetScrollToBottom()
 		if msg.err != nil {
@@ -991,7 +991,7 @@ func (m *tuiModel) handleSessionMsg(msg sessionMsg) tea.Cmd {
 				m.scopedEvents.setSession("")
 			}
 			m.lines = append(m.lines, toolStyle.Render(
-				"專案 session 連接失敗，暫用主對話: "+msg.err.Error()))
+				tr("專案 session 連接失敗，暫用主對話: ")+msg.err.Error()))
 			m.refresh()
 			return syncCmd(m.sender, "")
 		}
@@ -1000,7 +1000,7 @@ func (m *tuiModel) handleSessionMsg(msg sessionMsg) tea.Cmd {
 		if m.scopedEvents != nil {
 			m.scopedEvents.setSession(msg.current.ID)
 		}
-		m.setNotice("已切換 session: " + msg.current.label())
+		m.setNotice(tr("已切換 session: ") + msg.current.label())
 		if msg.current.ID != "" {
 			found := false
 			for i, ks := range m.knownSessions {
@@ -1033,7 +1033,7 @@ func (m *tuiModel) handleSessionMsg(msg sessionMsg) tea.Cmd {
 		}
 		m.renderSync(msgs)
 		if len(msg.history) == 0 {
-			m.lines = append(m.lines, statusStyle.Render("  （這個 session 還沒有訊息）"), "")
+			m.lines = append(m.lines, statusStyle.Render(tr("  （這個 session 還沒有訊息）")), "")
 		}
 	}
 	m.refresh()
@@ -1105,7 +1105,7 @@ func (m *tuiModel) handleSyncMsg(msg syncMsg) tea.Cmd {
 		m.syncErrCount++
 		if !m.syncErrShown {
 			m.syncErrShown = true
-			m.setNotice("同步暫時失敗，將自動退避重試")
+			m.setNotice(tr("同步暫時失敗，將自動退避重試"))
 			m.refresh()
 		}
 		return nil
@@ -1224,7 +1224,7 @@ func cancelChatCmd(s *gatewaySender, sessionID string) tea.Cmd {
 func runTUI() int {
 	sender := &gatewaySender{}
 	if err := sender.ensure(); err != nil {
-		fmt.Println("連線失敗:", err)
+		fmt.Println(tr("連線失敗:"), err)
 		pauseIfInteractive()
 		return 1
 	}

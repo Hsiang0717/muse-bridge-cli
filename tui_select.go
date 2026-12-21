@@ -258,10 +258,10 @@ func (m *tuiModel) copySelection() bool {
 		return false
 	}
 	if err := clipboardWrite(text); err != nil {
-		m.setNotice("複製失敗: " + err.Error())
+		m.setNotice(tr("複製失敗: ") + err.Error())
 		return true
 	}
-	m.setNotice(fmt.Sprintf("已複製 %d 字元（Ctrl+C）", len([]rune(text))))
+	m.setNotice(fmt.Sprintf(tr("已複製 %d 字元（Ctrl+C）"), len([]rune(text))))
 	return true
 }
 

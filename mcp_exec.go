@@ -138,7 +138,7 @@ func (b *boundedBuffer) String() string {
 			}
 			s = s[:len(s)-1]
 		}
-		s += "\n…（輸出超過 1MB 已截斷）"
+		s += tr("\n…（輸出超過 1MB 已截斷）")
 	}
 	return s
 }
@@ -185,15 +185,15 @@ type execSpec struct {
 
 // execResult is the structured output of runExecSpec.
 type execResult struct {
-	ExitCode   int    `json:"exit_code"`
-	Stdout     string `json:"stdout"`
-	Stderr     string `json:"stderr"`
-	Truncated  bool   `json:"truncated"`
-	TimedOut   bool   `json:"timed_out,omitempty"`
-	DurationMs int64  `json:"duration_ms"`
-	Detached   bool   `json:"detached,omitempty"`
-	JobID      string `json:"job_id,omitempty"`
-	LogPath    string `json:"log_path,omitempty"`
+	ExitCode      int    `json:"exit_code"`
+	Stdout        string `json:"stdout"`
+	Stderr        string `json:"stderr"`
+	Truncated     bool   `json:"truncated"`
+	TimedOut      bool   `json:"timed_out,omitempty"`
+	DurationMs    int64  `json:"duration_ms"`
+	Detached      bool   `json:"detached,omitempty"`
+	JobID         string `json:"job_id,omitempty"`
+	LogPath       string `json:"log_path,omitempty"`
 	Notify        bool   `json:"notify,omitempty"`
 	NotifySession string `json:"notify_session,omitempty"`
 	NotifyWarning string `json:"notify_warning,omitempty"`
@@ -463,14 +463,14 @@ func runExecSpecWithAutoDetach(spec execSpec, opts autoDetachOpts) (execResult, 
 			}
 			transferred = true
 			return execResult{
-				Detached:   true,
-				JobID:      snap.JobID,
-				LogPath:    snap.LogPath,
+				Detached:      true,
+				JobID:         snap.JobID,
+				LogPath:       snap.LogPath,
 				Notify:        snap.Notify,
 				NotifySession: snap.NotifySession,
 				NotifyWarning: snap.NotifyWarning,
-				DurationMs: time.Since(start).Milliseconds(),
-				Message:    fmt.Sprintf("command exceeded %s and was automatically handed off to local job harness (%s); you will be notified on completion", opts.DetachAfter.Round(time.Second), snap.JobID),
+				DurationMs:    time.Since(start).Milliseconds(),
+				Message:       fmt.Sprintf("command exceeded %s and was automatically handed off to local job harness (%s); you will be notified on completion", opts.DetachAfter.Round(time.Second), snap.JobID),
 			}, nil
 
 		case <-timeoutTimer.C:

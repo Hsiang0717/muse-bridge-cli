@@ -76,7 +76,7 @@ func loadCookiesOrErr() (string, error) {
 	cookies, err := loadCookiesFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return "", fmt.Errorf("尚未登入（找不到 %s）；執行 muse login", path)
+			return "", fmt.Errorf(tr("尚未登入（找不到 %s）；執行 muse login"), path)
 		}
 		return "", err
 	}
@@ -91,9 +91,9 @@ func ensureLogin() bool {
 			return true
 		}
 	}
-	fmt.Println("需要登入：即將開啟瀏覽器，請在視窗裡登入 muse.ai，登入後會自動儲存。")
+	fmt.Println(tr("需要登入：即將開啟瀏覽器，請在視窗裡登入 muse.ai，登入後會自動儲存。"))
 	if err := browserLogin("", 5*time.Minute); err != nil {
-		fmt.Fprintln(os.Stderr, "登入失敗:", err)
+		fmt.Fprintln(os.Stderr, tr("登入失敗:"), err)
 		return false
 	}
 	return true
@@ -115,11 +115,11 @@ func cmdWizard(projectArg string) int {
 	if projectArg != "" {
 		path, err := setProject(projectArg)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "錯誤:", err)
+			fmt.Fprintln(os.Stderr, tr("錯誤:"), err)
 			pauseIfInteractive()
 			return 1
 		}
-		fmt.Println("專案:", path)
+		fmt.Println(tr("專案:"), path)
 	}
 	if !ensureLogin() {
 		pauseIfInteractive()
@@ -128,22 +128,22 @@ func cmdWizard(projectArg string) int {
 	root := currentProject()
 	info, err := ensureFileMCPDaemon(root)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "file MCP daemon 啟動失敗:", err)
-		fmt.Println("（TUI 仍會開啟；可手動執行 muse serve）")
+		fmt.Fprintln(os.Stderr, tr("file MCP daemon 啟動失敗:"), err)
+		fmt.Println(tr("（TUI 仍會開啟；可手動執行 muse serve）"))
 	} else {
-		fmt.Println("目前專案:", info.Root)
-		fmt.Println("file MCP daemon: 127.0.0.1:8765（token 在", info.TokenPath+"，不要貼到聊天裡）")
+		fmt.Println(tr("目前專案:"), info.Root)
+		fmt.Println(tr("file MCP daemon: 127.0.0.1:8765（token 在"), info.TokenPath+tr("，不要貼到聊天裡）"))
 		if info.ServeURL != "" {
 			fmt.Println("Tailscale Serve:", info.ServeURL)
 		}
 	}
-	fmt.Println("開啟聊天介面…（/project 切換專案，Ctrl+C 離開，離開後背景 file MCP daemon 繼續執行）")
+	fmt.Println(tr("開啟聊天介面…（/project 切換專案，Ctrl+C 離開，離開後背景 file MCP daemon 繼續執行）"))
 	return runTUI()
 }
 
 func pauseIfInteractive() {
 	if isTerminal(os.Stdin) {
-		fmt.Println("按 Enter 關閉")
+		fmt.Println(tr("按 Enter 關閉"))
 		bufio.NewReader(os.Stdin).ReadString('\n')
 	}
 }
@@ -158,23 +158,23 @@ func isTerminal(f *os.File) bool {
 func cmdServe(args []string) int {
 	if len(args) > 0 {
 		if _, err := setProject(args[0]); err != nil {
-			fmt.Fprintln(os.Stderr, "錯誤:", err)
+			fmt.Fprintln(os.Stderr, tr("錯誤:"), err)
 			return 1
 		}
 	}
 	info, err := startFileMCP(currentProject())
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "錯誤:", err)
+		fmt.Fprintln(os.Stderr, tr("錯誤:"), err)
 		return 1
 	}
-	fmt.Println("目前專案:", info.Root)
-	fmt.Println("file MCP 監聽 127.0.0.1:8765，token 在", info.TokenPath)
+	fmt.Println(tr("目前專案:"), info.Root)
+	fmt.Println(tr("file MCP 監聽 127.0.0.1:8765，token 在"), info.TokenPath)
 	if info.ServeURL != "" {
 		fmt.Println("Tailscale Serve:", info.ServeURL)
 	} else {
-		fmt.Println("Tailscale Serve 未啟動（", info.ServeErr+"）；手動執行: tailscale serve --bg 8765")
+		fmt.Println(tr("Tailscale Serve 未啟動（"), info.ServeErr+tr("）；手動執行: tailscale serve --bg 8765"))
 	}
-	fmt.Println("按 Ctrl+C 或關閉此視窗即停止。")
+	fmt.Println(tr("按 Ctrl+C 或關閉此視窗即停止。"))
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	select {
@@ -215,7 +215,7 @@ func cmdLogin(args []string) int {
 
 func cmdStatus() int {
 	projects, current := listProjects()
-	fmt.Println("目前專案:", current)
+	fmt.Println(tr("目前專案:"), current)
 	for _, p := range projects {
 		mark := " "
 		if p.Path == current {
@@ -223,14 +223,14 @@ func cmdStatus() int {
 		}
 		fmt.Printf(" %s %s\t%s\n", mark, p.Name, p.Path)
 	}
-	fmt.Println("version: 執行中", buildVersion)
+	fmt.Println(tr("version: 執行中"), buildVersion)
 	if dv := diskVersion(exeDir()); dv != "" {
-		fmt.Println("version: 磁碟上", dv)
+		fmt.Println(tr("version: 磁碟上"), dv)
 		if banner := updateBannerText(buildVersion, dv); banner != "" {
-			fmt.Println("注意:", banner)
+			fmt.Println(tr("注意:"), banner)
 		}
 	} else {
-		fmt.Println("version: 磁碟上 (未記錄，muse update 後寫入)")
+		fmt.Println(tr("version: 磁碟上 (未記錄，muse update 後寫入)"))
 	}
 	cookies, err := loadCookiesOrErr()
 	if err != nil {
@@ -339,7 +339,7 @@ func lastLine(s string) string {
 }
 
 func usage() {
-	fmt.Println(`muse：個人 Muse 本機端，一個 exe 搞定
+	fmt.Println(tr(`muse：個人 Muse 本機端，一個 exe 搞定
 
   muse [專案路徑]     登入檢查 + file MCP + 聊天介面（雙擊就是這個）
   muse terminal [--session <名稱|main>] [--project <路徑|名稱>]  Herdr hc 迴圈（預設與 TUI 共用專案 session；--project 隔離專案/worktree；--session 名稱 = sub-agent 實例）
@@ -352,7 +352,7 @@ func usage() {
   muse restart-terminal [--name muse]  重啟 Herdr hc terminal 並等 READY
   muse skills [list]  列出 Agent Skills（專案 .muse/skills、~/.muse/skills，相容 .claude/.agents）
 
-聊天介面裡 /project 列出專案，/project <路徑|名稱> 切換專案。`)
+聊天介面裡 /project 列出專案，/project <路徑|名稱> 切換專案。`))
 }
 
 func main() {

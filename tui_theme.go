@@ -16,30 +16,30 @@ type tuiPalette struct {
 	Name        string
 	Desc        string
 	Glamour     string
-	Brand       lipgloss.Color // primary brand accent (Muse, headings)
-	BrandBg     lipgloss.Color // pill badge background
-	BrandFg     lipgloss.Color // pill badge foreground
-	User        lipgloss.Color // user speaker accent
-	Muse        lipgloss.Color // assistant speaker accent
-	Success     lipgloss.Color // healthy status dots, ok states
-	Warning     lipgloss.Color // approvals, tools, banners, queue
-	Error       lipgloss.Color // errors, failed commands
-	Shell       lipgloss.Color // ! local shell mode
-	Text        lipgloss.Color // primary readable foreground
-	Subtext     lipgloss.Color // secondary metadata
-	Muted       lipgloss.Color // subtle dividers, tracks, hints
-	SelectedBg  lipgloss.Color // highlight bar background
-	SelectedFg  lipgloss.Color // highlight bar foreground
-	KeyFg       lipgloss.Color // keycap foreground
-	KeyBg       lipgloss.Color // keycap background
-	SurfaceBg   lipgloss.Color // subtle card/bar tint
-	SurfaceAlt  lipgloss.Color // elevated card/sidebar surface
-	Border      lipgloss.Color // idle hairline border
-	BorderFocus lipgloss.Color // active/focused border
-	BadgeBg     lipgloss.Color // category/telemetry pill background
-	BadgeFg     lipgloss.Color // category/telemetry pill foreground
-	MatchFg     lipgloss.Color // fuzzy match highlight foreground
-	NoticeFg    lipgloss.Color // transient toast foreground
+	Brand       lipgloss.Color   // primary brand accent (Muse, headings)
+	BrandBg     lipgloss.Color   // pill badge background
+	BrandFg     lipgloss.Color   // pill badge foreground
+	User        lipgloss.Color   // user speaker accent
+	Muse        lipgloss.Color   // assistant speaker accent
+	Success     lipgloss.Color   // healthy status dots, ok states
+	Warning     lipgloss.Color   // approvals, tools, banners, queue
+	Error       lipgloss.Color   // errors, failed commands
+	Shell       lipgloss.Color   // ! local shell mode
+	Text        lipgloss.Color   // primary readable foreground
+	Subtext     lipgloss.Color   // secondary metadata
+	Muted       lipgloss.Color   // subtle dividers, tracks, hints
+	SelectedBg  lipgloss.Color   // highlight bar background
+	SelectedFg  lipgloss.Color   // highlight bar foreground
+	KeyFg       lipgloss.Color   // keycap foreground
+	KeyBg       lipgloss.Color   // keycap background
+	SurfaceBg   lipgloss.Color   // subtle card/bar tint
+	SurfaceAlt  lipgloss.Color   // elevated card/sidebar surface
+	Border      lipgloss.Color   // idle hairline border
+	BorderFocus lipgloss.Color   // active/focused border
+	BadgeBg     lipgloss.Color   // category/telemetry pill background
+	BadgeFg     lipgloss.Color   // category/telemetry pill foreground
+	MatchFg     lipgloss.Color   // fuzzy match highlight foreground
+	NoticeFg    lipgloss.Color   // transient toast foreground
 	Gradient    []lipgloss.Color // multi-stop logo gradient
 }
 
@@ -47,23 +47,23 @@ var tuiThemeOrder = []string{"dark", "light", "catppuccin", "nord", "emerald"}
 
 var tuiThemes = map[string]tuiPalette{
 	"dark": {
-		Name:       "dark",
-		Desc:       "深色主題（Tokyo Midnight）",
-		Glamour:    "dark",
-		Brand:      lipgloss.Color("#7AA2F7"),
-		BrandBg:    lipgloss.Color("#3D59A1"),
-		BrandFg:    lipgloss.Color("#F8FAFC"),
-		User:       lipgloss.Color("#9ECE6A"),
-		Muse:       lipgloss.Color("#BB9AF7"),
-		Success:    lipgloss.Color("#73DACA"),
-		Warning:    lipgloss.Color("#E0AF68"),
-		Error:      lipgloss.Color("#F7768E"),
-		Shell:      lipgloss.Color("#FF9E64"),
-		Text:       lipgloss.Color("#C0CAF5"),
-		Subtext:    lipgloss.Color("#8892B0"),
-		Muted:      lipgloss.Color("#565F89"),
-		SelectedBg: lipgloss.Color("#283457"),
-		SelectedFg: lipgloss.Color("#7DCFFF"),
+		Name:        "dark",
+		Desc:        "深色主題（Tokyo Midnight）",
+		Glamour:     "dark",
+		Brand:       lipgloss.Color("#7AA2F7"),
+		BrandBg:     lipgloss.Color("#3D59A1"),
+		BrandFg:     lipgloss.Color("#F8FAFC"),
+		User:        lipgloss.Color("#9ECE6A"),
+		Muse:        lipgloss.Color("#BB9AF7"),
+		Success:     lipgloss.Color("#73DACA"),
+		Warning:     lipgloss.Color("#E0AF68"),
+		Error:       lipgloss.Color("#F7768E"),
+		Shell:       lipgloss.Color("#FF9E64"),
+		Text:        lipgloss.Color("#C0CAF5"),
+		Subtext:     lipgloss.Color("#8892B0"),
+		Muted:       lipgloss.Color("#565F89"),
+		SelectedBg:  lipgloss.Color("#283457"),
+		SelectedFg:  lipgloss.Color("#7DCFFF"),
 		KeyFg:       lipgloss.Color("#C0CAF5"),
 		KeyBg:       lipgloss.Color("#292E42"),
 		SurfaceBg:   lipgloss.Color("#1F2335"),
@@ -266,7 +266,7 @@ func init() {
 }
 
 func themeUsageText() string {
-	return "用法: /theme " + strings.Join(tuiThemeOrder, "|")
+	return tr("用法: /theme ") + strings.Join(tuiThemeOrder, "|")
 }
 
 // applyThemeStyles applies a curated palette to every TUI style.
@@ -475,9 +475,9 @@ func renderMatchedText(text, query string, base, match lipgloss.Style) string {
 // renderAlignedMenuRowRich renders a menu row with optional category
 // badge and fuzzy-query highlight, staying strictly within width.
 func renderAlignedMenuRowRich(label, category, desc, query string, labelColW int, selected, current bool, width int) string {
-	cleanLabel := sanitizeDisplayText(label)
+	cleanLabel := sanitizeDisplayText(trDesc(label))
 	cleanCat := sanitizeDisplayText(category)
-	cleanDesc := sanitizeDisplayText(desc)
+	cleanDesc := sanitizeDisplayText(trDesc(desc))
 	if width <= 0 {
 		width = 80
 	}
@@ -542,10 +542,10 @@ func renderComposerDivider(width int, mode string) string {
 	switch mode {
 	case "shell":
 		st = shellPromptStyle
-		tag = " ! 本機指令模式 "
+		tag = tr(" ! 本機指令模式 ")
 	case "approval":
 		st = warnStyle
-		tag = " ⚠ 待核准 "
+		tag = tr(" ⚠ 待核准 ")
 	case "busy":
 		st = titleStyle
 	default:
@@ -563,8 +563,8 @@ func renderComposerDivider(width int, mode string) string {
 // full-width highlight bar on the selected row, staying strictly
 // within width terminal cells.
 func renderAlignedMenuRow(label, desc string, labelColW int, selected, current bool, width int) string {
-	cleanLabel := sanitizeDisplayText(label)
-	cleanDesc := sanitizeDisplayText(desc)
+	cleanLabel := sanitizeDisplayText(trDesc(label))
+	cleanDesc := sanitizeDisplayText(trDesc(desc))
 	if width <= 0 {
 		width = 80
 	}

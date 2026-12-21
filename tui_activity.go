@@ -47,25 +47,25 @@ func formatRemoteActivity(status, detail string) (string, bool) {
 	var label string
 	switch st {
 	case "thinking", "planning":
-		label = "雲端思考中"
+		label = tr("雲端思考中")
 	case "tool", "executing":
-		label = "雲端執行工具"
+		label = tr("雲端執行工具")
 	case "streaming":
-		label = "雲端串流中"
+		label = tr("雲端串流中")
 	case "queued", "pending":
-		label = "雲端排隊中"
+		label = tr("雲端排隊中")
 	case "waiting":
-		label = "雲端等待中"
+		label = tr("雲端等待中")
 	case "waiting_for_subagents":
-		label = "等待 subagent"
+		label = tr("等待 subagent")
 	case "responding":
-		label = "雲端回覆中"
+		label = tr("雲端回覆中")
 	case "running", "working", "in_progress", "busy", "started", "active":
-		label = "雲端處理中"
+		label = tr("雲端處理中")
 	case "":
 		label = ""
 	default:
-		label = "雲端 " + sanitizeDisplayText(st)
+		label = tr("雲端 ") + sanitizeDisplayText(st)
 	}
 
 	cleanDetail := strings.Join(strings.Fields(sanitizeDisplayText(detail)), " ")
@@ -74,7 +74,7 @@ func formatRemoteActivity(status, detail string) (string, bool) {
 	}
 	if cleanDetail != "" {
 		if label == "" {
-			return "雲端處理中：" + cleanDetail, true
+			return tr("雲端處理中：") + cleanDetail, true
 		}
 		return label + "：" + cleanDetail, true
 	}
@@ -94,23 +94,23 @@ func activeRemoteActivity(label string, at, now time.Time) string {
 func effectiveActivityLabel(busy bool, stream string, tools []string, pending int, sessReady bool, lastAudit, remoteActivity string) string {
 	switch {
 	case pending > 0:
-		return "等待核准"
+		return tr("等待核准")
 	case busy && len(tools) > 0:
 		return tools[len(tools)-1]
 	case busy && stream != "":
-		return "串流回覆中"
+		return tr("串流回覆中")
 	case busy && lastAudit != "":
 		return lastAudit
 	case busy && remoteActivity != "":
 		return remoteActivity
 	case busy:
-		return "思考中"
+		return tr("思考中")
 	case !sessReady:
-		return "連接 session 中"
+		return tr("連接 session 中")
 	case remoteActivity != "":
 		return remoteActivity
 	default:
-		return "就緒"
+		return tr("就緒")
 	}
 }
 
@@ -135,7 +135,7 @@ func activityLine(busy bool, label string, elapsed time.Duration, tick, queue in
 		s = label
 	}
 	if queue > 0 {
-		s += fmt.Sprintf(" · 佇列 %d", queue)
+		s += fmt.Sprintf(tr(" · 佇列 %d"), queue)
 	}
 	return s
 }
@@ -184,11 +184,11 @@ func parseAuditLine(line string) (auditEntry, bool) {
 
 func auditToolLabel(tool, target string) string {
 	verb := map[string]string{
-		"muse.read":  "讀取檔案",
-		"muse.edit":  "修改檔案",
-		"muse.write": "寫入檔案",
-		"muse.exec":  "執行指令",
-		"herdr.hc":   "hc 傳訊",
+		"muse.read":  tr("讀取檔案"),
+		"muse.edit":  tr("修改檔案"),
+		"muse.write": tr("寫入檔案"),
+		"muse.exec":  tr("執行指令"),
+		"herdr.hc":   tr("hc 傳訊"),
 	}[tool]
 	if verb == "" {
 		verb = tool

@@ -95,13 +95,13 @@ func imageCaptionLines(images []presentationImage) []string {
 	for _, img := range images {
 		label := img.Label
 		if label == "" {
-			label = "圖片"
+			label = tr("圖片")
 		}
 		suffix := ""
 		if img.Missing {
-			suffix = "（檔案不存在）"
+			suffix = tr("（檔案不存在）")
 		}
-		lines = append(lines, statusStyle.Render("[圖片] "+sanitizeDisplayText(label)+suffix))
+		lines = append(lines, statusStyle.Render(tr("[圖片] ")+sanitizeDisplayText(label)+suffix))
 	}
 	return lines
 }
@@ -134,7 +134,7 @@ func (s *gatewaySender) imageLines(img presentationImage) []string {
 	caption := imageCaptionLines([]presentationImage{img})
 	if img.Missing || img.URLPath == "" || img.ByteLen > imageMaxBytes {
 		if img.ByteLen > imageMaxBytes && !img.Missing {
-			caption[0] = statusStyle.Render("[圖片] " + sanitizeDisplayText(img.Label) + "（檔案過大，未載入）")
+			caption[0] = statusStyle.Render(tr("[圖片] ") + sanitizeDisplayText(img.Label) + tr("（檔案過大，未載入）"))
 		}
 		return caption
 	}
@@ -145,7 +145,7 @@ func (s *gatewaySender) imageLines(img presentationImage) []string {
 	}
 	if at, failed := imageLineCache.fail[img.URLPath]; failed && time.Since(at) < imageFailBackoff {
 		imageLineCache.Unlock()
-		return append(caption, statusStyle.Render("（圖片載入失敗）"))
+		return append(caption, statusStyle.Render(tr("（圖片載入失敗）")))
 	}
 	imageLineCache.Unlock()
 
@@ -165,7 +165,7 @@ func (s *gatewaySender) imageLines(img presentationImage) []string {
 	imageLineCache.Lock()
 	imageLineCache.fail[img.URLPath] = time.Now()
 	imageLineCache.Unlock()
-	return append(caption, statusStyle.Render("（圖片載入失敗）"))
+	return append(caption, statusStyle.Render(tr("（圖片載入失敗）")))
 }
 
 // fetchMedia downloads one media path through the gateway tunnel

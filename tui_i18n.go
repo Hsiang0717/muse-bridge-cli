@@ -81,6 +81,11 @@ func langUsageText() string {
 // falling back to zh-TW and then key itself if missing.
 func tr(key string) string {
 	code := currentLang()
+	if code == "en" {
+		if v, ok := enBySource[key]; ok {
+			return v
+		}
+	}
 	if loc, ok := tuiLocales[code]; ok {
 		if v, ok := loc.Msg[key]; ok {
 			return v
@@ -90,6 +95,15 @@ func tr(key string) string {
 		return v
 	}
 	return key
+}
+
+// trDesc translates a menu label/description that may carry the
+// zh "（目前）" current-marker suffix appended at construction.
+func trDesc(s string) string {
+	if strings.HasSuffix(s, "（目前）") {
+		return tr(strings.TrimSuffix(s, "（目前）")) + tr("（目前）")
+	}
+	return tr(s)
 }
 
 func trf(key string, args ...any) string {
@@ -189,21 +203,21 @@ var tuiLocales = map[string]tuiLocale{
 			"cat.custom":  "自訂",
 
 			// Sidebar
-			"sidebar.workspace":    "工作區",
-			"sidebar.connection":   "連線狀態",
-			"sidebar.pending":      "待處理",
-			"sidebar.jobs":         "背景任務",
-			"sidebar.edits":        "近期修改",
-			"sidebar.collab":       "協作: ",
-			"sidebar.no_jobs":      "無背景任務",
-			"sidebar.more_jobs":    "… 還有 %d 個任務",
-			"sidebar.no_edits":     "尚無近期檔案變更",
-			"sidebar.approvals":    "⚠ 待核准 %d（F2）",
-			"sidebar.queue":        "↳ 佇列 %d 則",
-			"sidebar.attachments":  "📎 附件 %d 個",
-			"sidebar.too_narrow":   "終端寬度需 >= %d 欄才可展開側欄（目前 %d）",
-			"sidebar.opened":       "側欄已展開（Ctrl+B 收合）",
-			"sidebar.closed":       "側欄已收合",
+			"sidebar.workspace":   "工作區",
+			"sidebar.connection":  "連線狀態",
+			"sidebar.pending":     "待處理",
+			"sidebar.jobs":        "背景任務",
+			"sidebar.edits":       "近期修改",
+			"sidebar.collab":      "協作: ",
+			"sidebar.no_jobs":     "無背景任務",
+			"sidebar.more_jobs":   "… 還有 %d 個任務",
+			"sidebar.no_edits":    "尚無近期檔案變更",
+			"sidebar.approvals":   "⚠ 待核准 %d（F2）",
+			"sidebar.queue":       "↳ 佇列 %d 則",
+			"sidebar.attachments": "📎 附件 %d 個",
+			"sidebar.too_narrow":  "終端寬度需 >= %d 欄才可展開側欄（目前 %d）",
+			"sidebar.opened":      "側欄已展開（Ctrl+B 收合）",
+			"sidebar.closed":      "側欄已收合",
 
 			// Lang command
 			"lang.usage":   "用法: /lang %s",
@@ -291,21 +305,21 @@ var tuiLocales = map[string]tuiLocale{
 			"cat.custom":  "Custom",
 
 			// Sidebar
-			"sidebar.workspace":    "WORKSPACE",
-			"sidebar.connection":   "CONNECTION",
-			"sidebar.pending":      "PENDING",
-			"sidebar.jobs":         "JOBS",
-			"sidebar.edits":        "RECENT EDITS",
-			"sidebar.collab":       "Peers: ",
-			"sidebar.no_jobs":      "No background jobs",
-			"sidebar.more_jobs":    "… %d more jobs",
-			"sidebar.no_edits":     "No recent file edits",
-			"sidebar.approvals":    "⚠ %d approvals (F2)",
-			"sidebar.queue":        "↳ %d queued",
-			"sidebar.attachments":  "📎 %d attached",
-			"sidebar.too_narrow":   "Terminal width >= %d required for sidebar (current %d)",
-			"sidebar.opened":       "Sidebar opened (Ctrl+B to hide)",
-			"sidebar.closed":       "Sidebar hidden",
+			"sidebar.workspace":   "WORKSPACE",
+			"sidebar.connection":  "CONNECTION",
+			"sidebar.pending":     "PENDING",
+			"sidebar.jobs":        "JOBS",
+			"sidebar.edits":       "RECENT EDITS",
+			"sidebar.collab":      "Peers: ",
+			"sidebar.no_jobs":     "No background jobs",
+			"sidebar.more_jobs":   "… %d more jobs",
+			"sidebar.no_edits":    "No recent file edits",
+			"sidebar.approvals":   "⚠ %d approvals (F2)",
+			"sidebar.queue":       "↳ %d queued",
+			"sidebar.attachments": "📎 %d attached",
+			"sidebar.too_narrow":  "Terminal width >= %d required for sidebar (current %d)",
+			"sidebar.opened":      "Sidebar opened (Ctrl+B to hide)",
+			"sidebar.closed":      "Sidebar hidden",
 
 			// Lang command
 			"lang.usage":   "Usage: /lang %s",

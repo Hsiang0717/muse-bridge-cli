@@ -197,7 +197,7 @@ func (m *tuiModel) sendActiveOption() tea.Cmd {
 	if m.busy {
 		m.queue = append(m.queue, text)
 		m.lines = append(m.lines, toolStyle.Render(
-			fmt.Sprintf("（已排入佇列 #%d）%s", len(m.queue), firstLine(sanitizeDisplayText(text)))))
+			fmt.Sprintf(tr("（已排入佇列 #%d）%s"), len(m.queue), firstLine(sanitizeDisplayText(text)))))
 		m.refresh()
 		return nil
 	}
@@ -216,9 +216,9 @@ func (m tuiModel) optionMenu() string {
 	for i := start; i < start+visible && i < len(p.options); i++ {
 		b.WriteString(renderOptionRow(i, p.options[i], i == p.idx, m.width) + "\n")
 	}
-	hint := "選項：↑↓ 選擇 · Enter 送出 · Esc 忽略 · 或直接打字回覆"
+	hint := tr("選項：↑↓ 選擇 · Enter 送出 · Esc 忽略 · 或直接打字回覆")
 	if len(p.options) > visible {
-		hint = fmt.Sprintf("選項 %d/%d：↑↓ 選擇 · Enter 送出 · Esc 忽略 · 或直接打字回覆", p.idx+1, len(p.options))
+		hint = fmt.Sprintf(tr("選項 %d/%d：↑↓ 選擇 · Enter 送出 · Esc 忽略 · 或直接打字回覆"), p.idx+1, len(p.options))
 	}
 	b.WriteString(truncateLine(subtleStyle.Render("  "+hint), m.width))
 	return b.String()

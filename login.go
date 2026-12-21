@@ -327,13 +327,13 @@ func browserLogin(browserFlag string, timeout time.Duration) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("launch browser: %w", err)
 	}
-	fmt.Println("已開啟瀏覽器（專用 profile），請在視窗裡登入 muse.ai。")
-	fmt.Println("登入完成後會自動儲存，不用複製任何東西。等待中…")
+	fmt.Println(tr("已開啟瀏覽器（專用 profile），請在視窗裡登入 muse.ai。"))
+	fmt.Println(tr("登入完成後會自動儲存，不用複製任何東西。等待中…"))
 
 	header, err := pollCookies(port, time.Now().Add(timeout), validateCookies)
 	if err != nil {
 		// Leave the browser open so the user can see where it got stuck.
-		return fmt.Errorf("%w\n瀏覽器視窗保留著；完成登入後再跑一次 muse login", err)
+		return fmt.Errorf(tr("%w\n瀏覽器視窗保留著；完成登入後再跑一次 muse login"), err)
 	}
 	cookiesFile := filepath.Join(ensureMuseHomeDir(), "cookies.txt")
 	if err := os.WriteFile(cookiesFile, []byte(header+"\n"), 0o600); err != nil {
@@ -356,7 +356,7 @@ func browserLogin(browserFlag string, timeout time.Duration) error {
 		cmd.Process.Kill()
 	}
 	cmd.Wait()
-	fmt.Println("login ok: 已儲存登入狀態到", cookiesFile)
-	fmt.Println("之後 status/send/terminal 會自動用它換 token；過期時再跑 muse login。")
+	fmt.Println(tr("login ok: 已儲存登入狀態到"), cookiesFile)
+	fmt.Println(tr("之後 status/send/terminal 會自動用它換 token；過期時再跑 muse login。"))
 	return nil
 }

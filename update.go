@@ -44,7 +44,7 @@ func runExeVersion(exePath string) (string, error) {
 	hideCmdWindow(cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("%s version 執行失敗: %v（%s）",
+		return "", fmt.Errorf(tr("%s version 執行失敗: %v（%s）"),
 			filepath.Base(exePath), err, strings.TrimSpace(string(out)))
 	}
 	return parseVersionOutput(string(out))
@@ -54,7 +54,7 @@ func runExeVersion(exePath string) (string, error) {
 func parseVersionOutput(out string) (string, error) {
 	fields := strings.Fields(strings.TrimSpace(out))
 	if len(fields) != 2 || fields[0] != "muse" || fields[1] == "" {
-		return "", fmt.Errorf("version 輸出無法解析: %q", strings.TrimSpace(out))
+		return "", fmt.Errorf(tr("version 輸出無法解析: %q"), strings.TrimSpace(out))
 	}
 	return fields[1], nil
 }
@@ -84,7 +84,7 @@ func updateBannerText(running, onDisk string) string {
 	if onDisk == "" || running == "" || running == "dev" || onDisk == running {
 		return ""
 	}
-	return fmt.Sprintf("新版 %s 已部署（目前執行 %s），輸入 /restart 重開 TUI 生效", onDisk, running)
+	return fmt.Sprintf(tr("新版 %s 已部署（目前執行 %s），輸入 /restart 重開 TUI 生效"), onDisk, running)
 }
 
 type updateResult struct {
@@ -109,18 +109,18 @@ func performUpdate(dir, newExePath, runningVersion string, run versionRunner) (u
 	}
 	current := filepath.Join(dir, "muse.exe")
 	if samePath(newAbs, current) {
-		return res, fmt.Errorf("新 exe 不能是目前的 muse.exe 本身")
+		return res, errors.New(tr("新 exe 不能是目前的 muse.exe 本身"))
 	}
 	if info, err := os.Stat(newAbs); err != nil {
-		return res, fmt.Errorf("找不到新 exe: %w", err)
+		return res, fmt.Errorf(tr("找不到新 exe: %w"), err)
 	} else if info.IsDir() || info.Size() == 0 {
-		return res, fmt.Errorf("新 exe 不是有效檔案: %s", newAbs)
+		return res, fmt.Errorf(tr("新 exe 不是有效檔案: %s"), newAbs)
 	}
 	// Prove the new exe before touching anything.
 	newVersion, err := run(newAbs)
 	if err != nil {
 		auditUpdate(fmt.Sprintf("update refused: %v", err))
-		return res, fmt.Errorf("新 exe 驗證失敗，未做任何變更: %w", err)
+		return res, fmt.Errorf(tr("新 exe 驗證失敗，未做任何變更: %w"), err)
 	}
 	res.NewVersion = newVersion
 
@@ -143,7 +143,7 @@ func performUpdate(dir, newExePath, runningVersion string, run versionRunner) (u
 		}
 		backup := uniquePath(filepath.Join(archiveDir, "muse-"+oldVersion+".exe"))
 		if err := copyFile(current, backup); err != nil {
-			return res, fmt.Errorf("備份舊 exe 失敗，未做任何變更: %w", err)
+			return res, fmt.Errorf(tr("備份舊 exe 失敗，未做任何變更: %w"), err)
 		}
 		res.BackupPath = backup
 	}
@@ -164,7 +164,7 @@ func performUpdate(dir, newExePath, runningVersion string, run versionRunner) (u
 	renamed := false
 	if _, err := os.Stat(current); err == nil {
 		if err := os.Rename(current, oldExe); err != nil {
-			return res, fmt.Errorf("重新命名目前 exe 失敗，未做任何變更: %w", err)
+			return res, fmt.Errorf(tr("重新命名目前 exe 失敗，未做任何變更: %w"), err)
 		}
 		renamed = true
 		res.OldExePath = oldExe
@@ -182,7 +182,7 @@ func performUpdate(dir, newExePath, runningVersion string, run versionRunner) (u
 			if err := os.Rename(oldExe, current); err != nil {
 				auditUpdate(fmt.Sprintf("update %s -> %s FAILED and rollback rename failed: %v (cause: %v)",
 					oldVersion, newVersion, err, cause))
-				return res, fmt.Errorf("更新失敗且回滾失敗（舊 exe 在 %s）: %w", oldExe, cause)
+				return res, fmt.Errorf(tr("更新失敗且回滾失敗（舊 exe 在 %s）: %w"), oldExe, cause)
 			}
 		}
 		if prevVersionFile != "" {
@@ -192,7 +192,7 @@ func performUpdate(dir, newExePath, runningVersion string, run versionRunner) (u
 		}
 		auditUpdate(fmt.Sprintf("update %s -> %s failed, rolled back: %v",
 			oldVersion, newVersion, cause))
-		return res, fmt.Errorf("更新失敗，已回滾到 %s: %w", oldVersion, cause)
+		return res, fmt.Errorf(tr("更新失敗，已回滾到 %s: %w"), oldVersion, cause)
 	}
 
 	if err := moveFile(newAbs, current); err != nil {
@@ -207,7 +207,7 @@ func performUpdate(dir, newExePath, runningVersion string, run versionRunner) (u
 		return rollback(err)
 	}
 	if installed != newVersion {
-		return rollback(fmt.Errorf("安裝後版本 %s 與預期 %s 不符", installed, newVersion))
+		return rollback(fmt.Errorf(tr("安裝後版本 %s 與預期 %s 不符"), installed, newVersion))
 	}
 	auditUpdate(fmt.Sprintf("update %s -> %s ok (backup %s)",
 		oldVersion, newVersion, filepath.Base(res.BackupPath)))
@@ -321,7 +321,7 @@ func restartTerminal(name, exePath string, run hcRunner, timeout time.Duration) 
 	if err != nil {
 		auditUpdate(fmt.Sprintf("restart-terminal %s start failed: %v (%s)",
 			name, err, strings.TrimSpace(out)))
-		return fmt.Errorf("啟動 hc terminal %s 失敗: %v（%s）",
+		return fmt.Errorf(tr("啟動 hc terminal %s 失敗: %v（%s）"),
 			name, err, strings.TrimSpace(out))
 	}
 	deadline := time.Now().Add(timeout)
@@ -333,7 +333,7 @@ func restartTerminal(name, exePath string, run hcRunner, timeout time.Duration) 
 		}
 		if time.Now().After(deadline) {
 			auditUpdate(fmt.Sprintf("restart-terminal %s timeout waiting READY", name))
-			return fmt.Errorf("hc terminal %s 已啟動但 %s 內未出現 READY（最後輸出: %s）",
+			return fmt.Errorf(tr("hc terminal %s 已啟動但 %s 內未出現 READY（最後輸出: %s）"),
 				name, timeout, strings.TrimSpace(out))
 		}
 		time.Sleep(time.Second)
@@ -371,27 +371,27 @@ func cmdUpdate(args []string) int {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 1
 	}
-	fmt.Printf("更新完成: %s -> %s\n", res.OldVersion, res.NewVersion)
+	fmt.Printf(tr("更新完成: %s -> %s\n"), res.OldVersion, res.NewVersion)
 	if res.BackupPath != "" {
-		fmt.Println("舊版備份:", res.BackupPath)
+		fmt.Println(tr("舊版備份:"), res.BackupPath)
 	}
-	fmt.Println("執行中的舊程序不受影響；TUI 重開後使用新版。")
+	fmt.Println(tr("執行中的舊程序不受影響；TUI 重開後使用新版。"))
 	if restart {
 		exe := filepath.Join(dir, "muse.exe")
 		if err := restartFileMCPDaemon(exe, nil, 15*time.Second); err != nil {
 			if errors.Is(err, errLegacyPortBusy) {
-				fmt.Fprintln(os.Stderr, "注意:", err)
+				fmt.Fprintln(os.Stderr, tr("注意:"), err)
 			} else {
-				fmt.Fprintln(os.Stderr, "file MCP daemon 重啟失敗:", err)
+				fmt.Fprintln(os.Stderr, tr("file MCP daemon 重啟失敗:"), err)
 			}
 		} else {
-			fmt.Println("file MCP daemon 已用新版重啟（127.0.0.1:8765）。")
+			fmt.Println(tr("file MCP daemon 已用新版重啟（127.0.0.1:8765）。"))
 		}
 		if err := restartTerminal(name, exe, nil, 60*time.Second); err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			return 1
 		}
-		fmt.Printf("hc terminal %s 已用新版重啟並 READY。\n", name)
+		fmt.Printf(tr("hc terminal %s 已用新版重啟並 READY。\n"), name)
 	}
 	return 0
 }
@@ -412,6 +412,6 @@ func cmdRestartTerminal(args []string) int {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 1
 	}
-	fmt.Printf("hc terminal %s 已重啟並 READY（%s）。\n", name, exe)
+	fmt.Printf(tr("hc terminal %s 已重啟並 READY（%s）。\n"), name, exe)
 	return 0
 }

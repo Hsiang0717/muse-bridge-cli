@@ -21,14 +21,14 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 	case "/project":
 		if len(parts) < 2 {
 			// Switching is a menu, not chat text.
-			return m.openArgMenu("/project ", "沒有專案可切換（/project <路徑> 加入）")
+			return m.openArgMenu("/project ", tr("沒有專案可切換（/project <路徑> 加入）"))
 		}
 		path, err := setProject(strings.Join(parts[1:], " "))
 		if err != nil {
-			m.setNotice("切換專案失敗: " + err.Error())
+			m.setNotice(tr("切換專案失敗: ") + err.Error())
 		} else {
 			m.files, m.filesRoot = nil, ""
-			m.setNotice("已切換專案: " + path + "（file MCP 根目錄已跟隨）")
+			m.setNotice(tr("已切換專案: ") + path + tr("（file MCP 根目錄已跟隨）"))
 			m.refresh()
 			return tea.Batch(initSessionCmd(m.sender), hcStatusCmd())
 		}
@@ -38,29 +38,29 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 		m.clearSelection()
 		m.pendingPartial = nil
 		m.lines = welcomeLinesForWidth(m.sess, m.sessReady, m.hc, max(m.view.Width, 40))
-		m.setNotice("已清除畫面")
+		m.setNotice(tr("已清除畫面"))
 	case "/status":
 		projects, current := listProjects()
-		m.openPanel("/status 狀態", []string{
-			fmt.Sprintf("專案: %s（%s，共 %d 個）", projectDisplayName(current), current, len(projects)),
+		m.openPanel(tr("/status 狀態"), []string{
+			fmt.Sprintf(tr("專案: %s（%s，共 %d 個）"), projectDisplayName(current), current, len(projects)),
 			"Session: " + m.sess.label(),
 			fileMCPStatusText(true),
 			"Herdr/" + m.hc.text(true),
-			fmt.Sprintf("待核准: %d · 其他 agent: hc send muse \"...\"", len(m.pending)),
+			fmt.Sprintf(tr("待核准: %d · 其他 agent: hc send muse \"...\""), len(m.pending)),
 		}, nil, 0)
 	case "/attach":
 		arg := strings.TrimSpace(strings.TrimPrefix(text, "/attach"))
 		if arg == "" {
-			return m.openArgMenu("/attach ", "專案裡沒有可附加的檔案")
+			return m.openArgMenu("/attach ", tr("專案裡沒有可附加的檔案"))
 		}
 		if strings.EqualFold(arg, "clear") {
 			m.pendingAttachments = nil
-			m.setNotice("已清除待上傳附件")
+			m.setNotice(tr("已清除待上傳附件"))
 			break
 		}
 		resolved, _, err := validateAttachmentPath(arg, currentProject())
 		if err != nil {
-			m.setNotice("無法附加: " + err.Error())
+			m.setNotice(tr("無法附加: ") + err.Error())
 			break
 		}
 		dup := false
@@ -73,41 +73,41 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 		if !dup {
 			m.pendingAttachments = append(m.pendingAttachments, resolved)
 		}
-		m.setNotice(attachInfo(resolved) + "（將於下一則訊息上傳；/attach clear 清除）")
+		m.setNotice(attachInfo(resolved) + tr("（將於下一則訊息上傳；/attach clear 清除）"))
 	case "/history":
 		if len(m.history) == 0 {
-			m.setNotice("還沒有輸入歷史")
+			m.setNotice(tr("還沒有輸入歷史"))
 			break
 		}
 		items := make([]panelItem, len(m.history))
 		for i, h := range m.history {
 			items[i] = panelItem{Label: firstLine(h), Insert: h}
 		}
-		m.openPanel("/history 輸入歷史（Enter 填入）", nil, items, len(items)-1)
+		m.openPanel(tr("/history 輸入歷史（Enter 填入）"), nil, items, len(items)-1)
 	case "/search":
 		m.slashSearch(parts)
 	case "/export":
 		arg := strings.TrimSpace(strings.TrimPrefix(text, "/export"))
 		path, err := exportTranscript(m.lines, currentProject(), m.sess.label(), arg)
 		if err != nil {
-			m.setNotice("匯出失敗: " + err.Error())
+			m.setNotice(tr("匯出失敗: ") + err.Error())
 		} else {
-			m.setNotice("已匯出對話: " + path)
+			m.setNotice(tr("已匯出對話: ") + path)
 		}
 	case "/copy":
 		if m.lastReply == "" {
-			m.setNotice("還沒有可複製的回覆")
+			m.setNotice(tr("還沒有可複製的回覆"))
 		} else if err := clipboardWrite(sanitizeDisplayText(m.lastReply)); err != nil {
-			m.setNotice("複製失敗: " + err.Error())
+			m.setNotice(tr("複製失敗: ") + err.Error())
 		} else {
-			m.setNotice("已複製上一則回覆到剪貼簿")
+			m.setNotice(tr("已複製上一則回覆到剪貼簿"))
 		}
 	case "/theme":
 		if len(parts) < 2 {
-			return m.openArgMenu("/theme ", "主題選單無法開啟")
+			return m.openArgMenu("/theme ", tr("主題選單無法開啟"))
 		}
 		if applyTheme(parts[1]) {
-			m.setNotice("主題: " + parts[1] + "（已套用）")
+			m.setNotice(tr("主題: ") + parts[1] + tr("（已套用）"))
 		} else {
 			m.setNotice(themeUsageText())
 		}
@@ -130,7 +130,7 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 		m.slashDiff(parts)
 	case "/bell":
 		if len(parts) < 2 {
-			return m.openArgMenu("/bell ", "鈴聲選單無法開啟")
+			return m.openArgMenu("/bell ", tr("鈴聲選單無法開啟"))
 		}
 		switch parts[1] {
 		case "on":
@@ -138,15 +138,15 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 		case "off":
 			m.bellOnReply = false
 		default:
-			m.setNotice("用法: /bell [on|off]")
+			m.setNotice(tr("用法: /bell [on|off]"))
 			m.refresh()
 			return nil
 		}
-		state := "關"
+		state := tr("關")
 		if m.bellOnReply {
-			state = "開"
+			state = tr("開")
 		}
-		m.setNotice("回覆完成鈴聲: " + state)
+		m.setNotice(tr("回覆完成鈴聲: ") + state)
 	case "/agents":
 		return m.slashAgents(parts)
 	case "/skills":
@@ -154,11 +154,11 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 	case "/skill":
 		m.reloadSkills()
 		if len(parts) < 2 {
-			return m.openArgMenu("/skill ", "沒有找到 Agent Skills")
+			return m.openArgMenu("/skill ", tr("沒有找到 Agent Skills"))
 		}
 		sk, ok := findSkill(m.skills, parts[1])
 		if !ok {
-			m.setNotice("找不到 skill: " + parts[1] + "（/skills 看清單）")
+			m.setNotice(tr("找不到 skill: ") + parts[1] + tr("（/skills 看清單）"))
 			break
 		}
 		return m.invokeSkill(sk, strings.Join(parts[2:], " "))
@@ -180,31 +180,31 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 		if cmd, handled := m.slashDynamic(text, parts); handled {
 			return cmd
 		}
-		m.setNotice("未知指令: " + parts[0] + "（/help 看說明）")
+		m.setNotice(tr("未知指令: ") + parts[0] + tr("（/help 看說明）"))
 	}
 	m.refresh()
 	return nil
 }
 
 func (m *tuiModel) slashHelp() {
-	lines := []string{"指令（輸入 / 開選單，↑↓ 選擇，Tab 填入，Enter 確認）:", ""}
+	lines := []string{tr("指令（輸入 / 開選單，↑↓ 選擇，Tab 填入，Enter 確認）:"), ""}
 	for _, c := range allSlashCommands(m.skills) {
 		label := "/" + c.Name
 		if c.Args != "" {
-			label += " " + c.Args
+			label += " " + tr(c.Args)
 		}
-		lines = append(lines, "  "+label+"  —  "+c.Desc)
+		lines = append(lines, "  "+label+"  —  "+trDesc(c.Desc))
 	}
 	lines = append(lines, "")
 	lines = append(lines, shortcutLines()...)
-	m.openPanel("/help 指令與快捷鍵", lines, nil, 0)
+	m.openPanel(tr("/help 指令與快捷鍵"), lines, nil, 0)
 }
 
 func (m *tuiModel) slashSearch(parts []string) {
 	if len(parts) < 2 {
 		m.input.SetValue("/search ")
 		m.input.CursorEnd()
-		m.setNotice("輸入關鍵字後 Enter 搜尋目前畫面")
+		m.setNotice(tr("輸入關鍵字後 Enter 搜尋目前畫面"))
 		return
 	}
 	kw := strings.Join(parts[1:], " ")
@@ -216,7 +216,7 @@ func (m *tuiModel) slashSearch(parts []string) {
 		}
 	}
 	if len(items) == 0 {
-		m.setNotice("找不到: " + sanitizeDisplayText(kw))
+		m.setNotice(tr("找不到: ") + sanitizeDisplayText(kw))
 	} else {
 		m.openPanel("/search "+sanitizeDisplayText(kw), nil, items, 0)
 	}
@@ -230,18 +230,18 @@ func (m *tuiModel) slashDiff(parts []string) {
 	switch arg {
 	case "expand", "on":
 		m.diffExpanded = true
-		m.setNotice("Diff 顯示: 自動展開（新修改生效）")
+		m.setNotice(tr("Diff 顯示: 自動展開（新修改生效）"))
 	case "collapse", "off":
 		m.diffExpanded = false
-		m.setNotice("Diff 顯示: 預設摺疊（用 /diff 檢視細節）")
+		m.setNotice(tr("Diff 顯示: 預設摺疊（用 /diff 檢視細節）"))
 	case "":
 		if len(m.recentDiffs) == 0 {
-			m.setNotice("還沒有檔案修改紀錄")
+			m.setNotice(tr("還沒有檔案修改紀錄"))
 		} else {
-			m.openPanel("/diff 近期修改", m.diffPanelLines(), nil, 0)
+			m.openPanel(tr("/diff 近期修改"), m.diffPanelLines(), nil, 0)
 		}
 	default:
-		m.setNotice("用法: /diff [expand|collapse]")
+		m.setNotice(tr("用法: /diff [expand|collapse]"))
 	}
 }
 
@@ -269,13 +269,13 @@ func (m *tuiModel) slashAgents(parts []string) tea.Cmd {
 	switch {
 	case len(parts) > 1 && parts[1] == "reload":
 		clearAgentsInjected(m.sess.ID)
-		m.setNotice("AGENTS.md 將在下一則訊息重新注入")
+		m.setNotice(tr("AGENTS.md 將在下一則訊息重新注入"))
 	case len(parts) > 1 && parts[1] == "view":
-		m.openPanel("/agents 常駐指令", agentsStatusLines(currentProject(), home), nil, 0)
+		m.openPanel(tr("/agents 常駐指令"), agentsStatusLines(currentProject(), home), nil, 0)
 	case len(parts) > 1:
-		m.setNotice("用法: /agents [view|reload]")
+		m.setNotice(tr("用法: /agents [view|reload]"))
 	default:
-		return m.openArgMenu("/agents ", "常駐指令選單無法開啟")
+		return m.openArgMenu("/agents ", tr("常駐指令選單無法開啟"))
 	}
 	m.refresh()
 	return nil
@@ -287,21 +287,21 @@ func (m *tuiModel) slashSkills(parts []string) tea.Cmd {
 		if sk, ok := findSkill(m.skills, parts[1]); ok {
 			return m.invokeSkill(sk, strings.Join(parts[2:], " "))
 		}
-		m.setNotice("找不到 skill: " + parts[1] + "（/skills 看清單）")
+		m.setNotice(tr("找不到 skill: ") + parts[1] + tr("（/skills 看清單）"))
 		m.refresh()
 		return nil
 	}
 	if len(m.skills) == 0 {
 		home, _ := os.UserHomeDir()
-		lines := []string{"沒有找到 Agent Skills。放置位置（任一即可）:", ""}
+		lines := []string{tr("沒有找到 Agent Skills。放置位置（任一即可）:"), ""}
 		for _, r := range skillRoots(currentProject(), home) {
-			lines = append(lines, "  "+filepath.Join(r.Dir, "<名稱>", "SKILL.md"))
+			lines = append(lines, "  "+filepath.Join(r.Dir, tr("<名稱>"), "SKILL.md"))
 		}
 		m.openPanel("/skills Agent Skills", lines, nil, 0)
 		m.refresh()
 		return nil
 	}
-	return m.openArgMenu("/skills ", "沒有找到 Agent Skills")
+	return m.openArgMenu("/skills ", tr("沒有找到 Agent Skills"))
 }
 
 func (m *tuiModel) slashDynamic(text string, parts []string) (tea.Cmd, bool) {
@@ -318,7 +318,7 @@ func (m *tuiModel) slashDynamic(text string, parts []string) (tea.Cmd, bool) {
 			if m.busy {
 				m.expireActiveOptions()
 				m.queue = append(m.queue, expanded)
-				m.setNotice("已排入佇列（/" + cc.Name + "）")
+				m.setNotice(tr("已排入佇列（/") + cc.Name + "）")
 				m.refresh()
 				return nil, true
 			}
@@ -352,7 +352,7 @@ func (m *tuiModel) sessionSlash(parts []string) tea.Cmd {
 		if name == "" {
 			m.input.SetValue("/session new ")
 			m.input.CursorEnd()
-			m.setNotice("輸入 sub-agent 名稱後 Enter 建立")
+			m.setNotice(tr("輸入 sub-agent 名稱後 Enter 建立"))
 			m.refresh()
 			return nil
 		}

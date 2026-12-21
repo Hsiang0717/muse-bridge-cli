@@ -93,24 +93,24 @@ func discoverAgentsFiles(project, home string, mentionPaths []string) []agentsFi
 	if home != "" {
 		// Global compat files first, muse's own last (wins).
 		cands = append(cands,
-			struct{ Path, Source string }{filepath.Join(home, ".codex", "AGENTS.md"), "全域（Codex 相容）"},
-			struct{ Path, Source string }{filepath.Join(home, ".claude", "CLAUDE.md"), "全域（Claude 相容）"},
-			struct{ Path, Source string }{filepath.Join(home, ".agents", "AGENTS.md"), "全域（.agents）"},
+			struct{ Path, Source string }{filepath.Join(home, ".codex", "AGENTS.md"), tr("全域（Codex 相容）")},
+			struct{ Path, Source string }{filepath.Join(home, ".claude", "CLAUDE.md"), tr("全域（Claude 相容）")},
+			struct{ Path, Source string }{filepath.Join(home, ".agents", "AGENTS.md"), tr("全域（.agents）")},
 		)
 		if fileExists(filepath.Join(home, ".muse", "AGENTS.override.md")) {
 			cands = append(cands, struct{ Path, Source string }{
-				filepath.Join(home, ".muse", "AGENTS.override.md"), "全域"})
+				filepath.Join(home, ".muse", "AGENTS.override.md"), tr("全域")})
 		} else {
 			cands = append(cands, struct{ Path, Source string }{
-				filepath.Join(home, ".muse", "AGENTS.md"), "全域"})
+				filepath.Join(home, ".muse", "AGENTS.md"), tr("全域")})
 		}
 		cands = append(cands, struct{ Path, Source string }{
-			filepath.Join(home, ".muse", "MUSE.md"), "全域（Muse）"})
+			filepath.Join(home, ".muse", "MUSE.md"), tr("全域（Muse）")})
 	}
 	if project != "" {
-		cands = append(cands, agentsCandidates(project, "專案")...)
+		cands = append(cands, agentsCandidates(project, tr("專案"))...)
 		for _, dir := range nestedAgentsDirs(project, mentionPaths) {
-			cands = append(cands, agentsCandidates(dir, "巢狀")...)
+			cands = append(cands, agentsCandidates(dir, tr("巢狀"))...)
 		}
 	}
 	seen := map[string]bool{}
@@ -395,19 +395,19 @@ func agentsInjection(sessionID, project, home, text string) (block, fingerprint 
 func agentsStatusLines(project, home string) []string {
 	files := discoverAgentsFiles(project, home, nil)
 	if len(files) == 0 {
-		return []string{"AGENTS.md：未載入（專案根目錄放 AGENTS.md，或 ~/.muse/AGENTS.md 全域）"}
+		return []string{tr("AGENTS.md：未載入（專案根目錄放 AGENTS.md，或 ~/.muse/AGENTS.md 全域）")}
 	}
 	total := 0
-	lines := []string{fmt.Sprintf("AGENTS.md 常駐指令（%d 個檔案）:", len(files))}
+	lines := []string{fmt.Sprintf(tr("AGENTS.md 常駐指令（%d 個檔案）:"), len(files))}
 	for _, f := range files {
 		total += f.Size
 		note := ""
 		if f.Truncated {
-			note = "（已截斷）"
+			note = tr("（已截斷）")
 		}
 		lines = append(lines, fmt.Sprintf("  %s · %s · %d bytes%s", f.Source, f.Path, f.Size, note))
 	}
-	lines = append(lines, fmt.Sprintf("  合計 %d / %d bytes；session 首次訊息注入，/agents reload 重新注入",
+	lines = append(lines, fmt.Sprintf(tr("  合計 %d / %d bytes；session 首次訊息注入，/agents reload 重新注入"),
 		total, agentsCapBytes))
 	return lines
 }
@@ -424,6 +424,6 @@ func agentsWelcomeText(project, home string) string {
 		total += f.Size
 		names[i] = filepath.Base(f.Path)
 	}
-	return fmt.Sprintf("AGENTS.md 已載入: %s（%d bytes，/agents 查看）",
+	return fmt.Sprintf(tr("AGENTS.md 已載入: %s（%d bytes，/agents 查看）"),
 		strings.Join(names, " + "), total)
 }

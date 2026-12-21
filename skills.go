@@ -43,7 +43,7 @@ type agentSkill struct {
 func skillRoots(project, home string) []struct{ Dir, Source string } {
 	var roots []struct{ Dir, Source string }
 	for _, base := range []struct{ Root, Label string }{
-		{project, "專案"}, {home, "使用者"},
+		{project, tr("專案")}, {home, tr("使用者")},
 	} {
 		if base.Root == "" {
 			continue
@@ -217,7 +217,7 @@ func skillSlashCommands(skills []agentSkill) []slashCommand {
 			desc = "Agent Skill"
 		}
 		out = append(out, slashCommand{
-			Name: sk.Name, Desc: "skill：" + desc, Args: "[參數]",
+			Name: sk.Name, Desc: tr("skill：") + desc, Args: tr("[參數]"),
 		})
 	}
 	return out
@@ -280,7 +280,7 @@ func (m *tuiModel) invokeSkill(sk agentSkill, args string) tea.Cmd {
 	if m.busy {
 		m.expireActiveOptions()
 		m.queue = append(m.queue, msg)
-		m.setNotice(fmt.Sprintf("已排入佇列 #%d：skill %s", len(m.queue), display))
+		m.setNotice(fmt.Sprintf(tr("已排入佇列 #%d：skill %s"), len(m.queue), display))
 		m.refresh()
 		return nil
 	}
@@ -296,11 +296,11 @@ func cmdSkills(args []string) int {
 	home, _ := os.UserHomeDir()
 	proj := currentProject()
 	skills := discoverSkills(proj, home)
-	fmt.Println("專案:", proj)
+	fmt.Println(tr("專案:"), proj)
 	if len(skills) == 0 {
-		fmt.Println("沒有找到 Agent Skills。放置位置（任一即可）:")
+		fmt.Println(tr("沒有找到 Agent Skills。放置位置（任一即可）:"))
 		for _, r := range skillRoots(proj, home) {
-			fmt.Println(" ", filepath.Join(r.Dir, "<名稱>", "SKILL.md"))
+			fmt.Println(" ", filepath.Join(r.Dir, tr("<名稱>"), "SKILL.md"))
 		}
 		return 0
 	}
@@ -308,9 +308,9 @@ func cmdSkills(args []string) int {
 	for _, sk := range skills {
 		invoke := "/" + sk.Name
 		if builtin[sk.Name] {
-			invoke = "/skill " + sk.Name + "（與內建指令同名）"
+			invoke = "/skill " + sk.Name + tr("（與內建指令同名）")
 		}
-		fmt.Printf("%s\t%s\n  呼叫: %s [參數] · 來源: %s\n  %s\n",
+		fmt.Printf(tr("%s\t%s\n  呼叫: %s [參數] · 來源: %s\n  %s\n"),
 			sk.Name, sk.Desc, invoke, sk.Source, sk.Path)
 	}
 	return 0

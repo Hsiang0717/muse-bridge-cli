@@ -92,7 +92,7 @@ func reexecMuse(exePath string, args []string) int {
 		if errors.As(err, &ee) {
 			return ee.ExitCode()
 		}
-		fmt.Fprintln(os.Stderr, "重啟失敗:", err)
+		fmt.Fprintln(os.Stderr, tr("重啟失敗:"), err)
 		return 1
 	}
 	return 0

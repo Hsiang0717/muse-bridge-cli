@@ -265,7 +265,7 @@ func (m *tuiModel) handleGlobalComposeShortcut(msg tea.KeyMsg) (bool, tea.Cmd) {
 		m.input.Reset()
 		m.comp = completionState{}
 		m.layout()
-		m.notice = fmt.Sprintf("多行輸入中（%d 行，Enter 送出）", len(m.multiLines))
+		m.notice = fmt.Sprintf(tr("多行輸入中（%d 行，Enter 送出）"), len(m.multiLines))
 		m.noticeTicks = 6
 		return true, nil
 	}
@@ -522,13 +522,13 @@ func (m *tuiModel) interruptActiveTurn() tea.Cmd {
 	if m.stream != "" {
 		start := len(m.lines)
 		m.lines = append(m.lines, museStyle.Render("Muse"), m.stream,
-			toolStyle.Render("（已中斷顯示；回覆完成後會取代這段）"), "")
+			toolStyle.Render(tr("（已中斷顯示；回覆完成後會取代這段）")), "")
 		m.pendingPartial = &partialBlock{
 			start: start, count: 4,
 			norm: normalizeForDedupe(m.stream),
 		}
 	} else {
-		m.lines = append(m.lines, toolStyle.Render("（已中斷等待回覆）"), "")
+		m.lines = append(m.lines, toolStyle.Render(tr("（已中斷等待回覆）")), "")
 	}
 	m.stream, m.tools = "", nil
 	m.updatePlaceholder()
@@ -570,7 +570,7 @@ func (m *tuiModel) handleSubmitEnter() tea.Cmd {
 		m.expireActiveOptions()
 		m.queue = append(m.queue, text)
 		m.lines = append(m.lines, toolStyle.Render(
-			fmt.Sprintf("（已排入佇列 #%d）%s", len(m.queue), firstLine(text))))
+			fmt.Sprintf(tr("（已排入佇列 #%d）%s"), len(m.queue), firstLine(text))))
 		m.refresh()
 		return nil
 	}

@@ -55,7 +55,7 @@ func searchHistory(history []string, query string, fromIdx int) int {
 
 func transcriptText(lines []string, project, sessionLabel string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Muse 對話匯出\n\n- 專案: %s\n- Session: %s\n- 匯出時間: %s\n\n",
+	fmt.Fprintf(&b, tr("# Muse 對話匯出\n\n- 專案: %s\n- Session: %s\n- 匯出時間: %s\n\n"),
 		project, sessionLabel, time.Now().Format("2006-01-02 15:04:05"))
 	for _, l := range lines {
 		// Central sanitizer: never export internal markers
@@ -133,10 +133,10 @@ func shellCmd(command, dir string) tea.Cmd {
 		out, err := c.CombinedOutput()
 		text := strings.TrimRight(string(out), "\r\n")
 		if len(text) > 8000 {
-			text = truncateUTF8(text, 8000) + "\n…（輸出截斷）"
+			text = truncateUTF8(text, 8000) + tr("\n…（輸出截斷）")
 		}
 		if ctx.Err() == context.DeadlineExceeded {
-			err = fmt.Errorf("命令執行超時（%s）", shellCmdTimeout)
+			err = fmt.Errorf(tr("命令執行超時（%s）"), shellCmdTimeout)
 		}
 		return shellMsg{cmd: command, out: text, err: err}
 	}
@@ -207,7 +207,7 @@ func queueNotice(queue []string) string {
 	if len(queue) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("佇列 %d 則（回覆後自動送出，Esc 空輸入可收回）", len(queue))
+	return fmt.Sprintf(tr("佇列 %d 則（回覆後自動送出，Esc 空輸入可收回）"), len(queue))
 }
 
 // --- custom slash commands (.muse/commands/*.md) ---
@@ -260,14 +260,14 @@ func loadCustomCommands(projectDir string) []customCommand {
 				continue
 			}
 			seen[key] = true
-			desc := "自訂指令"
+			desc := tr("自訂指令")
 			for _, line := range strings.Split(body, "\n") {
 				t := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#"))
 				if t != "" {
 					if r := []rune(t); len(r) > 36 {
 						t = string(r[:36]) + "…"
 					}
-					desc = "[自訂] " + t
+					desc = tr("[自訂] ") + t
 					break
 				}
 			}

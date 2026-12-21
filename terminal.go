@@ -166,7 +166,7 @@ func cmdTerminal(args []string) int {
 	// binding :8765 inside the terminal process or clobbering the
 	// daemon's default root when --project is specified.
 	if _, err := ensureFileMCPDaemonNoSync(projPath); err != nil {
-		fmt.Fprintln(os.Stderr, "file MCP daemon 未啟動:", err)
+		fmt.Fprintln(os.Stderr, tr("file MCP daemon 未啟動:"), err)
 	}
 	s := &gatewaySender{agentsProject: projPath}
 	if err := s.ensure(); err != nil {
@@ -189,7 +189,7 @@ func cmdTerminal(args []string) int {
 		sess, err = s.resolveTerminalSession()
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "session 解析失敗，改用主對話:", err)
+		fmt.Fprintln(os.Stderr, tr("session 解析失敗，改用主對話:"), err)
 		sess = session{Title: "main"}
 	}
 	// Explicit --session: remember the title so a mid-run 404 can

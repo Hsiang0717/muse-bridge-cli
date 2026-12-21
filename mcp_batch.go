@@ -113,10 +113,10 @@ func appendBatchOutcome(resp *batchResponse, op batchOp, text string, err error,
 	} else {
 		rem := maxBatchOutputBytes - *usedBytes
 		if rem <= 0 {
-			res.Result = "…（batch 總輸出超過 2MB 已截斷）"
+			res.Result = tr("…（batch 總輸出超過 2MB 已截斷）")
 			resp.Truncated = true
 		} else if len(text) > rem {
-			res.Result = text[:rem] + "\n…（batch 總輸出超過 2MB 已截斷）"
+			res.Result = text[:rem] + tr("\n…（batch 總輸出超過 2MB 已截斷）")
 			*usedBytes = maxBatchOutputBytes
 			resp.Truncated = true
 		} else {

@@ -90,12 +90,12 @@ func (m tuiModel) panelView() string {
 	if len(items) > 0 {
 		pos = fmt.Sprintf("（%d/%d）", min(m.panel.Idx+1, len(items)), len(items))
 	}
-	hint := "↑↓ 捲動 · PgUp/PgDn 跳頁 · Home/End 首尾 · Esc 關閉"
+	hint := tr("↑↓ 捲動 · PgUp/PgDn 跳頁 · Home/End 首尾 · Esc 關閉")
 	if len(m.panel.Items) > 0 {
-		hint = "↑↓/Ctrl+P/Ctrl+N 選擇 · Enter 確認 · 打字篩選 · PgUp/PgDn 跳頁 · Esc 取消"
+		hint = tr("↑↓/Ctrl+P/Ctrl+N 選擇 · Enter 確認 · 打字篩選 · PgUp/PgDn 跳頁 · Esc 取消")
 	}
 	if m.width > 0 && m.width < 56 {
-		hint = "↑↓ 選擇 · Enter 確認 · Esc 取消"
+		hint = tr("↑↓ 選擇 · Enter 確認 · Esc 取消")
 	}
 	titleLine := brandBadgeStyle.Render("✦ " + sanitizeDisplayText(m.panel.Title))
 	if pos != "" {
@@ -103,7 +103,7 @@ func (m tuiModel) panelView() string {
 	}
 	hintLine := subtleStyle.Render("  " + hint)
 	if m.panel.Query != "" {
-		hintLine = "  " + noticeStyle.Render("篩選: "+m.panel.Query) + subtleStyle.Render(" · "+hint)
+		hintLine = "  " + noticeStyle.Render(tr("篩選: ")+m.panel.Query) + subtleStyle.Render(" · "+hint)
 	}
 	rows := []string{
 		truncateLine(titleLine, m.width),
@@ -112,7 +112,7 @@ func (m tuiModel) panelView() string {
 	contentRows := m.panelContentRows()
 	if len(m.panel.Items) > 0 {
 		if len(items) == 0 {
-			rows = append(rows, subtleStyle.Render("  沒有符合的項目"))
+			rows = append(rows, subtleStyle.Render(tr("  沒有符合的項目")))
 		}
 		start := 0
 		if m.panel.Idx >= contentRows {
@@ -140,7 +140,7 @@ func (m tuiModel) panelView() string {
 		}
 		if len(lines) > contentRows {
 			rows = append(rows, truncateLine(statusStyle.Render(
-				fmt.Sprintf("  … %d-%d / %d 行", off+1, end, len(lines))), m.width))
+				fmt.Sprintf(tr("  … %d-%d / %d 行"), off+1, end, len(lines))), m.width))
 		}
 	}
 	for len(rows) < h {

@@ -136,7 +136,7 @@ func detectArgMenu(input string, cursor int, files []projectFile, skills []agent
 		for i, p := range projects {
 			desc := p.Path
 			if p.Path == ctx.currentProj {
-				desc += "（目前）"
+				desc += tr("（目前）")
 				preselect = i
 			}
 			items = append(items, completionItem{
@@ -147,10 +147,10 @@ func detectArgMenu(input string, cursor int, files []projectFile, skills []agent
 		}
 	case "session":
 		items = append(items,
-			completionItem{Label: "list", Desc: "列出所有 session", Insert: "/session list", Action: "/session list"},
-			completionItem{Label: "default", Desc: "回專案 agent（與 hc 共用）", Insert: "/session default", Action: "/session default"},
-			completionItem{Label: "main", Desc: "主對話", Insert: "/session main", Action: "/session main"},
-			completionItem{Label: "new …", Desc: "開 sub-agent 實例（接著打名稱）", Insert: "/session new "},
+			completionItem{Label: "list", Desc: tr("列出所有 session"), Insert: "/session list", Action: "/session list"},
+			completionItem{Label: "default", Desc: tr("回專案 agent（與 hc 共用）"), Insert: "/session default", Action: "/session default"},
+			completionItem{Label: "main", Desc: tr("主對話"), Insert: "/session main", Action: "/session main"},
+			completionItem{Label: "new …", Desc: tr("開 sub-agent 實例（接著打名稱）"), Insert: "/session new "},
 		)
 		for _, s := range ctx.sessions {
 			if s.Archived || s.ID == "" {
@@ -158,7 +158,7 @@ func detectArgMenu(input string, cursor int, files []projectFile, skills []agent
 			}
 			desc := s.ID
 			if s.ID == ctx.currentSess {
-				desc += "（目前）"
+				desc += tr("（目前）")
 			}
 			items = append(items, completionItem{
 				Label: s.label(), Desc: desc,
@@ -171,7 +171,7 @@ func detectArgMenu(input string, cursor int, files []projectFile, skills []agent
 			p := tuiThemes[name]
 			desc := p.Desc
 			if name == currentThemeName {
-				desc += "（目前）"
+				desc += tr("（目前）")
 				preselect = i
 			}
 			items = append(items, completionItem{
@@ -194,10 +194,10 @@ func detectArgMenu(input string, cursor int, files []projectFile, skills []agent
 			})
 		}
 	case "bell":
-		for i, it := range []struct{ v, d string }{{"on", "回覆完成鈴聲：開"}, {"off", "回覆完成鈴聲：關"}} {
+		for i, it := range []struct{ v, d string }{{"on", tr("回覆完成鈴聲：開")}, {"off", tr("回覆完成鈴聲：關")}} {
 			desc := it.d
 			if (it.v == "on") == ctx.bellOn {
-				desc += "（目前）"
+				desc += tr("（目前）")
 				preselect = i
 			}
 			items = append(items, completionItem{
@@ -207,8 +207,8 @@ func detectArgMenu(input string, cursor int, files []projectFile, skills []agent
 		}
 	case "agents":
 		items = append(items,
-			completionItem{Label: "查看", Desc: "顯示 AGENTS.md 常駐指令狀態", Insert: "/agents view", Action: "/agents view"},
-			completionItem{Label: "reload", Desc: "下一則訊息重新注入常駐指令", Insert: "/agents reload", Action: "/agents reload"},
+			completionItem{Label: tr("查看"), Desc: tr("顯示 AGENTS.md 常駐指令狀態"), Insert: "/agents view", Action: "/agents view"},
+			completionItem{Label: "reload", Desc: tr("下一則訊息重新注入常駐指令"), Insert: "/agents reload", Action: "/agents reload"},
 		)
 	case "skills", "skill":
 		for _, sk := range skills {
@@ -220,10 +220,10 @@ func detectArgMenu(input string, cursor int, files []projectFile, skills []agent
 		}
 	case "attach":
 		for _, f := range filterProjectFiles(files, query, 50) {
-			desc := "檔案"
+			desc := tr("檔案")
 			action := "/attach " + f.Path
 			if f.Dir {
-				desc = "資料夾（→ 進入）"
+				desc = tr("資料夾（→ 進入）")
 				action = "" // Enter/Tab descends instead of executing
 			}
 			items = append(items, completionItem{
@@ -282,15 +282,15 @@ func menuHint(st completionState, width int) string {
 		pos = ""
 	}
 	if width > 0 && width < 56 {
-		return "  ↑↓ 選擇 · Enter 確認 · Esc 返回" + pos
+		return tr("  ↑↓ 選擇 · Enter 確認 · Esc 返回") + pos
 	}
 	switch st.Kind {
 	case compArg:
-		return "  " + st.Title + " 子選單 · ↑↓ 選擇 · Enter 確認 · Tab 填入 · ←/Esc 返回 · PgUp/PgDn 跳頁" + pos
+		return "  " + st.Title + tr(" 子選單 · ↑↓ 選擇 · Enter 確認 · Tab 填入 · ←/Esc 返回 · PgUp/PgDn 跳頁") + pos
 	case compFile:
-		return "  ↑↓ 選擇 · Enter/Tab 補完 · → 進資料夾 · ← 上一層 · Esc 關閉 · PgUp/PgDn 跳頁" + pos
+		return tr("  ↑↓ 選擇 · Enter/Tab 補完 · → 進資料夾 · ← 上一層 · Esc 關閉 · PgUp/PgDn 跳頁") + pos
 	default:
-		return "  ↑↓ 選擇 · Enter/Tab 補完 · → 子選單 · Esc 關閉 · PgUp/PgDn 跳頁" + pos
+		return tr("  ↑↓ 選擇 · Enter/Tab 補完 · → 子選單 · Esc 關閉 · PgUp/PgDn 跳頁") + pos
 	}
 }
 

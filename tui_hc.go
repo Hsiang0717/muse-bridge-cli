@@ -27,17 +27,17 @@ type hcStatus struct {
 func (h hcStatus) text(detailed bool) string {
 	switch {
 	case !h.Checked:
-		return "hc: 偵測中…"
+		return tr("hc: 偵測中…")
 	case !h.Available:
 		if detailed {
-			return "hc: 未安裝或不在 PATH（Herdr 整合不可用）"
+			return tr("hc: 未安裝或不在 PATH（Herdr 整合不可用）")
 		}
-		return "hc: 未安裝"
+		return tr("hc: 未安裝")
 	case h.Err != "":
 		if detailed {
-			return "hc: 偵測失敗（" + h.Err + "）"
+			return tr("hc: 偵測失敗（") + h.Err + "）"
 		}
-		return "hc: 偵測失敗"
+		return tr("hc: 偵測失敗")
 	case h.Found:
 		s := "hc: " + h.Name
 		if h.Address != "" {
@@ -47,14 +47,14 @@ func (h hcStatus) text(detailed bool) string {
 			s += " " + h.State
 		}
 		if detailed {
-			s += "（其他 agent: hc send muse \"...\"）"
+			s += tr("（其他 agent: hc send muse \"...\"）")
 		}
 		return s
 	default:
 		if detailed {
-			return "hc: 已安裝，未找到 muse terminal（hc run --bg --name muse <muse.exe 路徑> terminal）"
+			return tr("hc: 已安裝，未找到 muse terminal（hc run --bg --name muse <muse.exe 路徑> terminal）")
 		}
-		return "hc: 無 muse terminal"
+		return tr("hc: 無 muse terminal")
 	}
 }
 
@@ -156,7 +156,7 @@ func detectHCStatus() hcStatus {
 	}
 	st, err := parseHCList(out)
 	if err != nil {
-		return hcStatus{Checked: true, Available: true, Err: "hc ls 輸出無法解析"}
+		return hcStatus{Checked: true, Available: true, Err: tr("hc ls 輸出無法解析")}
 	}
 	return st
 }

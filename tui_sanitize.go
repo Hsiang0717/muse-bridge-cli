@@ -88,16 +88,16 @@ func widgetSummary(w displayWidget) string {
 		for i, o := range w.Options {
 			opts[i] = sanitizeDisplayText(o)
 		}
-		s := "[選項：" + strings.Join(opts, " / ") + "]"
+		s := tr("[選項：") + strings.Join(opts, " / ") + "]"
 		if w.Selected != "" {
-			s += "（已選：" + sanitizeDisplayText(w.Selected) + "）"
+			s += tr("（已選：") + sanitizeDisplayText(w.Selected) + "）"
 		}
 		return s
 	}
 	if fb := strings.TrimSpace(sanitizeDisplayText(w.Fallback)); fb != "" {
-		return "[卡片：" + firstLine(fb) + "]"
+		return tr("[卡片：") + firstLine(fb) + "]"
 	}
-	return "[卡片，請在 App 查看]"
+	return tr("[卡片，請在 App 查看]")
 }
 
 const (
@@ -207,9 +207,9 @@ prefixesDone:
 			opts = append(opts, q[1])
 		}
 		if len(opts) == 0 {
-			return "[選項]"
+			return tr("[選項]")
 		}
-		return "[選項：" + strings.Join(opts, " / ") + "]"
+		return tr("[選項：") + strings.Join(opts, " / ") + "]"
 	})
 	// Widget tokens: matched payload -> summary (or nothing when
 	// the caller renders the summary itself); unmatched -> honest
@@ -227,9 +227,9 @@ prefixesDone:
 			}
 			return widgetSummary(w)
 		}
-		return unmatchedWidgetSummary
+		return tr(unmatchedWidgetSummary)
 	})
-	rest = widgetTokenTailRe.ReplaceAllString(rest, unmatchedWidgetSummary)
+	rest = widgetTokenTailRe.ReplaceAllString(rest, tr(unmatchedWidgetSummary))
 	// Terminal protocol markers: drop whole-line ones, summarize
 	// inline mentions so prose about them stays readable.
 	rest = museMarkerRe.ReplaceAllStringFunc(rest, func(m string) string {

@@ -66,7 +66,7 @@ func allSlashCommands(skills []agentSkill) []slashCommand {
 		}
 		args := ""
 		if cc.HasArgs {
-			args = "[參數]"
+			args = tr("[參數]")
 		}
 		cmds = append(cmds, slashCommand{Name: cc.Name, Desc: cc.Desc, Args: args, Category: "custom"})
 	}
@@ -314,7 +314,7 @@ func detectCompletionCtx(input string, cursor int, files []projectFile, skills [
 			for i, c := range cmds {
 				label := "/" + c.Name
 				if c.Args != "" {
-					label += " " + c.Args
+					label += " " + tr(c.Args)
 				}
 				items[i] = completionItem{Label: label, Category: c.Category, Desc: c.Desc, Insert: c.insertText()}
 			}
@@ -340,9 +340,9 @@ func detectCompletionCtx(input string, cursor int, files []projectFile, skills [
 		matches := filterProjectFiles(files, query, 50)
 		items := make([]completionItem, len(matches))
 		for i, f := range matches {
-			desc := "檔案"
+			desc := tr("檔案")
 			if f.Dir {
-				desc = "資料夾"
+				desc = tr("資料夾")
 			}
 			items[i] = completionItem{
 				Label: "@" + f.Path, Desc: desc,

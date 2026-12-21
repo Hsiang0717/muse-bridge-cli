@@ -276,7 +276,7 @@ func (m *tuiModel) slashJobs(parts []string) {
 		id := parts[1]
 		lines, ok := jobLogPanelLines(m.jobs, id, now)
 		if !ok {
-			m.setNotice("找不到 job: " + id + "（/jobs 看清單）")
+			m.setNotice(tr("找不到 job: ") + id + tr("（/jobs 看清單）"))
 			return
 		}
 		m.openPanel(jobLogPanelPrefix+id, lines, nil, 0)
@@ -284,14 +284,14 @@ func (m *tuiModel) slashJobs(parts []string) {
 		return
 	}
 	if len(m.jobs) == 0 {
-		m.openPanel("/jobs 背景任務", []string{"目前沒有背景 job。", "長時間指令（>20s）會自動轉背景，或由 agent 用 job_start 啟動。"}, nil, 0)
+		m.openPanel(tr("/jobs 背景任務"), []string{tr("目前沒有背景 job。"), tr("長時間指令（>20s）會自動轉背景，或由 agent 用 job_start 啟動。")}, nil, 0)
 		return
 	}
 	items := make([]panelItem, len(m.jobs))
 	for i, j := range m.jobs {
 		items[i] = panelItem{Label: j.panelLabel(now), Desc: j.panelDesc(), Action: "/jobs " + j.ID}
 	}
-	m.openPanel("/jobs 背景任務（Enter 看 log）", nil, items, 0)
+	m.openPanel(tr("/jobs 背景任務（Enter 看 log）"), nil, items, 0)
 }
 
 func jobLogPanelLines(jobs []tuiJob, id string, now time.Time) ([]string, bool) {
@@ -305,7 +305,7 @@ func jobLogPanelLines(jobs []tuiJob, id string, now time.Time) ([]string, bool) 
 		}
 		head := []string{
 			fmt.Sprintf("%s %s · %s · %s", jobStatusIcon(j.Status), label, j.Status, j.elapsed(now)),
-			fmt.Sprintf("%s · 開始 %s · log %s", j.ID, j.StartedAt.Format("15:04:05"), j.LogPath),
+			fmt.Sprintf(tr("%s · 開始 %s · log %s"), j.ID, j.StartedAt.Format("15:04:05"), j.LogPath),
 			"",
 		}
 		return append(head, readJobLogTailLines(j.LogPath, 256*1024, 500)...), true
@@ -318,12 +318,12 @@ func jobLogPanelLines(jobs []tuiJob, id string, now time.Time) ([]string, bool) 
 func readJobLogTailLines(path string, maxBytes int64, maxLines int) []string {
 	f, err := os.Open(path)
 	if err != nil {
-		return []string{"（log 讀不到: " + err.Error() + "）"}
+		return []string{tr("（log 讀不到: ") + err.Error() + "）"}
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return []string{"（log 讀不到: " + err.Error() + "）"}
+		return []string{tr("（log 讀不到: ") + err.Error() + "）"}
 	}
 	start := fi.Size() - maxBytes
 	if start < 0 {
@@ -331,22 +331,22 @@ func readJobLogTailLines(path string, maxBytes int64, maxLines int) []string {
 	}
 	buf := make([]byte, fi.Size()-start)
 	if _, err := f.ReadAt(buf, start); err != nil && len(buf) == 0 {
-		return []string{"（log 讀不到: " + err.Error() + "）"}
+		return []string{tr("（log 讀不到: ") + err.Error() + "）"}
 	}
 	text := strings.ReplaceAll(string(buf), "\r\n", "\n")
 	lines := strings.Split(text, "\n")
 	if start > 0 && len(lines) > 1 {
 		lines = lines[1:] // first line may be cut mid-way
-		lines = append([]string{"…（log 較長，只顯示尾段）"}, lines...)
+		lines = append([]string{tr("…（log 較長，只顯示尾段）")}, lines...)
 	}
 	if len(lines) > maxLines {
-		lines = append([]string{"…（只顯示最後 " + fmt.Sprint(maxLines) + " 行）"}, lines[len(lines)-maxLines:]...)
+		lines = append([]string{tr("…（只顯示最後 ") + fmt.Sprint(maxLines) + tr(" 行）")}, lines[len(lines)-maxLines:]...)
 	}
 	for i, l := range lines {
 		lines[i] = sanitizeDisplayText(strings.TrimRight(l, "\r"))
 	}
 	if len(lines) == 1 && lines[0] == "" {
-		return []string{"（log 目前是空的）"}
+		return []string{tr("（log 目前是空的）")}
 	}
 	return lines
 }

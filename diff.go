@@ -215,7 +215,7 @@ func formatDiffSummaryLine(d diffEntry) string {
 	if add > 0 || del > 0 {
 		stat = "  " + successStyle.Render(fmt.Sprintf("+%d", add)) + " " + errorStyle.Render(fmt.Sprintf("-%d", del))
 	}
-	return toolGutterStyle.Render("  ╭─ ") + toolStyle.Render("✎ 修改檔案 "+sanitizeDisplayText(d.Path)) +
+	return toolGutterStyle.Render("  ╭─ ") + toolStyle.Render(tr("✎ 修改檔案 ")+sanitizeDisplayText(d.Path)) +
 		stat + subtleStyle.Render("  /diff")
 }
 

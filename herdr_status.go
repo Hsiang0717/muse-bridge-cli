@@ -161,7 +161,7 @@ func parseHCSendTarget(argv []string) string {
 func formatHCForeground(getJSON []byte) string {
 	var m map[string]any
 	if err := json.Unmarshal(getJSON, &m); err != nil {
-		return "[hc-target] foreground unknown (hc get 輸出無法解析)"
+		return tr("[hc-target] foreground unknown (hc get 輸出無法解析)")
 	}
 	fg, _ := m["foreground"].(map[string]any)
 	name := strField(fg, "name")
@@ -187,7 +187,7 @@ func formatHCForeground(getJSON []byte) string {
 func hcTargetInfo(target string, env []string) string {
 	path, err := exec.LookPath("hc")
 	if err != nil {
-		return "[hc-target] foreground unknown (hc 未安裝)"
+		return tr("[hc-target] foreground unknown (hc 未安裝)")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -196,7 +196,7 @@ func hcTargetInfo(target string, env []string) string {
 	cmd.Env = env
 	out, err := cmd.Output()
 	if err != nil {
-		return "[hc-target] foreground unknown (hc get " + target + " 失敗)"
+		return "[hc-target] foreground unknown (hc get " + target + tr(" 失敗)")
 	}
 	return formatHCForeground(out)
 }

@@ -66,7 +66,7 @@ func parseApprovals(d map[string]any, nowMs int64) []approval {
 			}
 		}
 		if a.Title == "" {
-			a.Title = "核准請求"
+			a.Title = tr("核准請求")
 		}
 		var details []string
 		for _, k := range []string{"short_explanation", "purpose_summary", "scope_summary"} {

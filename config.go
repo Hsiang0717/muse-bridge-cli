@@ -279,10 +279,10 @@ func setProject(pathOrName string) (string, error) {
 	}
 	info, err := os.Stat(abs)
 	if err != nil {
-		return "", fmt.Errorf("專案路徑不存在: %s", abs)
+		return "", fmt.Errorf(tr("專案路徑不存在: %s"), abs)
 	}
 	if !info.IsDir() {
-		return "", fmt.Errorf("專案路徑不是資料夾: %s", abs)
+		return "", fmt.Errorf(tr("專案路徑不是資料夾: %s"), abs)
 	}
 	found := false
 	for _, p := range cfgVal.Projects {
@@ -336,10 +336,10 @@ func resolveOrRegisterProject(pathOrName string) (string, error) {
 	}
 	info, err := os.Stat(abs)
 	if err != nil {
-		return "", fmt.Errorf("專案路徑不存在: %s", abs)
+		return "", fmt.Errorf(tr("專案路徑不存在: %s"), abs)
 	}
 	if !info.IsDir() {
-		return "", fmt.Errorf("專案路徑不是資料夾: %s", abs)
+		return "", fmt.Errorf(tr("專案路徑不是資料夾: %s"), abs)
 	}
 	found := false
 	for _, p := range cfgVal.Projects {

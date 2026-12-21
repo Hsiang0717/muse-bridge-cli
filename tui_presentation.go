@@ -53,16 +53,16 @@ func presentationFallbackLines(e map[string]any) []string {
 			title = sanitizeDisplayText(m[1])
 		}
 	}
-	label := "卡片"
+	label := tr("卡片")
 	switch kind {
 	case "file":
-		label = "檔案"
+		label = tr("檔案")
 	case "browser_task":
-		label = "瀏覽器任務"
+		label = tr("瀏覽器任務")
 	case "":
 		// Unknown shape: still show whatever text exists.
 	default:
-		label = "卡片:" + sanitizeDisplayText(kind)
+		label = tr("卡片:") + sanitizeDisplayText(kind)
 	}
 	if title == "" {
 		title = sanitizeDisplayText(firstLine(fallback))
@@ -73,7 +73,7 @@ func presentationFallbackLines(e map[string]any) []string {
 		}
 	}
 	if title == "" && link == "" {
-		return []string{"[" + label + "，請在 App 查看]"}
+		return []string{"[" + label + tr("，請在 App 查看]")}
 	}
 	lines := []string{"[" + label + "] " + title}
 	if kind == "browser_task" {
@@ -107,7 +107,7 @@ func browserTaskDetailLines(p map[string]any) []string {
 		head = append(head, s)
 	}
 	if n, ok := data["step_count"].(float64); ok && n > 0 {
-		head = append(head, fmt.Sprintf("%d 步", int(n)))
+		head = append(head, fmt.Sprintf(tr("%d 步"), int(n)))
 	}
 	if node := sanitizeDisplayText(strField(data, "node_name")); node != "" {
 		head = append(head, node)
@@ -152,7 +152,7 @@ func browserTaskDetailLines(p map[string]any) []string {
 			meta = append(meta, humanBytes(int64(n)))
 		}
 		if len(meta) > 0 {
-			lines = append(lines, "  截圖 "+strings.Join(meta, ", "))
+			lines = append(lines, tr("  截圖 ")+strings.Join(meta, ", "))
 		}
 	}
 	return lines

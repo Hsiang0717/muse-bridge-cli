@@ -7,6 +7,7 @@ package main
 // with sessions.list. Protocol shape per muse-cli research notes.
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -23,7 +24,7 @@ type session struct {
 
 func (s session) label() string {
 	if s.ID == "" {
-		return "main（主對話）"
+		return tr("main（主對話）")
 	}
 	if s.Title != "" {
 		return s.Title
@@ -108,7 +109,7 @@ func (g *gateway) startSession(title string) (session, error) {
 		sid = strField(d, "id")
 	}
 	if sid == "" {
-		return session{}, fmt.Errorf("session.start 沒有回傳 session id")
+		return session{}, errors.New(tr("session.start 沒有回傳 session id"))
 	}
 	s := session{ID: sid, Title: title, IsThread: true}
 	if title != "" {
@@ -186,7 +187,7 @@ func (g *gateway) resolveSessionArg(arg string, create bool) (session, error) {
 	if create {
 		return g.startSession(arg)
 	}
-	return session{}, fmt.Errorf("找不到 session: %s（/session 看清單，/session new <名稱> 建立）", arg)
+	return session{}, fmt.Errorf(tr("找不到 session: %s（/session 看清單，/session new <名稱> 建立）"), arg)
 }
 
 // --- synced history rendering ---
