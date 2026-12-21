@@ -76,7 +76,7 @@ func formatRemoteActivity(status, detail string) (string, bool) {
 		if label == "" {
 			return tr("雲端處理中：") + cleanDetail, true
 		}
-		return label + "：" + cleanDetail, true
+		return label + tr("：") + cleanDetail, true
 	}
 	if label == "" {
 		return "", false

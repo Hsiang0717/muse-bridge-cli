@@ -318,12 +318,12 @@ func jobLogPanelLines(jobs []tuiJob, id string, now time.Time) ([]string, bool) 
 func readJobLogTailLines(path string, maxBytes int64, maxLines int) []string {
 	f, err := os.Open(path)
 	if err != nil {
-		return []string{tr("（log 讀不到: ") + err.Error() + "）"}
+		return []string{tr("（log 讀不到: ") + err.Error() + tr("）")}
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return []string{tr("（log 讀不到: ") + err.Error() + "）"}
+		return []string{tr("（log 讀不到: ") + err.Error() + tr("）")}
 	}
 	start := fi.Size() - maxBytes
 	if start < 0 {
@@ -331,7 +331,7 @@ func readJobLogTailLines(path string, maxBytes int64, maxLines int) []string {
 	}
 	buf := make([]byte, fi.Size()-start)
 	if _, err := f.ReadAt(buf, start); err != nil && len(buf) == 0 {
-		return []string{tr("（log 讀不到: ") + err.Error() + "）"}
+		return []string{tr("（log 讀不到: ") + err.Error() + tr("）")}
 	}
 	text := strings.ReplaceAll(string(buf), "\r\n", "\n")
 	lines := strings.Split(text, "\n")

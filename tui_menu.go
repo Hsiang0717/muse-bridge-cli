@@ -277,7 +277,7 @@ func filterMenuItems(items []completionItem, query string) []completionItem {
 // menuHint is the one-line keyboard help under a menu, shortened
 // on narrow terminals so it never wraps the frame.
 func menuHint(st completionState, width int) string {
-	pos := fmt.Sprintf("（%d/%d）", st.Idx+1, len(st.Items))
+	pos := fmt.Sprintf(tr("（%d/%d）"), st.Idx+1, len(st.Items))
 	if len(st.Items) == 0 {
 		pos = ""
 	}

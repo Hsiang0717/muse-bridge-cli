@@ -88,7 +88,7 @@ func (m tuiModel) panelView() string {
 	items := m.panelVisibleItems()
 	pos := ""
 	if len(items) > 0 {
-		pos = fmt.Sprintf("（%d/%d）", min(m.panel.Idx+1, len(items)), len(items))
+		pos = fmt.Sprintf(tr("（%d/%d）"), min(m.panel.Idx+1, len(items)), len(items))
 	}
 	hint := tr("↑↓ 捲動 · PgUp/PgDn 跳頁 · Home/End 首尾 · Esc 關閉")
 	if len(m.panel.Items) > 0 {

@@ -71,7 +71,7 @@ func fileMCPStatusText(detailed bool) string {
 	st := getFileMCPState()
 	suffix := ""
 	if st.Daemon {
-		suffix = "（daemon）"
+		suffix = tr("（daemon）")
 	}
 	switch {
 	case st.Running && st.URL != "":
@@ -97,7 +97,7 @@ func fileMCPStatusText(detailed bool) string {
 		return tr("file MCP: :8765 已被占用")
 	case st.Attempted:
 		if detailed {
-			return tr("file MCP: 未啟動（") + st.Err + "）"
+			return tr("file MCP: 未啟動（") + st.Err + tr("）")
 		}
 		return tr("file MCP: 未啟動")
 	default:

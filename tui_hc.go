@@ -35,7 +35,7 @@ func (h hcStatus) text(detailed bool) string {
 		return tr("hc: 未安裝")
 	case h.Err != "":
 		if detailed {
-			return tr("hc: 偵測失敗（") + h.Err + "）"
+			return tr("hc: 偵測失敗（") + h.Err + tr("）")
 		}
 		return tr("hc: 偵測失敗")
 	case h.Found:

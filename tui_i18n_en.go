@@ -8,6 +8,10 @@ package main
 // an entry here.
 var enBySource = map[string]string{
 	"skill：": "skill: ",
+	"（daemon）": " (daemon)",
+	"）": ")",
+	"：": ": ",
+	"（%d/%d）": " (%d/%d)",
 	"  AGENTS.md: 專案 AGENTS.md/.agents/AGENTS.md/CLAUDE.md 常駐指令，/agents 查看、/agents reload 重新注入":      "  AGENTS.md: resident instructions from project AGENTS.md/.agents/AGENTS.md/CLAUDE.md; /agents to view, /agents reload to re-inject",
 	"  Agent Skills: /skills 列出 · /skill <名稱> [參數] 或 /<skill名稱> 呼叫（.muse/skills/<名稱>/SKILL.md）":      "  Agent Skills: /skills to list · /skill <name> [args] or /<skill-name> to invoke (.muse/skills/<name>/SKILL.md)",
 	"  Session = agent 實例: 專案預設與 hc 共用 · /session new <名稱> 開 sub-agent · /session default 回專案 agent": "  Session = agent instance: project default shared with hc · /session new <name> opens a sub-agent · /session default returns to the project agent",

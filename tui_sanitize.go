@@ -90,7 +90,7 @@ func widgetSummary(w displayWidget) string {
 		}
 		s := tr("[選項：") + strings.Join(opts, " / ") + "]"
 		if w.Selected != "" {
-			s += tr("（已選：") + sanitizeDisplayText(w.Selected) + "）"
+			s += tr("（已選：") + sanitizeDisplayText(w.Selected) + tr("）")
 		}
 		return s
 	}

@@ -31,11 +31,12 @@ var i18nAllowlist = map[string]string{
 	"不帶的話事件會送到專案預設 session，不一定是你。\n%s\n":                                  "prompt injection text",
 	"[選項按鈕，請在 App 點選或直接打字回覆]":                                             "const source text; display sites wrap tr()",
 	"[內部標記]": "marker detected in our own output",
+	"，。、；：": "punctuation trim set for parsing, not display text",
 }
 
 func hasHan(s string) bool {
 	for _, r := range s {
-		if unicode.Is(unicode.Han, r) {
+		if unicode.Is(unicode.Han, r) || strings.ContainsRune("（）：；，。、！？", r) {
 			return true
 		}
 	}
