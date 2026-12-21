@@ -116,6 +116,7 @@ type tuiSyncState struct {
 	pendingShell   []shellMsg
 	syncErrShown   bool
 	events         *subscribeSource
+	scopedEvents   *scopedSubscribeSource // session-scoped task/agent/delta events
 	syncInFlight   bool
 	syncPending    bool
 	syncFromEvent  bool

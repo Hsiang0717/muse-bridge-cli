@@ -1,15 +1,19 @@
 package main
 
-// Event-driven sync: one long-lived chat.subscribe stream replaces
+// Event-driven sync: long-lived chat.subscribe streams replace
 // timed polling. Verified live 2026-12-18 (probe-subscribe):
 // the default subscription (stream_scope=all) pushes
 // sessions.updated for thread activity with payload.session_id,
 // approvals.snapshot with payload.pending_approvals, plus
-// agent.status / task.status / model_lock.updated. Delta text
-// events only cover the main chat, so sessions.updated is the
-// wake-up signal for side sessions: on wake, history is pulled
-// once (event-triggered, not timed) and remains the source of
-// truth for reply_to, option payloads and dedupe.
+// agent.status / task.status / model_lock.updated for the main
+// chat. Verified live 2026-12-21: that default subscription
+// never pushes task/agent updates for side sessions, so a
+// second subscription scoped with session_id follows the viewed
+// session and delivers its task.status (active_subagent_count),
+// agent.status (activity_code) and delta events. On wake,
+// history is pulled once (event-triggered, not timed) and
+// remains the source of truth for reply_to, option payloads
+// and dedupe.
 
 import (
 	"bytes"
@@ -19,12 +23,16 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// startEventsCmd launches the subscribe goroutine once. Events
-// are delivered through progCell, like streaming partials.
+// startEventsCmd launches both subscribe goroutines once.
+// Events are delivered through progCell, like streaming partials.
 func startEventsCmd(m tuiModel) tea.Cmd {
 	return func() tea.Msg {
 		if m.events != nil {
 			m.events.start(m.sender)
+		}
+		if m.scopedEvents != nil {
+			m.scopedEvents.setSession(m.sess.ID)
+			m.scopedEvents.start(m.sender)
 		}
 		return nil
 	}
@@ -130,7 +138,7 @@ func (e *subscribeSource) loop(s *gatewaySender) {
 				}
 				connectedOnce = true
 				backoff = time.Second
-				e.consume(gw, ch)
+				consumeSubscribe(gw, ch, nil)
 				gw.unregisterStream(ch)
 			}
 		}
@@ -145,10 +153,12 @@ func (e *subscribeSource) loop(s *gatewaySender) {
 	}
 }
 
-// consume forwards relevant events until the gateway dies, the
-// stream is reset by the server, or the stream goes completely
-// silent past streamIdleTimeout (half-open/silent drop watchdog).
-func (e *subscribeSource) consume(gw *gateway, ch chan serviceFrame) {
+// consumeSubscribe forwards relevant events until the gateway
+// dies, the stream is reset by the server, the stream goes
+// completely silent past streamIdleTimeout (half-open/silent
+// drop watchdog), or restart fires (scoped subscription moving
+// to another session; reported by the true return).
+func consumeSubscribe(gw *gateway, ch chan serviceFrame, restart <-chan struct{}) bool {
 	var buf []byte
 	idle := time.NewTimer(streamIdleTimeout)
 	defer idle.Stop()
@@ -163,16 +173,18 @@ func (e *subscribeSource) consume(gw *gateway, ch chan serviceFrame) {
 	}
 	for {
 		select {
+		case <-restart:
+			return true
 		case <-gw.done:
-			return
+			return false
 		case <-idle.C:
 			// Silent drop / half-open stream: exit so loop() reconnects
 			// and emits a catch-up reconnected wake.
-			return
+			return false
 		case sf := <-ch:
 			resetIdle()
 			if sf.reset != nil {
-				return
+				return false
 			}
 			var data []byte
 			if sf.response != nil {
@@ -192,7 +204,7 @@ func (e *subscribeSource) consume(gw *gateway, ch chan serviceFrame) {
 				line := buf[:i]
 				buf = buf[i+1:]
 				if ge, ok := parseGatewayEvent(line); ok {
-					e.deliver(eventWakeMsg{ev: ge})
+					deliverEventWake(eventWakeMsg{ev: ge})
 				}
 			}
 		}
@@ -200,7 +212,100 @@ func (e *subscribeSource) consume(gw *gateway, ch chan serviceFrame) {
 }
 
 func (e *subscribeSource) deliver(msg eventWakeMsg) {
+	deliverEventWake(msg)
+}
+
+func deliverEventWake(msg eventWakeMsg) {
 	if prog := progCell.Load(); prog != nil {
 		prog.Send(msg)
+	}
+}
+
+// scopedSubscribeSource owns the session-scoped subscription:
+// task.status / agent.status / delta for the viewed session,
+// which the global subscription never pushes for side sessions
+// (verified live 2026-12-21). setSession moves it on session
+// switch; the main chat (empty id) needs no scoped stream
+// because the global subscription already covers it, so the
+// goroutine idles until a side session is viewed.
+type scopedSubscribeSource struct {
+	once      sync.Once
+	mu        sync.Mutex
+	sessionID string
+	restart   chan struct{}
+}
+
+func newScopedSubscribeSource() *scopedSubscribeSource {
+	return &scopedSubscribeSource{restart: make(chan struct{}, 1)}
+}
+
+// setSession retargets the scoped subscription. Safe to call
+// from the TUI loop on every session init/switch; a no-op when
+// the session did not change.
+func (e *scopedSubscribeSource) setSession(id string) {
+	e.mu.Lock()
+	if e.sessionID == id {
+		e.mu.Unlock()
+		return
+	}
+	e.sessionID = id
+	e.mu.Unlock()
+	select {
+	case e.restart <- struct{}{}:
+	default:
+	}
+}
+
+func (e *scopedSubscribeSource) current() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.sessionID
+}
+
+func (e *scopedSubscribeSource) start(s *gatewaySender) {
+	e.once.Do(func() { go e.loop(s) })
+}
+
+func (e *scopedSubscribeSource) loop(s *gatewaySender) {
+	backoff := time.Second
+	for {
+		id := e.current()
+		if id == "" {
+			<-e.restart
+			continue
+		}
+		gw, _, err := s.get()
+		if err == nil {
+			var ch chan serviceFrame
+			ch, err = gw.openChatSubscribeSession(id)
+			if err == nil {
+				backoff = time.Second
+				// Drop a stale restart signal queued while the
+				// stream was opening; current() already holds
+				// the latest session, and a real switch after
+				// this point signals again.
+				select {
+				case <-e.restart:
+				default:
+				}
+				if e.current() != id {
+					gw.unregisterStream(ch)
+					continue
+				}
+				restarted := consumeSubscribe(gw, ch, e.restart)
+				gw.unregisterStream(ch)
+				if restarted {
+					continue
+				}
+			}
+		}
+		select {
+		case <-e.restart:
+			backoff = time.Second
+		case <-time.After(backoff):
+			if backoff < 30*time.Second {
+				backoff *= 2
+			}
+		}
 	}
 }

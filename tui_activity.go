@@ -56,6 +56,10 @@ func formatRemoteActivity(status, detail string) (string, bool) {
 		label = "雲端排隊中"
 	case "waiting":
 		label = "雲端等待中"
+	case "waiting_for_subagents":
+		label = "等待 subagent"
+	case "responding":
+		label = "雲端回覆中"
 	case "running", "working", "in_progress", "busy", "started", "active":
 		label = "雲端處理中"
 	case "":

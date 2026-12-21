@@ -343,3 +343,54 @@ func TestSyncErrorIncrementsAndResetsBackoff(t *testing.T) {
 		t.Fatalf("syncErrCount = %d after recovery, want 0", m.syncErrCount)
 	}
 }
+
+// Scoped subscription retargeting: verified live 2026-12-21 that
+// side-session task/agent events only arrive on a subscription
+// carrying session_id, so setSession must signal a restart on
+// change and stay quiet when the session did not change.
+func TestScopedSubscribeSetSessionSignalsOnChange(t *testing.T) {
+	e := newScopedSubscribeSource()
+	e.setSession("")
+	select {
+	case <-e.restart:
+		t.Fatal("unchanged session must not signal restart")
+	default:
+	}
+	e.setSession("sess-1")
+	if e.current() != "sess-1" {
+		t.Fatalf("current = %q, want sess-1", e.current())
+	}
+	select {
+	case <-e.restart:
+	default:
+		t.Fatal("session change must signal restart")
+	}
+	e.setSession("sess-1")
+	select {
+	case <-e.restart:
+		t.Fatal("same session must not signal restart")
+	default:
+	}
+	e.setSession("")
+	select {
+	case <-e.restart:
+	default:
+		t.Fatal("switching back to main must signal restart")
+	}
+}
+
+func TestFormatRemoteActivityVerifiedCodes(t *testing.T) {
+	// activity_code values captured live 2026-12-21 on the
+	// session-scoped subscription.
+	cases := []struct{ status, detail, want string }{
+		{"waiting_for_subagents", "", "等待 subagent"},
+		{"responding", "is responding", "雲端回覆中：is responding"},
+		{"working", "is working", "雲端處理中：is working"},
+	}
+	for _, c := range cases {
+		label, active := formatRemoteActivity(c.status, c.detail)
+		if !active || label != c.want {
+			t.Fatalf("formatRemoteActivity(%q,%q) = %q,%v want %q,true", c.status, c.detail, label, active, c.want)
+		}
+	}
+}

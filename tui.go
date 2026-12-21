@@ -62,7 +62,8 @@ func initialTUIModel(sender *gatewaySender) tuiModel {
 			followBottom: true,
 		},
 		tuiSyncState: tuiSyncState{
-			events:     &subscribeSource{},
+			events:       &subscribeSource{},
+			scopedEvents: newScopedSubscribeSource(),
 			seen:       map[string]bool{},
 			renderedFP: map[string]bool{},
 		},
@@ -966,6 +967,9 @@ func (m *tuiModel) handleSessionMsg(msg sessionMsg) tea.Cmd {
 			// Fall back to main chat rather than blocking the TUI.
 			m.sess = session{Title: "main"}
 			m.sessReady = true
+			if m.scopedEvents != nil {
+				m.scopedEvents.setSession("")
+			}
 			m.lines = append(m.lines, toolStyle.Render(
 				"專案 session 連接失敗，暫用主對話: "+msg.err.Error()))
 			m.refresh()
@@ -973,6 +977,9 @@ func (m *tuiModel) handleSessionMsg(msg sessionMsg) tea.Cmd {
 		}
 		m.sess = msg.current
 		m.sessReady = true
+		if m.scopedEvents != nil {
+			m.scopedEvents.setSession(msg.current.ID)
+		}
 		m.setNotice("已切換 session: " + msg.current.label())
 		if msg.current.ID != "" {
 			found := false

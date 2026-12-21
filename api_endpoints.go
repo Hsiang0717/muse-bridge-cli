@@ -67,9 +67,28 @@ func (g *gateway) fetchMediaRaw(path string) ([]byte, error) {
 }
 
 func (g *gateway) openChatSubscribe() (chan serviceFrame, error) {
-	return g.openStream("chat.subscribe", map[string]any{
+	return g.openChatSubscribeSession("")
+}
+
+// openChatSubscribeSession scopes the subscription to one session.
+// Verified live 2026-12-21 (probe-subscribe with/without
+// --with-session-id while a subagent ran in the project session):
+// a capabilities-only subscription snapshots the main chat
+// (agent.status online, task.status pending_init count 0) and
+// never pushes task/agent updates for side sessions; adding
+// session_id delivers that session's task.status
+// (active_subagent_count), agent.status (activity_code
+// waiting_for_subagents/working/responding/online) and delta
+// events. The TUI therefore runs both: global for cross-session
+// wake-ups/approvals, scoped for the viewed session's activity.
+func (g *gateway) openChatSubscribeSession(sessionID string) (chan serviceFrame, error) {
+	params := map[string]any{
 		"capabilities": chatSubscribeCapabilities,
-	})
+	}
+	if sessionID != "" {
+		params["session_id"] = sessionID
+	}
+	return g.openStream("chat.subscribe", params)
 }
 
 func (g *gateway) unreadCount() (map[string]any, error) {
