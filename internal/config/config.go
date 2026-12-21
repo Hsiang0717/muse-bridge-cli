@@ -317,27 +317,32 @@ func CurrentProject() string { return LoadConfig().Current }
 func SetProject(pathOrName string) (string, error) {
 	LoadConfig() // ensure cfgVal initialized
 	cfgMu.Lock()
-	defer cfgMu.Unlock()
 	// Known name?
 	for _, p := range cfgVal.Projects {
 		if strings.EqualFold(p.Name, pathOrName) {
 			cfgVal.Current = p.Path
 			saveConfigLocked()
-			if OnProjectChanged != nil {
-				OnProjectChanged(p.Path)
+			onChanged := OnProjectChanged
+			selected := p.Path
+			cfgMu.Unlock()
+			if onChanged != nil {
+				onChanged(selected)
 			}
-			return p.Path, nil
+			return selected, nil
 		}
 	}
 	abs, err := filepath.Abs(pathOrName)
 	if err != nil {
+		cfgMu.Unlock()
 		return "", err
 	}
 	info, err := os.Stat(abs)
 	if err != nil {
+		cfgMu.Unlock()
 		return "", fmt.Errorf(i18n.T("專案路徑不存在: %s"), abs)
 	}
 	if !info.IsDir() {
+		cfgMu.Unlock()
 		return "", fmt.Errorf(i18n.T("專案路徑不是資料夾: %s"), abs)
 	}
 	found := false
@@ -351,8 +356,10 @@ func SetProject(pathOrName string) (string, error) {
 	}
 	cfgVal.Current = abs
 	saveConfigLocked()
-	if OnProjectChanged != nil {
-		OnProjectChanged(abs)
+	onChanged := OnProjectChanged
+	cfgMu.Unlock()
+	if onChanged != nil {
+		onChanged(abs)
 	}
 	return abs, nil
 }
