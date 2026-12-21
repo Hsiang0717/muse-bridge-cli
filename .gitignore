@@ -1,9 +1,10 @@
 # Binaries / build output
 *.exe
-muse
+/muse
 muse.new.exe
 *.old.exe
 *.zip
+dist/
 
 # Secrets / credentials / local runtime state (never commit)
 cookies.txt

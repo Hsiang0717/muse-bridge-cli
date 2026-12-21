@@ -39,3 +39,11 @@ tasks:
         cmd: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/verify.ps1 -Mode smoke
       - platforms: [linux, darwin]
         cmd: sh scripts/verify.sh smoke
+
+  release:windows:
+    desc: "Build versioned Windows release binary + SHA-256 under dist/"
+    cmds:
+      - platforms: [windows]
+        cmd: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/release.ps1 -Verify
+      - platforms: [linux, darwin]
+        cmd: sh scripts/release.sh "" windows amd64 1

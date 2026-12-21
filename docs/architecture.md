@@ -15,7 +15,7 @@ internal/i18n ➔ internal/config ➔ internal/protocol ➔ internal/session ➔
 ### CLI 入口（`cmd/muse`）
 | 檔案 | 職責 |
 |---|---|
-| `cmd/muse/main.go` | 薄 CLI 入口、子命令路由（`wizard`、`serve`、`login`、`status`、`send`、`terminal`、`update`、`skills`、`autostart`）、`buildVersion` 版本戳同步 |
+| `cmd/muse/main.go` | 薄 CLI 入口、顯式 composition root（同步 `config.BuildVersion`、呼叫 `mcp.WireConfigHooks()` 與 `tui.WireSessionHooks()`）、子命令路由（`wizard`、`serve`、`login`、`status`、`send`、`terminal`、`update`、`skills`、`autostart`） |
 
 ### 基礎葉層（`internal/i18n`, `internal/config`）
 | 套件 / 檔案 | 職責 |
@@ -123,4 +123,7 @@ task verify:full
 
 # 真實執行檔冒煙檢查（version ldflags、--help、skills list）
 task verify:smoke
+
+# 建置 SemVer 發行版執行檔與 SHA-256（輸出至 dist/，版本來源 VERSION）
+task release:windows
 ```
