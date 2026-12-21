@@ -215,8 +215,8 @@ func formatDiffSummaryLine(d diffEntry) string {
 	if add > 0 || del > 0 {
 		stat = "  " + successStyle.Render(fmt.Sprintf("+%d", add)) + " " + errorStyle.Render(fmt.Sprintf("-%d", del))
 	}
-	return toolStyle.Render("  ⚙ 修改檔案 "+sanitizeDisplayText(d.Path)) +
-		stat + subtleStyle.Render("  （/diff 檢視）")
+	return toolGutterStyle.Render("  ╭─ ") + toolStyle.Render("✎ 修改檔案 "+sanitizeDisplayText(d.Path)) +
+		stat + subtleStyle.Render("  /diff")
 }
 
 // formatDiffBodyLines renders the red/green lines of a diff entry.
@@ -226,11 +226,11 @@ func formatDiffBodyLines(d diffEntry) []string {
 		line = sanitizeDisplayText(line)
 		switch {
 		case strings.HasPrefix(line, "+ "):
-			out = append(out, successStyle.Render("  "+line))
+			out = append(out, borderStyle.Render("  │ ")+successStyle.Render(line))
 		case strings.HasPrefix(line, "- "):
-			out = append(out, errorStyle.Render("  "+line))
+			out = append(out, borderStyle.Render("  │ ")+errorStyle.Render(line))
 		default:
-			out = append(out, statusStyle.Render("  "+line))
+			out = append(out, borderStyle.Render("  │ ")+statusStyle.Render(line))
 		}
 	}
 	return out

@@ -150,14 +150,18 @@ func (m tuiModel) compVisibleStart() int {
 }
 
 // menuRowRange returns the [start, end) terminal rows of the
-// completion menu, or (-1, -1) when closed. Header is 2 rows, then
-// the conversation viewport, then the menu.
+// completion menu's item+hint body, or (-1, -1) when closed.
+// When compFramed() is true, the top border sits at start-1 so
+// start+i always maps directly to visible item i.
 func (m tuiModel) menuRowRange() (int, int) {
 	if !m.comp.Open {
 		return -1, -1
 	}
 	start := m.bodyTop() + m.view.Height
-	return start, start + m.compVisibleCount() + 1 // items + hint
+	if m.compFramed() {
+		start++
+	}
+	return start, start + m.compVisibleCount() + 1 // items + hint/bottom border
 }
 
 // handleMouse implements wheel scrolling (conversation or menu
@@ -172,10 +176,14 @@ func (m *tuiModel) handleMouse(msg tea.MouseMsg) tea.Cmd {
 		return nil
 	}
 	menuStart, menuEnd := m.menuRowRange()
-	overMenu := menuStart >= 0 && msg.Y >= menuStart && msg.Y < menuEnd
+	menuTop := menuStart
+	if m.compFramed() && menuStart > 0 {
+		menuTop = menuStart - 1
+	}
+	overMenu := menuStart >= 0 && msg.Y >= menuTop && msg.Y < menuEnd
 	optStart, optEnd := m.optionRowRange()
 	overOptions := optStart >= 0 && msg.Y >= optStart && msg.Y < optEnd
-	inputRow := m.height - 2
+	composerStart := m.height - m.composerChromeRows()
 	footerRow := m.height - 1
 
 	switch msg.Button {
@@ -216,7 +224,7 @@ func (m *tuiModel) handleMouse(msg tea.MouseMsg) tea.Cmd {
 			return nil
 		}
 		// Scrollbar click/drag: jump proportionally.
-		if msg.X >= m.width-1 && msg.Y >= m.bodyTop() && msg.Y < m.bodyTop()+m.view.Height {
+		if msg.X >= m.scrollbarX() && msg.X < m.chatAreaWidth() && msg.Y >= m.bodyTop() && msg.Y < m.bodyTop()+m.view.Height {
 			if m.view.Height > 1 {
 				frac := float64(msg.Y-m.bodyTop()) / float64(m.view.Height-1)
 				maxOff := maxYOffsetFor(m.view.TotalLineCount(), m.view.Height)
@@ -236,7 +244,7 @@ func (m *tuiModel) handleMouse(msg tea.MouseMsg) tea.Cmd {
 				m.activeOptions.idx = idx
 				return m.sendActiveOption()
 			}
-		case overMenu && len(m.comp.Items) > 0 && msg.Y < menuEnd-1:
+		case overMenu && len(m.comp.Items) > 0 && msg.Y >= menuStart && msg.Y < menuEnd-1:
 			idx := m.compVisibleStart() + (msg.Y - menuStart)
 			if idx >= 0 && idx < len(m.comp.Items) {
 				m.comp.Idx = idx
@@ -244,7 +252,7 @@ func (m *tuiModel) handleMouse(msg tea.MouseMsg) tea.Cmd {
 			}
 		case msg.Y == footerRow && m.newBelow:
 			m.gotoBottom()
-		case msg.Y == inputRow || msg.Y == footerRow:
+		case msg.Y >= composerStart && msg.Y <= footerRow:
 			return m.input.Focus()
 		}
 		return nil

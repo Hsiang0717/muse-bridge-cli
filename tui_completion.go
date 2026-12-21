@@ -14,31 +14,33 @@ import (
 // --- slash commands (single source for menu + /help) ---
 
 type slashCommand struct {
-	Name string // without leading /
-	Desc string
-	Args string // argument hint, "" if none
+	Name     string // without leading /
+	Desc     string
+	Args     string // argument hint, "" if none
+	Category string // compact category badge for floating menu
 }
 
 var slashCommands = []slashCommand{
-	{"help", "顯示指令與快捷鍵說明", ""},
-	{"project", "列出或切換專案（工作範圍）", "[路徑|名稱]"},
-	{"session", "agent 實例：列出/切換檢視/new 開 sub-agent/default 回專案 agent", "[list|new 名稱|名稱|default|main]"},
-	{"status", "顯示專案、session、file MCP、hc 狀態", ""},
-	{"attach", "附加檔案（路徑隨訊息送出）", "<路徑>"},
-	{"history", "顯示輸入歷史", ""},
-	{"search", "搜尋目前畫面內容", "<關鍵字>"},
-	{"export", "匯出對話為 Markdown 檔", "[路徑]"},
-	{"copy", "複製上一則回覆到剪貼簿", ""},
-	{"theme", "切換深色/淺色主題", "[dark|light]"},
-	{"jobs", "背景長時間任務清單（Enter 看執行 log）", "[job-id]"},
-	{"diff", "檢視近期檔案修改 diff（預設摺疊，expand/collapse 切換）", "[expand|collapse]"},
-	{"bell", "回覆完成鈴聲開關", "[on|off]"},
-	{"agents", "顯示 AGENTS.md 常駐指令（reload 重新注入）", "[reload]"},
-	{"skills", "列出 Agent Skills（選單選了直接呼叫）", "[名稱]"},
-	{"skill", "呼叫 Agent Skill", "<名稱> [參數]"},
-	{"clear", "清除畫面", ""},
-	{"restart", "就地重啟 TUI（套用新版並保留草稿）", ""},
-	{"quit", "離開 Muse", ""},
+	{"help", "顯示指令與快捷鍵說明", "", "系統"},
+	{"project", "列出或切換專案（工作範圍）", "[路徑|名稱]", "專案"},
+	{"session", "agent 實例：列出/切換檢視/new 開 sub-agent/default 回專案 agent", "[list|new 名稱|名稱|default|main]", "對話"},
+	{"status", "顯示專案、session、file MCP、hc 狀態", "", "系統"},
+	{"attach", "附加檔案（路徑隨訊息送出）", "<路徑>", "對話"},
+	{"history", "顯示輸入歷史", "", "對話"},
+	{"search", "搜尋目前畫面內容", "<關鍵字>", "對話"},
+	{"export", "匯出對話為 Markdown 檔", "[路徑]", "對話"},
+	{"copy", "複製上一則回覆到剪貼簿", "", "對話"},
+	{"theme", "切換主題配色", "[dark|light|catppuccin|nord|emerald]", "外觀"},
+	{"sidebar", "開關右側即時狀態欄（寬螢幕 >= 116 欄）", "", "外觀"},
+	{"jobs", "背景長時間任務清單（Enter 看執行 log）", "[job-id]", "工具"},
+	{"diff", "檢視近期檔案修改 diff（預設摺疊，expand/collapse 切換）", "[expand|collapse]", "工具"},
+	{"bell", "回覆完成鈴聲開關", "[on|off]", "外觀"},
+	{"agents", "顯示 AGENTS.md 常駐指令（reload 重新注入）", "[reload]", "專案"},
+	{"skills", "列出 Agent Skills（選單選了直接呼叫）", "[名稱]", "Skill"},
+	{"skill", "呼叫 Agent Skill", "<名稱> [參數]", "Skill"},
+	{"clear", "清除畫面", "", "對話"},
+	{"restart", "就地重啟 TUI（套用新版並保留草稿）", "", "系統"},
+	{"quit", "離開 Muse", "", "系統"},
 }
 
 func (c slashCommand) insertText() string {
@@ -65,9 +67,14 @@ func allSlashCommands(skills []agentSkill) []slashCommand {
 		if cc.HasArgs {
 			args = "[參數]"
 		}
-		cmds = append(cmds, slashCommand{Name: cc.Name, Desc: cc.Desc, Args: args})
+		cmds = append(cmds, slashCommand{Name: cc.Name, Desc: cc.Desc, Args: args, Category: "自訂"})
 	}
-	cmds = append(cmds, skillSlashCommands(skills)...)
+	for _, sc := range skillSlashCommands(skills) {
+		if sc.Category == "" {
+			sc.Category = "Skill"
+		}
+		cmds = append(cmds, sc)
+	}
 	return cmds
 }
 
@@ -254,10 +261,11 @@ const (
 )
 
 type completionItem struct {
-	Label  string // shown in menu
-	Desc   string
-	Insert string // replaces the token range (Tab: fill in to edit)
-	Action string // submenu only: Enter executes this slash text;
+	Label    string // shown in menu
+	Category string // optional category badge
+	Desc     string
+	Insert   string // replaces the token range (Tab: fill in to edit)
+	Action   string // submenu only: Enter executes this slash text;
 	// empty Action means Enter inserts instead (needs more input)
 }
 
@@ -307,7 +315,7 @@ func detectCompletionCtx(input string, cursor int, files []projectFile, skills [
 				if c.Args != "" {
 					label += " " + c.Args
 				}
-				items[i] = completionItem{Label: label, Desc: c.Desc, Insert: c.insertText()}
+				items[i] = completionItem{Label: label, Category: c.Category, Desc: c.Desc, Insert: c.insertText()}
 			}
 			return completionState{
 				Open: true, Kind: compSlash, Items: items,

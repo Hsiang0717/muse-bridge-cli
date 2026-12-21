@@ -211,6 +211,7 @@ type tuiOverlayState struct {
 	compDismissed   string     // input value when Esc closed the menu
 	showShortcuts   bool
 	shortcutsOffset int
+	sidebarOpen     bool
 	hc              hcStatus
 	files           []projectFile
 	filesRoot       string

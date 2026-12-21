@@ -280,7 +280,7 @@ func (m *tuiModel) clearSelection() {
 // to content coordinates, clamping to the viewport. ok=false when
 // the position is on the scrollbar columns (handled elsewhere).
 func (m tuiModel) screenToContent(x, y int) (ln, cl int, ok bool) {
-	if x >= m.width-scrollbarCols {
+	if x >= m.chatAreaWidth()-scrollbarCols {
 		return 0, 0, false
 	}
 	row := y - m.bodyTop() // header 2 rows + banner?
@@ -289,7 +289,7 @@ func (m tuiModel) screenToContent(x, y int) (ln, cl int, ok bool) {
 	if total := len(m.contentLines); total > 0 {
 		ln = min(ln, total-1)
 	}
-	cl = min(max(x, 0), max(m.view.Width-1, 0))
+	cl = min(max(x-m.chatLeftOffset(), 0), max(m.view.Width-1, 0))
 	return ln, cl, true
 }
 

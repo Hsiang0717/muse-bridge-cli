@@ -165,7 +165,8 @@ func TestPlaceholderSingleLineAndFrame(t *testing.T) {
 			if lipgloss.Width(l) > sz[0] {
 				t.Fatalf("%dx%d line %d width %d", sz[0], sz[1], i, lipgloss.Width(l))
 			}
-			if strings.HasPrefix(stripANSI(l), "> ") {
+			plain := stripANSI(l)
+			if strings.HasPrefix(plain, "> ") || strings.HasPrefix(plain, "│ > ") {
 				promptLines++
 			}
 		}

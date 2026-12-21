@@ -247,6 +247,9 @@ func (m *tuiModel) handleGlobalComposeShortcut(msg tea.KeyMsg) (bool, tea.Cmd) {
 	case "ctrl+g":
 		draft := strings.Join(append(append([]string{}, m.multiLines...), m.input.Value()), "\n")
 		return true, openEditorCmd(draft)
+	case "ctrl+b":
+		m.toggleSidebar()
+		return true, nil
 	case "ctrl+p":
 		if m.comp.Open {
 			return false, nil // menu navigation below handles Ctrl+P = up

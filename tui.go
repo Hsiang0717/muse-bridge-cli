@@ -156,6 +156,78 @@ func (m *tuiModel) checkUpdateBanner() {
 	}
 }
 
+// readingMaxWidth caps the centered conversation column on wide
+// terminals (Editorial Studio layout) for comfortable reading.
+const readingMaxWidth = 104
+
+// chatAreaWidth is the horizontal width available to the chat pane
+// (reading column + centering margin + scrollbar), excluding any
+// open right-hand telemetry sidebar.
+func (m tuiModel) chatAreaWidth() int {
+	if m.sidebarVisible() {
+		return max(m.width-sidebarWidth, 20)
+	}
+	return max(m.width, 12)
+}
+
+// chatLeftOffset returns the left margin used to center the reading
+// column on wide terminals. Shared by rendering and mouse selection.
+func (m tuiModel) chatLeftOffset() int {
+	avail := m.chatAreaWidth() - scrollbarCols
+	if avail > readingMaxWidth+4 {
+		return (avail - readingMaxWidth) / 2
+	}
+	return 0
+}
+
+// chatContentWidth is the wrapped viewport content width.
+func (m tuiModel) chatContentWidth() int {
+	avail := m.chatAreaWidth() - scrollbarCols
+	if avail > readingMaxWidth+4 {
+		return readingMaxWidth
+	}
+	return max(avail, 10)
+}
+
+// scrollbarX is the 0-based terminal column of the scrollbar glyph.
+func (m tuiModel) scrollbarX() int {
+	return max(m.chatAreaWidth()-1, 0)
+}
+
+// composerFramed reports whether the terminal is large enough to
+// render the rounded bordered composer box instead of compact mode.
+func (m tuiModel) composerFramed() bool {
+	return m.height >= 12 && m.width >= 36
+}
+
+// composerChromeRows returns rows reserved at the bottom for the
+// composer + footer (4 when framed: top border, input, bottom
+// border, footer; 3 when compact: divider, input, footer).
+func (m tuiModel) composerChromeRows() int {
+	if m.composerFramed() {
+		return 4
+	}
+	return 3
+}
+
+// compFramed reports whether the floating completion menu renders
+// with a top+bottom rounded card border.
+func (m tuiModel) compFramed() bool {
+	return m.height >= 14 && m.width >= 40
+}
+
+// compMenuRows returns the exact terminal rows occupied by the
+// completion menu (0 when closed).
+func (m tuiModel) compMenuRows() int {
+	if !m.comp.Open {
+		return 0
+	}
+	if m.compFramed() {
+		return m.compVisibleCount() + 2
+	}
+	return m.compVisibleCount() + 1
+}
+
 // layout sizes the viewport around header, completion menu, draft
 // lines, input, and footer so the total height always equals the
 // terminal height, even on very short terminals.
@@ -163,19 +235,18 @@ func (m *tuiModel) layout() {
 	if !m.ready {
 		return
 	}
-	menu := 0
-	if m.comp.Open {
-		menu = m.compVisibleCount() + 1 // items + hint line
-	}
-	// header 2 + banner? + divider + input + footer = 5+banner,
-	// plus menu + draft.
-	h := m.height - 5 - m.bannerRows() - menu - m.optionMenuRows() - m.draftRowCount()
+	chrome := 2 + m.composerChromeRows() + m.bannerRows()
+	h := m.height - chrome - m.compMenuRows() - m.optionMenuRows() - m.draftRowCount()
 	if h < 1 {
 		h = 1
 	}
-	m.view.Width = max(m.width-scrollbarCols, 10)
+	m.view.Width = m.chatContentWidth()
 	m.view.Height = h
-	m.input.Width = max(m.width-4, 10)
+	inputMargin := 4
+	if m.composerFramed() {
+		inputMargin = 8 // "│ " + prompt + " │"
+	}
+	m.input.Width = max(m.width-inputMargin, 10)
 }
 
 func (m *tuiModel) compVisibleCount() int {
@@ -186,9 +257,12 @@ func (m *tuiModel) compVisibleCount() int {
 	if n > 8 {
 		n = 8
 	}
-	// Keep at least one viewport line: header/footer/input take 5
-	// (+banner), the menu hint takes 1, draft lines take their rows.
-	if maxMenu := m.height - 5 - m.bannerRows() - m.optionMenuRows() - m.draftRowCount() - 1 - 1; n > maxMenu {
+	chrome := 2 + m.composerChromeRows() + m.bannerRows()
+	borderRows := 1
+	if m.compFramed() {
+		borderRows = 2
+	}
+	if maxMenu := m.height - chrome - m.optionMenuRows() - m.draftRowCount() - borderRows - 1; n > maxMenu {
 		n = max(maxMenu, 1)
 	}
 	return n
@@ -420,8 +494,8 @@ func (m *tuiModel) renderSync(msgs []syncMessage) int {
 		} else if len(msg.Images) > 0 {
 			m.lines = append(m.lines, imageCaptionLines(msg.Images)...)
 		}
-		for _, l := range msg.PresentationLines {
-			m.lines = append(m.lines, statusStyle.Render(l))
+		for i, l := range msg.PresentationLines {
+			m.lines = append(m.lines, renderPresentationLine(l, i))
 		}
 		m.lines = append(m.lines, "")
 		added++
@@ -601,7 +675,7 @@ func (m *tuiModel) refresh() {
 	if m.busy || m.stream != "" || len(m.tools) > 0 {
 		content += "\n" + renderMuseHeader(m.busy) + "\n"
 		for _, t := range m.tools {
-			content += toolStyle.Render("  ⚙ "+t) + "\n"
+			content += renderToolLine(t) + "\n"
 		}
 		content += m.stream
 	}
@@ -911,7 +985,7 @@ func (m *tuiModel) handleSessionMsg(msg sessionMsg) tea.Cmd {
 		m.clearSelection()
 		m.resetOptions()
 		m.resetSessionSync(time.Now())
-		m.lines = welcomeLines(m.sess, true, m.hc)
+		m.lines = welcomeLinesForWidth(m.sess, true, m.hc, max(m.view.Width, 40))
 		m.updatePlaceholder()
 		// Show the tail of history; mark everything seen.
 		msgs := msg.history

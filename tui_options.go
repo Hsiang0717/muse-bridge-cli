@@ -46,7 +46,8 @@ func (m *tuiModel) optionVisibleCount() int {
 		return 0
 	}
 	n := min(len(m.activeOptions.options), optionVisibleMax)
-	if maxRows := m.height - 5 - m.bannerRows() - m.draftRowCount() - 2; n > maxRows {
+	chrome := 2 + m.composerChromeRows() + m.bannerRows()
+	if maxRows := m.height - chrome - m.draftRowCount() - 2; n > maxRows {
 		n = max(maxRows, 1)
 	}
 	return n
@@ -81,10 +82,7 @@ func (m tuiModel) optionRowRange() (int, int) {
 	if rows == 0 {
 		return -1, -1
 	}
-	start := m.bodyTop() + m.view.Height
-	if m.comp.Open {
-		start += m.compVisibleCount() + 1
-	}
+	start := m.bodyTop() + m.view.Height + m.compMenuRows()
 	return start, start + rows
 }
 

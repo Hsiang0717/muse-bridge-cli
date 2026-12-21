@@ -6,8 +6,6 @@ package main
 // and Herdr status detection lives in tui_hc.go.
 
 import (
-	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -59,49 +57,23 @@ func welcomeHCLine(hc hcStatus) string {
 		renderStatusDot(hc.Found) + " " + statusStyle.Render("Herdr/"+hc.text(true))
 }
 
-// welcomeLines is the startup block: where am I, which session, is
-// file MCP up, can other agents reach Muse via hc, and how to get
-// help. Shown on startup, /clear, and session/project switches.
+// welcomeLines is the startup hero block: responsive gradient ASCII
+// wordmark + workspace/session/MCP/Herdr status card + quick keys.
+// Shown on startup, /clear, and session/project switches.
 func welcomeLines(sess session, sessReady bool, hc hcStatus) []string {
-	proj := currentProject()
-	sessText := sess.label()
-	if !sessReady {
-		sessText = "連接中…（預設 " + defaultProjectSessionTitle(proj) + "）"
-	} else if sess.ID != "" {
-		sessText += "（agent 實例；專案預設與 hc 共用，不汙染主對話）"
-	}
-	exe, _ := os.Executable()
-	home, _ := os.UserHomeDir()
-	agentsLine := agentsWelcomeText(proj, home)
-	mcpOK := getFileMCPState().Running
-	bar := cardBarStyle.Render("┃ ")
-
-	lines := []string{
-		brandBadgeStyle.Render("✦ Muse") + subtleStyle.Render("  personal agent · 雲端個人代理"),
-		bar + subtleStyle.Render("專案     ") + accentStyle.Render(projectDisplayName(proj)) + statusStyle.Render("（"+proj+"）"),
-		bar + subtleStyle.Render("Session  ") + renderStatusDot(sessReady) + " " + statusStyle.Render(sessText),
-		bar + subtleStyle.Render("MCP      ") + renderStatusDot(mcpOK) + " " + statusStyle.Render(fileMCPStatusText(true)),
-		welcomeHCLine(hc),
-		bar + subtleStyle.Render("協作     ") + statusStyle.Render("其他 agent 呼叫 Muse: hc send muse \"...\"（訊息會出現在這個 session，標示 （hc））"),
-		bar + subtleStyle.Render("終端     ") + subtleStyle.Render(fmt.Sprintf("hc run --bg --name muse %s terminal", exe)),
-	}
-	if agentsLine != "" {
-		lines = append(lines, bar+subtleStyle.Render("規範     ")+statusStyle.Render(agentsLine))
-	}
-	quickBar := "  " +
-		renderKeyHint("/", "查看指令") + subtleStyle.Render(" · ") +
-		renderKeyHint("@", "附加檔案") + subtleStyle.Render(" · ") +
-		renderKeyHint("!", "本機指令") + subtleStyle.Render(" · ") +
-		renderKeyHint("?", "快捷鍵") + subtleStyle.Render(" · ") +
-		renderKeyHint("/help", "說明")
-	return append(lines, quickBar, "")
+	return renderWelcomeHero(sess, sessReady, hc, 80)
 }
 
-// headerLines is the always-visible two-line status header.
-// Line 1: ✦ Muse · 專案 <name> · Session <label> — the session label
-// is budgeted first so it is never the part that gets chopped; the
-// project name ellipsizes instead. Line 2: file MCP · hc · path,
-// with the path middle-ellipsized to the remaining width.
+// welcomeLinesForWidth builds the startup hero sized to the active
+// reading column width so wide terminals center the logo and card.
+func welcomeLinesForWidth(sess session, sessReady bool, hc hcStatus, width int) []string {
+	return renderWelcomeHero(sess, sessReady, hc, width)
+}
+
+// headerLines is the always-visible two-line Editorial Studio header.
+// Line 1: ✦ MUSE pill · 專案 <name> · Session <label> (+ right theme pill).
+// The session label is budgeted first so it is never the part chopped;
+// the project name ellipsizes instead. Line 2: MCP · Herdr · path.
 func headerLines(sess session, sessReady bool, hc hcStatus, width int) []string {
 	proj := currentProject()
 	sessText := sess.label()
@@ -112,11 +84,11 @@ func headerLines(sess session, sessReady bool, hc hcStatus, width int) []string 
 		width = 80
 	}
 	mcpOK := getFileMCPState().Running
-	badge := brandBadgeStyle.Render("✦ Muse")
+	badge := brandBadgeStyle.Render("✦ MUSE")
 	sep := subtleStyle.Render(" · ")
 	sessSeg := sep + renderStatusDot(sessReady) + " " + statusStyle.Render("Session: "+sessText)
 
-	// Line 2: semantic status dots + shortened path.
+	// Line 2: semantic telemetry strip + shortened path.
 	mcpText := fileMCPStatusText(false)
 	hcText := hc.text(false)
 	prefix := "  " + renderStatusDot(mcpOK) + " " + statusStyle.Render(mcpText) +
@@ -125,11 +97,10 @@ func headerLines(sess session, sessReady bool, hc hcStatus, width int) []string 
 		shortenPath(proj, max(width-lipgloss.Width(prefix), 8)))
 
 	// Line 1: budget project name after badge + session segment.
-	projPrefix := sep + statusStyle.Render("專案: ")
+	projPrefix := sep + subtleStyle.Render("專案: ")
 	projBudget := width - lipgloss.Width(badge) - lipgloss.Width(projPrefix) - lipgloss.Width(sessSeg)
 	projName := projectDisplayName(proj)
 	if projBudget < 4 {
-		// Very narrow: keep Muse badge + session, drop the project name.
 		line1 := badge + sessSeg
 		return []string{truncateLine(line1, width), truncateLine(line2, width)}
 	}
@@ -138,8 +109,8 @@ func headerLines(sess session, sessReady bool, hc hcStatus, width int) []string 
 	}
 	line1 := badge + projPrefix + accentStyle.Render(projName) + sessSeg
 
-	// On wide terminals, right-align a compact theme/live indicator.
-	rightPill := subtleStyle.Render("theme:" + currentThemeName)
+	// On wide terminals, right-align a compact theme pill.
+	rightPill := pillMutedStyle.Render("theme:" + currentThemeName)
 	if rem := width - lipgloss.Width(line1) - lipgloss.Width(rightPill); rem >= 3 {
 		line1 += strings.Repeat(" ", rem) + rightPill
 	}
@@ -259,6 +230,7 @@ func shortcutLines() []string {
 		sectionHeadStyle.Render("▸ 選單與工作區"),
 		shortcutRow("/", "指令選單（↑↓ 選擇，→ 進子選單，Tab 填入，Enter 確認，Esc 返回/關閉）"),
 		shortcutRow("Ctrl+P", "指令面板"),
+		shortcutRow("Ctrl+B", "開關右側即時狀態欄（寬螢幕 >= 116 欄；或輸入 /sidebar）"),
 		shortcutRow("子選單", "/project /session /theme /skills /agents /bell /attach（打字篩選，←/Esc 回上層）"),
 		shortcutRow("@", "附加檔案選單（模糊搜尋專案檔案）"),
 		shortcutRow("?", "開關這個快捷鍵說明（輸入框空白時）"),

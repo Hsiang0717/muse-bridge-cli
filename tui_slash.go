@@ -37,7 +37,7 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 	case "/clear":
 		m.clearSelection()
 		m.pendingPartial = nil
-		m.lines = welcomeLines(m.sess, m.sessReady, m.hc)
+		m.lines = welcomeLinesForWidth(m.sess, m.sessReady, m.hc, max(m.view.Width, 40))
 		m.setNotice("已清除畫面")
 	case "/status":
 		projects, current := listProjects()
@@ -111,6 +111,8 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 		} else {
 			m.setNotice(themeUsageText())
 		}
+	case "/sidebar":
+		m.toggleSidebar()
 	case "/jobs":
 		m.slashJobs(parts)
 	case "/diff":

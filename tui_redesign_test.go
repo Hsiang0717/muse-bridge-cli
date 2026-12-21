@@ -1,0 +1,132 @@
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+)
+
+func TestResponsiveMuseLogoAndWelcomeHero(t *testing.T) {
+	widths := []int{28, 30, 40, 50, 80, 120}
+	for _, w := range widths {
+		logo := renderMuseLogo(w)
+		if len(logo) == 0 {
+			t.Fatalf("renderMuseLogo(%d) returned empty", w)
+		}
+		for i, line := range logo {
+			if lw := lipgloss.Width(line); lw > w {
+				t.Errorf("logo(%d) line %d width %d > %d: %q", w, i, lw, w, stripANSI(line))
+			}
+		}
+		hero := renderWelcomeHero(
+			session{ID: "s1", Title: "muse: demo"},
+			true,
+			hcStatus{Checked: true, Available: true, Found: true, Name: "muse", Address: "t8m", State: "live"},
+			w,
+		)
+		if len(hero) == 0 {
+			t.Fatalf("renderWelcomeHero(%d) returned empty", w)
+		}
+		for i, line := range hero {
+			if lw := lipgloss.Width(line); lw > w {
+				t.Errorf("hero(%d) line %d width %d > %d: %q", w, i, lw, w, stripANSI(line))
+			}
+		}
+	}
+}
+
+func TestCenteredReadingColumnAndSelectionOffset(t *testing.T) {
+	m := layoutModel(t, 160, 40)
+	if m.chatContentWidth() != readingMaxWidth {
+		t.Fatalf("chatContentWidth at 160 = %d, want %d", m.chatContentWidth(), readingMaxWidth)
+	}
+	left := m.chatLeftOffset()
+	if left <= 0 {
+		t.Fatalf("expected positive chatLeftOffset at width 160, got %d", left)
+	}
+	// Clicking at left+5 maps to content column 5.
+	_, cl, ok := m.screenToContent(left+5, m.bodyTop())
+	if !ok || cl != 5 {
+		t.Fatalf("screenToContent(%d) = cl:%d ok:%v, want cl:5 ok:true", left+5, cl, ok)
+	}
+	// Narrow terminal disables centering offset.
+	mNarrow := layoutModel(t, 80, 24)
+	if mNarrow.chatLeftOffset() != 0 {
+		t.Fatalf("narrow chatLeftOffset = %d, want 0", mNarrow.chatLeftOffset())
+	}
+}
+
+func TestSidebarToggleAndLayout(t *testing.T) {
+	// Narrow terminal: refuses gracefully with notice.
+	mNarrow := layoutModel(t, 80, 24)
+	mNarrow.toggleSidebar()
+	if mNarrow.sidebarVisible() {
+		t.Fatal("sidebar should not open below sidebarMinTerminalWidth")
+	}
+	if !strings.Contains(mNarrow.notice, "116") {
+		t.Fatalf("expected width notice on narrow toggle, got %q", mNarrow.notice)
+	}
+
+	// Wide terminal: opens and renders real Muse telemetry cleanly.
+	m := layoutModel(t, 140, 40)
+	m.modelLocked = true
+	m.modelLockInfo = "cloud-default"
+	m.activeSubagents = 2
+	m.queue = []string{"follow-up task"}
+	m.pendingAttachments = []string{"README.md"}
+	m.jobs = []tuiJob{{ID: "j1", Label: "go test", Status: "running", StartedAt: time.Now().Add(-5 * time.Second)}}
+	m.recentDiffs = []diffEntry{{At: time.Now(), Path: "tui_view.go", Lines: []string{"- old", "+ new"}}}
+
+	m2, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlB})
+	m = m2.(tuiModel)
+	if !m.sidebarVisible() {
+		t.Fatal("Ctrl+B should open sidebar on 140-col terminal")
+	}
+	assertLayout(t, "sidebar-open-140x40", m, 140, 40)
+	view := stripANSI(m.View())
+	for _, want := range []string{"WORKSPACE", "RUNTIME", "JOBS", "EDITS", "go test", "tui_view.go", "subagent 2"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("sidebar missing %q", want)
+		}
+	}
+
+	// /sidebar toggles it back off.
+	m.slash("/sidebar")
+	if m.sidebarVisible() {
+		t.Fatal("/sidebar should toggle sidebar off")
+	}
+	assertLayout(t, "sidebar-closed-140x40", m, 140, 40)
+}
+
+func TestFramedComposerAndFloatingSlashCardAcrossModes(t *testing.T) {
+	for _, sz := range [][2]int{{30, 10}, {45, 16}, {80, 24}, {140, 40}} {
+		w, h := sz[0], sz[1]
+		m := layoutModel(t, w, h)
+
+		// Shell mode
+		m.shellMode = true
+		assertLayout(t, "shell-mode", m, w, h)
+
+		// Busy mode with multiline draft + attachments
+		m.shellMode = false
+		m.busy = true
+		m.multiLines = []string{"line 1", "line 2"}
+		m.pendingAttachments = []string{"a.go"}
+		m.layout()
+		assertLayout(t, "busy-draft", m, w, h)
+
+		// Slash menu with fuzzy query + category badges
+		m.busy = false
+		m.multiLines = nil
+		m.pendingAttachments = nil
+		m.layout()
+		mMenu := typeText(m, "/th")
+		assertLayout(t, "slash-card-fuzzy", mMenu, w, h)
+		if mMenu.compFramed() && !strings.Contains(stripANSI(mMenu.View()), "╭") {
+			t.Errorf("[%dx%d] expected rounded floating slash card border", w, h)
+		}
+	}
+}

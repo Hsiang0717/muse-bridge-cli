@@ -33,7 +33,14 @@ type tuiPalette struct {
 	KeyFg       lipgloss.Color // keycap foreground
 	KeyBg       lipgloss.Color // keycap background
 	SurfaceBg   lipgloss.Color // subtle card/bar tint
+	SurfaceAlt  lipgloss.Color // elevated card/sidebar surface
+	Border      lipgloss.Color // idle hairline border
+	BorderFocus lipgloss.Color // active/focused border
+	BadgeBg     lipgloss.Color // category/telemetry pill background
+	BadgeFg     lipgloss.Color // category/telemetry pill foreground
+	MatchFg     lipgloss.Color // fuzzy match highlight foreground
 	NoticeFg    lipgloss.Color // transient toast foreground
+	Gradient    []lipgloss.Color // multi-stop logo gradient
 }
 
 var tuiThemeOrder = []string{"dark", "light", "catppuccin", "nord", "emerald"}
@@ -57,125 +64,201 @@ var tuiThemes = map[string]tuiPalette{
 		Muted:      lipgloss.Color("#565F89"),
 		SelectedBg: lipgloss.Color("#283457"),
 		SelectedFg: lipgloss.Color("#7DCFFF"),
-		KeyFg:      lipgloss.Color("#C0CAF5"),
-		KeyBg:      lipgloss.Color("#292E42"),
-		SurfaceBg:  lipgloss.Color("#1F2335"),
-		NoticeFg:   lipgloss.Color("#7DCFFF"),
+		KeyFg:       lipgloss.Color("#C0CAF5"),
+		KeyBg:       lipgloss.Color("#292E42"),
+		SurfaceBg:   lipgloss.Color("#1F2335"),
+		SurfaceAlt:  lipgloss.Color("#24283B"),
+		Border:      lipgloss.Color("#3B4261"),
+		BorderFocus: lipgloss.Color("#7AA2F7"),
+		BadgeBg:     lipgloss.Color("#292E42"),
+		BadgeFg:     lipgloss.Color("#7DCFFF"),
+		MatchFg:     lipgloss.Color("#FF9E64"),
+		NoticeFg:    lipgloss.Color("#7DCFFF"),
+		Gradient: []lipgloss.Color{
+			lipgloss.Color("#7DCFFF"),
+			lipgloss.Color("#7AA2F7"),
+			lipgloss.Color("#9D7CD8"),
+			lipgloss.Color("#BB9AF7"),
+		},
 	},
 	"light": {
-		Name:       "light",
-		Desc:       "淺色主題（Daylight Paper）",
-		Glamour:    "light",
-		Brand:      lipgloss.Color("#2E59D9"),
-		BrandBg:    lipgloss.Color("#2E59D9"),
-		BrandFg:    lipgloss.Color("#FFFFFF"),
-		User:       lipgloss.Color("#1E7E34"),
-		Muse:       lipgloss.Color("#5B3FD1"),
-		Success:    lipgloss.Color("#15803D"),
-		Warning:    lipgloss.Color("#B45309"),
-		Error:      lipgloss.Color("#C53030"),
-		Shell:      lipgloss.Color("#C2410C"),
-		Text:       lipgloss.Color("#1E293B"),
-		Subtext:    lipgloss.Color("#475569"),
-		Muted:      lipgloss.Color("#94A3B8"),
-		SelectedBg: lipgloss.Color("#DBEAFE"),
-		SelectedFg: lipgloss.Color("#1D4ED8"),
-		KeyFg:      lipgloss.Color("#1E293B"),
-		KeyBg:      lipgloss.Color("#E2E8F0"),
-		SurfaceBg:  lipgloss.Color("#F1F5F9"),
-		NoticeFg:   lipgloss.Color("#1D4ED8"),
+		Name:        "light",
+		Desc:        "淺色主題（Daylight Paper）",
+		Glamour:     "light",
+		Brand:       lipgloss.Color("#2E59D9"),
+		BrandBg:     lipgloss.Color("#2E59D9"),
+		BrandFg:     lipgloss.Color("#FFFFFF"),
+		User:        lipgloss.Color("#1E7E34"),
+		Muse:        lipgloss.Color("#5B3FD1"),
+		Success:     lipgloss.Color("#15803D"),
+		Warning:     lipgloss.Color("#B45309"),
+		Error:       lipgloss.Color("#C53030"),
+		Shell:       lipgloss.Color("#C2410C"),
+		Text:        lipgloss.Color("#1E293B"),
+		Subtext:     lipgloss.Color("#475569"),
+		Muted:       lipgloss.Color("#94A3B8"),
+		SelectedBg:  lipgloss.Color("#DBEAFE"),
+		SelectedFg:  lipgloss.Color("#1D4ED8"),
+		KeyFg:       lipgloss.Color("#1E293B"),
+		KeyBg:       lipgloss.Color("#E2E8F0"),
+		SurfaceBg:   lipgloss.Color("#F1F5F9"),
+		SurfaceAlt:  lipgloss.Color("#E2E8F0"),
+		Border:      lipgloss.Color("#CBD5E1"),
+		BorderFocus: lipgloss.Color("#2E59D9"),
+		BadgeBg:     lipgloss.Color("#E2E8F0"),
+		BadgeFg:     lipgloss.Color("#1D4ED8"),
+		MatchFg:     lipgloss.Color("#C2410C"),
+		NoticeFg:    lipgloss.Color("#1D4ED8"),
+		Gradient: []lipgloss.Color{
+			lipgloss.Color("#0284C7"),
+			lipgloss.Color("#2E59D9"),
+			lipgloss.Color("#5B3FD1"),
+			lipgloss.Color("#7C3AED"),
+		},
 	},
 	"catppuccin": {
-		Name:       "catppuccin",
-		Desc:       "Catppuccin Mocha 柔紫深色",
-		Glamour:    "dark",
-		Brand:      lipgloss.Color("#CBA6F7"),
-		BrandBg:    lipgloss.Color("#58427C"),
-		BrandFg:    lipgloss.Color("#FAF5FF"),
-		User:       lipgloss.Color("#A6E3A1"),
-		Muse:       lipgloss.Color("#F5C2E7"),
-		Success:    lipgloss.Color("#94E2D5"),
-		Warning:    lipgloss.Color("#F9E2AF"),
-		Error:      lipgloss.Color("#F38BA8"),
-		Shell:      lipgloss.Color("#FAB387"),
-		Text:       lipgloss.Color("#CDD6F4"),
-		Subtext:    lipgloss.Color("#A6ADC8"),
-		Muted:      lipgloss.Color("#6C7086"),
-		SelectedBg: lipgloss.Color("#313244"),
-		SelectedFg: lipgloss.Color("#CBA6F7"),
-		KeyFg:      lipgloss.Color("#CDD6F4"),
-		KeyBg:      lipgloss.Color("#313244"),
-		SurfaceBg:  lipgloss.Color("#1E1E2E"),
-		NoticeFg:   lipgloss.Color("#89DCEB"),
+		Name:        "catppuccin",
+		Desc:        "Catppuccin Mocha 柔紫深色",
+		Glamour:     "dark",
+		Brand:       lipgloss.Color("#CBA6F7"),
+		BrandBg:     lipgloss.Color("#58427C"),
+		BrandFg:     lipgloss.Color("#FAF5FF"),
+		User:        lipgloss.Color("#A6E3A1"),
+		Muse:        lipgloss.Color("#F5C2E7"),
+		Success:     lipgloss.Color("#94E2D5"),
+		Warning:     lipgloss.Color("#F9E2AF"),
+		Error:       lipgloss.Color("#F38BA8"),
+		Shell:       lipgloss.Color("#FAB387"),
+		Text:        lipgloss.Color("#CDD6F4"),
+		Subtext:     lipgloss.Color("#A6ADC8"),
+		Muted:       lipgloss.Color("#6C7086"),
+		SelectedBg:  lipgloss.Color("#313244"),
+		SelectedFg:  lipgloss.Color("#CBA6F7"),
+		KeyFg:       lipgloss.Color("#CDD6F4"),
+		KeyBg:       lipgloss.Color("#313244"),
+		SurfaceBg:   lipgloss.Color("#1E1E2E"),
+		SurfaceAlt:  lipgloss.Color("#26263A"),
+		Border:      lipgloss.Color("#45475A"),
+		BorderFocus: lipgloss.Color("#CBA6F7"),
+		BadgeBg:     lipgloss.Color("#313244"),
+		BadgeFg:     lipgloss.Color("#89DCEB"),
+		MatchFg:     lipgloss.Color("#FAB387"),
+		NoticeFg:    lipgloss.Color("#89DCEB"),
+		Gradient: []lipgloss.Color{
+			lipgloss.Color("#89DCEB"),
+			lipgloss.Color("#89B4FA"),
+			lipgloss.Color("#CBA6F7"),
+			lipgloss.Color("#F5C2E7"),
+		},
 	},
 	"nord": {
-		Name:       "nord",
-		Desc:       "Nord 極地冰藍",
-		Glamour:    "dark",
-		Brand:      lipgloss.Color("#88C0D0"),
-		BrandBg:    lipgloss.Color("#434C5E"),
-		BrandFg:    lipgloss.Color("#ECEFF4"),
-		User:       lipgloss.Color("#A3BE8C"),
-		Muse:       lipgloss.Color("#81A1C1"),
-		Success:    lipgloss.Color("#A3BE8C"),
-		Warning:    lipgloss.Color("#EBCB8B"),
-		Error:      lipgloss.Color("#BF616A"),
-		Shell:      lipgloss.Color("#D08770"),
-		Text:       lipgloss.Color("#ECEFF4"),
-		Subtext:    lipgloss.Color("#9AA5B4"),
-		Muted:      lipgloss.Color("#616E88"),
-		SelectedBg: lipgloss.Color("#3B4252"),
-		SelectedFg: lipgloss.Color("#88C0D0"),
-		KeyFg:      lipgloss.Color("#ECEFF4"),
-		KeyBg:      lipgloss.Color("#3B4252"),
-		SurfaceBg:  lipgloss.Color("#2E3440"),
-		NoticeFg:   lipgloss.Color("#8FBCBB"),
+		Name:        "nord",
+		Desc:        "Nord 極地冰藍",
+		Glamour:     "dark",
+		Brand:       lipgloss.Color("#88C0D0"),
+		BrandBg:     lipgloss.Color("#434C5E"),
+		BrandFg:     lipgloss.Color("#ECEFF4"),
+		User:        lipgloss.Color("#A3BE8C"),
+		Muse:        lipgloss.Color("#81A1C1"),
+		Success:     lipgloss.Color("#A3BE8C"),
+		Warning:     lipgloss.Color("#EBCB8B"),
+		Error:       lipgloss.Color("#BF616A"),
+		Shell:       lipgloss.Color("#D08770"),
+		Text:        lipgloss.Color("#ECEFF4"),
+		Subtext:     lipgloss.Color("#9AA5B4"),
+		Muted:       lipgloss.Color("#616E88"),
+		SelectedBg:  lipgloss.Color("#3B4252"),
+		SelectedFg:  lipgloss.Color("#88C0D0"),
+		KeyFg:       lipgloss.Color("#ECEFF4"),
+		KeyBg:       lipgloss.Color("#3B4252"),
+		SurfaceBg:   lipgloss.Color("#2E3440"),
+		SurfaceAlt:  lipgloss.Color("#353C4A"),
+		Border:      lipgloss.Color("#4C566A"),
+		BorderFocus: lipgloss.Color("#88C0D0"),
+		BadgeBg:     lipgloss.Color("#3B4252"),
+		BadgeFg:     lipgloss.Color("#8FBCBB"),
+		MatchFg:     lipgloss.Color("#EBCB8B"),
+		NoticeFg:    lipgloss.Color("#8FBCBB"),
+		Gradient: []lipgloss.Color{
+			lipgloss.Color("#8FBCBB"),
+			lipgloss.Color("#88C0D0"),
+			lipgloss.Color("#81A1C1"),
+			lipgloss.Color("#B48EAD"),
+		},
 	},
 	"emerald": {
-		Name:       "emerald",
-		Desc:       "Emerald 翡翠終端",
-		Glamour:    "dark",
-		Brand:      lipgloss.Color("#34D399"),
-		BrandBg:    lipgloss.Color("#065F46"),
-		BrandFg:    lipgloss.Color("#ECFDF5"),
-		User:       lipgloss.Color("#6EE7B7"),
-		Muse:       lipgloss.Color("#38BDF8"),
-		Success:    lipgloss.Color("#34D399"),
-		Warning:    lipgloss.Color("#FBBF24"),
-		Error:      lipgloss.Color("#FB7185"),
-		Shell:      lipgloss.Color("#FB923C"),
-		Text:       lipgloss.Color("#E2E8F0"),
-		Subtext:    lipgloss.Color("#94A3B8"),
-		Muted:      lipgloss.Color("#475569"),
-		SelectedBg: lipgloss.Color("#13382C"),
-		SelectedFg: lipgloss.Color("#6EE7B7"),
-		KeyFg:      lipgloss.Color("#D1FAE5"),
-		KeyBg:      lipgloss.Color("#1E293B"),
-		SurfaceBg:  lipgloss.Color("#0F172A"),
-		NoticeFg:   lipgloss.Color("#38BDF8"),
+		Name:        "emerald",
+		Desc:        "Emerald 翡翠終端",
+		Glamour:     "dark",
+		Brand:       lipgloss.Color("#34D399"),
+		BrandBg:     lipgloss.Color("#065F46"),
+		BrandFg:     lipgloss.Color("#ECFDF5"),
+		User:        lipgloss.Color("#6EE7B7"),
+		Muse:        lipgloss.Color("#38BDF8"),
+		Success:     lipgloss.Color("#34D399"),
+		Warning:     lipgloss.Color("#FBBF24"),
+		Error:       lipgloss.Color("#FB7185"),
+		Shell:       lipgloss.Color("#FB923C"),
+		Text:        lipgloss.Color("#E2E8F0"),
+		Subtext:     lipgloss.Color("#94A3B8"),
+		Muted:       lipgloss.Color("#475569"),
+		SelectedBg:  lipgloss.Color("#13382C"),
+		SelectedFg:  lipgloss.Color("#6EE7B7"),
+		KeyFg:       lipgloss.Color("#D1FAE5"),
+		KeyBg:       lipgloss.Color("#1E293B"),
+		SurfaceBg:   lipgloss.Color("#0F172A"),
+		SurfaceAlt:  lipgloss.Color("#162235"),
+		Border:      lipgloss.Color("#334155"),
+		BorderFocus: lipgloss.Color("#34D399"),
+		BadgeBg:     lipgloss.Color("#1E293B"),
+		BadgeFg:     lipgloss.Color("#38BDF8"),
+		MatchFg:     lipgloss.Color("#FBBF24"),
+		NoticeFg:    lipgloss.Color("#38BDF8"),
+		Gradient: []lipgloss.Color{
+			lipgloss.Color("#6EE7B7"),
+			lipgloss.Color("#34D399"),
+			lipgloss.Color("#2DD4BF"),
+			lipgloss.Color("#38BDF8"),
+		},
 	},
 }
 
 var (
 	currentThemeName = "dark"
+	activePalette    tuiPalette
 
 	// Extended semantic styles (initialized via applyTheme("dark") in init).
-	brandBadgeStyle  lipgloss.Style
-	accentStyle      lipgloss.Style
-	subtleStyle      lipgloss.Style
-	successStyle     lipgloss.Style
-	warnStyle        lipgloss.Style
-	errorStyle       lipgloss.Style
-	promptStyle      lipgloss.Style
-	keycapStyle      lipgloss.Style
-	selectedRowStyle lipgloss.Style
-	selectedDescStyle lipgloss.Style
-	noticeStyle      lipgloss.Style
-	cardBarStyle     lipgloss.Style
-	scrollThumbStyle lipgloss.Style
-	scrollTrackStyle lipgloss.Style
-	optionNumStyle   lipgloss.Style
-	sectionHeadStyle lipgloss.Style
+	brandBadgeStyle     lipgloss.Style
+	accentStyle         lipgloss.Style
+	subtleStyle         lipgloss.Style
+	successStyle        lipgloss.Style
+	warnStyle           lipgloss.Style
+	errorStyle          lipgloss.Style
+	promptStyle         lipgloss.Style
+	keycapStyle         lipgloss.Style
+	selectedRowStyle    lipgloss.Style
+	selectedDescStyle   lipgloss.Style
+	noticeStyle         lipgloss.Style
+	cardBarStyle        lipgloss.Style
+	scrollThumbStyle    lipgloss.Style
+	scrollTrackStyle    lipgloss.Style
+	optionNumStyle      lipgloss.Style
+	sectionHeadStyle    lipgloss.Style
+	borderStyle         lipgloss.Style
+	borderFocusStyle    lipgloss.Style
+	borderBusyStyle     lipgloss.Style
+	borderWarnStyle     lipgloss.Style
+	borderShellStyle    lipgloss.Style
+	categoryBadgeStyle  lipgloss.Style
+	selectedBadgeStyle  lipgloss.Style
+	matchHighlightStyle lipgloss.Style
+	selectedMatchStyle  lipgloss.Style
+	toolGutterStyle     lipgloss.Style
+	userBarStyle        lipgloss.Style
+	museBarStyle        lipgloss.Style
+	pillMutedStyle      lipgloss.Style
+	pillAccentStyle     lipgloss.Style
+	sidebarTitleStyle   lipgloss.Style
 )
 
 func init() {
@@ -189,6 +272,7 @@ func themeUsageText() string {
 // applyThemeStyles applies a curated palette to every TUI style.
 func applyThemeStyles(p tuiPalette) {
 	currentThemeName = p.Name
+	activePalette = p
 	glamourStyle = p.Glamour
 
 	// Core exported/legacy style vars preserved for compatibility.
@@ -233,6 +317,26 @@ func applyThemeStyles(p tuiPalette) {
 	scrollTrackStyle = lipgloss.NewStyle().Foreground(p.Muted)
 	optionNumStyle = lipgloss.NewStyle().Bold(true).Foreground(p.Brand)
 	sectionHeadStyle = lipgloss.NewStyle().Bold(true).Foreground(p.Brand)
+	borderStyle = lipgloss.NewStyle().Foreground(p.Border)
+	borderFocusStyle = lipgloss.NewStyle().Foreground(p.BorderFocus)
+	borderBusyStyle = lipgloss.NewStyle().Foreground(p.Muse)
+	borderWarnStyle = lipgloss.NewStyle().Foreground(p.Warning)
+	borderShellStyle = lipgloss.NewStyle().Foreground(p.Shell)
+	categoryBadgeStyle = lipgloss.NewStyle().
+		Foreground(p.BadgeFg).
+		Background(p.BadgeBg)
+	selectedBadgeStyle = lipgloss.NewStyle().
+		Bold(true).
+		Foreground(p.SelectedFg).
+		Background(p.SelectedBg)
+	matchHighlightStyle = lipgloss.NewStyle().Bold(true).Underline(true).Foreground(p.MatchFg)
+	selectedMatchStyle = lipgloss.NewStyle().Bold(true).Underline(true).Foreground(p.MatchFg).Background(p.SelectedBg)
+	toolGutterStyle = lipgloss.NewStyle().Foreground(p.Warning)
+	userBarStyle = lipgloss.NewStyle().Foreground(p.User)
+	museBarStyle = lipgloss.NewStyle().Foreground(p.Muse)
+	pillMutedStyle = lipgloss.NewStyle().Foreground(p.Subtext).Background(p.SurfaceAlt).Padding(0, 1)
+	pillAccentStyle = lipgloss.NewStyle().Bold(true).Foreground(p.BadgeFg).Background(p.BadgeBg).Padding(0, 1)
+	sidebarTitleStyle = lipgloss.NewStyle().Bold(true).Foreground(p.Brand)
 }
 
 // --- Reusable UI primitives ---
@@ -249,18 +353,127 @@ func renderKeyHint(key, label string) string {
 }
 
 func renderUserHeader(suffix string) string {
-	return userStyle.Render("▎ You" + suffix)
+	return userBarStyle.Render("▎") + " " + userStyle.Render("● You"+suffix)
 }
 
 func renderMuseHeader(streaming bool) string {
 	if streaming {
-		return museStyle.Render("✦ Muse") + subtleStyle.Render(" · 回覆中")
+		return museBarStyle.Render("▎") + " " + museStyle.Render("✦ Muse") + " " + pillAccentStyle.Render("回覆中")
 	}
-	return museStyle.Render("✦ Muse")
+	return museBarStyle.Render("▎") + " " + museStyle.Render("✦ Muse")
 }
 
 func renderShellHeader(cmd string) string {
 	return shellPromptStyle.Render("▎ ! ") + accentStyle.Render(cmd)
+}
+
+func renderToolLine(label string) string {
+	clean := sanitizeDisplayText(label)
+	return toolGutterStyle.Render("  │ ") + toolStyle.Render("⚙ "+clean)
+}
+
+func renderPresentationLine(line string, idx int) string {
+	clean := sanitizeDisplayText(line)
+	if idx == 0 {
+		return borderFocusStyle.Render("  ╭─ ") + accentStyle.Render(clean)
+	}
+	return borderStyle.Render("  │ ") + statusStyle.Render(strings.TrimSpace(clean))
+}
+
+// renderMatchedText highlights runes of target that match query
+// (case-insensitive subsequence) so fuzzy matches pop visually.
+func renderMatchedText(text, query string, base, match lipgloss.Style) string {
+	q := []rune(strings.ToLower(strings.TrimSpace(query)))
+	if len(q) == 0 {
+		return base.Render(text)
+	}
+	runes := []rune(text)
+	matched := make([]bool, len(runes))
+	qi := 0
+	for i, r := range runes {
+		if qi < len(q) && strings.ToLower(string(r)) == string(q[qi]) {
+			matched[i] = true
+			qi++
+		}
+	}
+	if qi < len(q) {
+		return base.Render(text)
+	}
+	var b strings.Builder
+	for i := 0; i < len(runes); {
+		isMatch := matched[i]
+		j := i + 1
+		for j < len(runes) && matched[j] == isMatch {
+			j++
+		}
+		seg := string(runes[i:j])
+		if isMatch {
+			b.WriteString(match.Render(seg))
+		} else {
+			b.WriteString(base.Render(seg))
+		}
+		i = j
+	}
+	return b.String()
+}
+
+// renderAlignedMenuRowRich renders a menu row with optional category
+// badge and fuzzy-query highlight, staying strictly within width.
+func renderAlignedMenuRowRich(label, category, desc, query string, labelColW int, selected, current bool, width int) string {
+	cleanLabel := sanitizeDisplayText(label)
+	cleanCat := sanitizeDisplayText(category)
+	cleanDesc := sanitizeDisplayText(desc)
+	if width <= 0 {
+		width = 80
+	}
+	prefix := "  "
+	if selected && current {
+		prefix = "›* "
+	} else if selected {
+		prefix = "› "
+	} else if current {
+		prefix = "* "
+	}
+
+	maxCol := max(width/2-4, 8)
+	if labelColW > maxCol {
+		labelColW = maxCol
+	}
+	lw := lipgloss.Width(cleanLabel)
+	pad := ""
+	if (cleanDesc != "" || cleanCat != "") && labelColW > lw {
+		pad = strings.Repeat(" ", labelColW-lw)
+	}
+	showCat := cleanCat != "" && width >= 54
+
+	if selected {
+		labelPart := renderMatchedText(cleanLabel, query, selectedRowStyle, selectedMatchStyle)
+		row := selectedRowStyle.Render(prefix) + labelPart + selectedRowStyle.Render(pad)
+		if showCat {
+			row += selectedRowStyle.Render(" ") + selectedBadgeStyle.Render("["+cleanCat+"]")
+		}
+		if cleanDesc != "" {
+			row += selectedRowStyle.Render("  ") + selectedDescStyle.Render(cleanDesc)
+		}
+		row = truncateLine(row, width)
+		if rem := width - lipgloss.Width(row); rem > 0 {
+			row += selectedDescStyle.Render(strings.Repeat(" ", rem))
+		}
+		return row
+	}
+
+	baseLabel := accentStyle
+	if current {
+		baseLabel = successStyle
+	}
+	line := subtleStyle.Render(prefix) + renderMatchedText(cleanLabel, query, baseLabel, matchHighlightStyle) + pad
+	if showCat {
+		line += " " + categoryBadgeStyle.Render(" "+cleanCat+" ")
+	}
+	if cleanDesc != "" {
+		line += subtleStyle.Render("  ") + statusStyle.Render(cleanDesc)
+	}
+	return truncateLine(line, width)
 }
 
 // renderComposerDivider draws the single-row separator above the
