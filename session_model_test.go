@@ -148,9 +148,9 @@ func TestViaHCLabelRendering(t *testing.T) {
 		{Seq: 1, ID: "a", Role: "user", Text: "[project: C:\\proj]\n[via hc]\nagent 來的"},
 		{Seq: 2, ID: "b", Role: "user", Text: "[project: C:\\proj]\n我打的"},
 	})
-	joined := strings.Join(m.lines, "\n")
-	if !strings.Contains(joined, "You（hc）") {
-		t.Fatalf("hc label missing:\n%s", joined)
+	joined := stripANSI(strings.Join(m.lines, "\n"))
+	if !strings.Contains(joined, "⇄ Agent") || !strings.Contains(joined, "hc") {
+		t.Fatalf("hc agent turn role missing:\n%s", joined)
 	}
 	if strings.Contains(joined, "[via hc]") || strings.Contains(joined, "[project:") {
 		t.Fatalf("machine markers must be stripped:\n%s", joined)

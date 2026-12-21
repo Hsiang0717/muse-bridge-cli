@@ -66,7 +66,7 @@ type menuContext struct {
 // selecting one (Enter/Tab/→) opens its argument list instead of
 // leaving the user to type the argument from memory.
 var submenuCommands = map[string]bool{
-	"project": true, "session": true, "theme": true,
+	"project": true, "session": true, "theme": true, "lang": true,
 	"skills": true, "skill": true, "agents": true,
 	"bell": true, "attach": true,
 }
@@ -99,7 +99,7 @@ func detectArgMenu(input string, cursor int, files []projectFile, skills []agent
 	// once a second token starts (skill args, etc.). Project
 	// paths, session titles, and attach paths may contain spaces.
 	switch cmd {
-	case "theme", "agents", "bell", "skills", "skill":
+	case "theme", "lang", "agents", "bell", "skills", "skill":
 		if strings.Contains(query, " ") {
 			return completionState{}
 		}
@@ -177,6 +177,20 @@ func detectArgMenu(input string, cursor int, files []projectFile, skills []agent
 			items = append(items, completionItem{
 				Label: name, Desc: desc,
 				Insert: "/theme " + name, Action: "/theme " + name,
+			})
+		}
+	case "lang":
+		cur := currentLang()
+		for i, code := range tuiLangOrder {
+			loc := tuiLocales[code]
+			desc := loc.Desc
+			if code == cur {
+				desc += tr("lang.current")
+				preselect = i
+			}
+			items = append(items, completionItem{
+				Label: code, Desc: desc,
+				Insert: "/lang " + code, Action: "/lang " + code,
 			})
 		}
 	case "bell":

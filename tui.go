@@ -50,6 +50,7 @@ var (
 var progCell atomic.Pointer[tea.Program]
 
 func initialTUIModel(sender *gatewaySender) tuiModel {
+	initLangFromConfig()
 	ti := textinput.New()
 	ti.Prompt = ""
 	ti.Placeholder = placeholderFor(false, 0, false, 0)
@@ -451,14 +452,24 @@ func (m *tuiModel) renderSync(msgs []syncMessage) int {
 		srcLabel := displaySourceLabel(msg.Source)
 		var headerLine string
 		if msg.Role == "user" {
-			suffix := ""
-			if info.viaHC || wasSentViaHC(text) {
-				suffix += "（hc）"
+			viaHC := info.viaHC
+			hcFrom := info.hcFrom
+			if !viaHC || hcFrom == "" {
+				if from, ok := hcSentSender(text); ok {
+					viaHC = true
+					if hcFrom == "" {
+						hcFrom = from
+					}
+				}
 			}
-			if srcLabel != "" {
-				suffix += "（" + srcLabel + "）"
+			switch {
+			case viaHC:
+				headerLine = renderAgentHeader(hcFrom)
+			case srcLabel != "":
+				headerLine = renderUserHeader(" · " + srcLabel)
+			default:
+				headerLine = renderUserHeader("")
 			}
-			headerLine = renderUserHeader(suffix)
 			if info.agentsFiles > 0 {
 				// One-line stand-in; never render the block itself.
 				indicator := agentsLoadedIndicator(info.agentsFiles)
@@ -468,16 +479,20 @@ func (m *tuiModel) renderSync(msgs []syncMessage) int {
 					text = indicator + "\n" + text
 				}
 			}
+		} else if msg.Role == "assistant" {
+			if msg.Source == "背景" {
+				headerLine = renderProactiveHeader()
+			} else if srcLabel != "" {
+				headerLine = renderMuseHeaderWithSuffix(" · " + srcLabel)
+			} else {
+				headerLine = renderMuseHeader(false)
+			}
 		} else {
 			suffix := ""
 			if srcLabel != "" {
-				suffix = "（" + srcLabel + "）"
+				suffix = " · " + srcLabel
 			}
-			if msg.Role == "assistant" {
-				headerLine = renderMuseHeaderWithSuffix(suffix)
-			} else {
-				headerLine = style.Render(label + suffix)
-			}
+			headerLine = style.Render(label + suffix)
 		}
 		if msg.Role == "assistant" && text != "" {
 			text = m.renderMarkdown(text)

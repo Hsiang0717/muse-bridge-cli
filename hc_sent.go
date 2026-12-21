@@ -23,8 +23,9 @@ import (
 )
 
 type hcSentRecord struct {
-	FP string `json:"fp"`
-	TS int64  `json:"ts"` // unix seconds
+	FP   string `json:"fp"`
+	TS   int64  `json:"ts"` // unix seconds
+	From string `json:"from,omitempty"`
 }
 
 const (
@@ -49,6 +50,7 @@ var hcSentMu sync.Mutex
 // effort: a write failure only loses the label.
 func recordHCSent(text string) {
 	fp := contentFingerprint("user", text)
+	from := extractHCFrom(text)
 	now := time.Now()
 	hcSentMu.Lock()
 	defer hcSentMu.Unlock()
@@ -59,7 +61,7 @@ func recordHCSent(text string) {
 			kept = append(kept, r)
 		}
 	}
-	kept = append(kept, hcSentRecord{FP: fp, TS: now.Unix()})
+	kept = append(kept, hcSentRecord{FP: fp, TS: now.Unix(), From: from})
 	if len(kept) > hcSentMaxRecords {
 		kept = kept[len(kept)-hcSentMaxRecords:]
 	}
@@ -96,17 +98,27 @@ func readHCSentLocked() []hcSentRecord {
 	return out
 }
 
-// wasSentViaHC reports whether a synced user message matches one
-// the hc terminal sent from this machine.
-func wasSentViaHC(text string) bool {
+// hcSentSender reports whether a synced user message matches one
+// the hc terminal sent from this machine, along with any recorded
+// sender identity from <hc from="...">.
+func hcSentSender(text string) (string, bool) {
 	fp := contentFingerprint("user", text)
 	hcSentMu.Lock()
 	defer hcSentMu.Unlock()
 	now := time.Now()
-	for _, r := range readHCSentLocked() {
+	records := readHCSentLocked()
+	for i := len(records) - 1; i >= 0; i-- {
+		r := records[i]
 		if r.FP == fp && now.Sub(time.Unix(r.TS, 0)) <= hcSentMaxAge {
-			return true
+			return r.From, true
 		}
 	}
-	return false
+	return "", false
+}
+
+// wasSentViaHC reports whether a synced user message matches one
+// the hc terminal sent from this machine.
+func wasSentViaHC(text string) bool {
+	_, ok := hcSentSender(text)
+	return ok
 }

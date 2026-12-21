@@ -305,11 +305,11 @@ func activeAgentsSummary(agents []hcAgent, selfAddr string) string {
 		var stLabel string
 		switch strings.ToLower(strings.TrimSpace(a.Status)) {
 		case "working", "running", "busy":
-			stLabel = "執行中"
+			stLabel = tr("agent.working")
 		case "blocked":
-			stLabel = "待處理"
+			stLabel = tr("agent.blocked")
 		case "error", "failed":
-			stLabel = "錯誤"
+			stLabel = tr("agent.error")
 		default:
 			continue // hide idle / done / live quiescent peers
 		}

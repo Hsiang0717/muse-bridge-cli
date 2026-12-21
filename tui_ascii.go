@@ -62,8 +62,7 @@ func renderMuseLogo(width int) []string {
 		for _, row := range museLogoWide {
 			out = append(out, renderGradientLine(row, stops))
 		}
-		sub := subtleStyle.Render("✦ ") + accentStyle.Render("PERSONAL CLOUD AGENT") +
-			subtleStyle.Render("  ·  Herdr Native  ·  MCP Ready")
+		sub := subtleStyle.Render("✦ ") + accentStyle.Render(tr("welcome.subtitle"))
 		out = append(out, truncateLine(sub, width))
 		return out
 	case width >= 34:
@@ -71,7 +70,7 @@ func renderMuseLogo(width int) []string {
 		for _, row := range museLogoCompact {
 			out = append(out, renderGradientLine(row, stops))
 		}
-		out = append(out, truncateLine(subtleStyle.Render("✦ personal cloud agent"), width))
+		out = append(out, truncateLine(subtleStyle.Render("✦ "+tr("welcome.subtitle.short")), width))
 		return out
 	default:
 		return []string{
@@ -104,9 +103,9 @@ func renderWelcomeHero(sess session, sessReady bool, hc hcStatus, width int) []s
 	proj := currentProject()
 	sessText := sess.label()
 	if !sessReady {
-		sessText = "連接中…（預設 " + defaultProjectSessionTitle(proj) + "）"
+		sessText = trf("welcome.sess.connecting", defaultProjectSessionTitle(proj))
 	} else if sess.ID != "" {
-		sessText += "（agent 實例；與 hc 共用）"
+		sessText = trf("welcome.sess.bound", sessText)
 	}
 	exe, _ := os.Executable()
 	home, _ := os.UserHomeDir()
@@ -131,17 +130,17 @@ func renderWelcomeHero(sess session, sessReady bool, hc hcStatus, width int) []s
 
 	var rows []string
 	rows = append(rows,
-		subtleStyle.Render("專案     ")+accentStyle.Render(projectDisplayName(proj))+subtleStyle.Render("  "+shortenPath(proj, max(innerW-22, 10))),
-		subtleStyle.Render("Session  ")+renderStatusDot(sessReady)+" "+statusStyle.Render(sessText),
-		subtleStyle.Render("MCP      ")+renderStatusDot(mcpOK)+" "+statusStyle.Render(fileMCPStatusText(true)),
-		subtleStyle.Render("Herdr    ")+renderStatusDot(hc.Found)+" "+statusStyle.Render("Herdr/"+hc.text(true)),
-		subtleStyle.Render("協作     ")+statusStyle.Render(`hc send muse "..."（標示 （hc））`),
+		subtleStyle.Render(tr("welcome.project"))+accentStyle.Render(projectDisplayName(proj))+subtleStyle.Render("  "+shortenPath(proj, max(innerW-22, 10))),
+		subtleStyle.Render(tr("welcome.session"))+renderStatusDot(sessReady)+" "+statusStyle.Render(sessText),
+		subtleStyle.Render(tr("welcome.mcp"))+renderStatusDot(mcpOK)+" "+statusStyle.Render(fileMCPStatusText(true)),
+		subtleStyle.Render(tr("welcome.herdr"))+renderStatusDot(hc.Found)+" "+statusStyle.Render("Herdr/"+hc.text(true)),
+		subtleStyle.Render(tr("welcome.collab"))+statusStyle.Render(tr("welcome.collab.text")),
 	)
 	if agentsLine != "" {
-		rows = append(rows, subtleStyle.Render("規範     ")+statusStyle.Render(agentsLine))
+		rows = append(rows, subtleStyle.Render(tr("welcome.rules"))+statusStyle.Render(agentsLine))
 	}
 	if width >= 54 {
-		rows = append(rows, subtleStyle.Render("終端     ")+subtleStyle.Render(shortenPath(fmt.Sprintf("hc run --bg --name muse %s terminal", exe), max(innerW-10, 12))))
+		rows = append(rows, subtleStyle.Render(tr("welcome.terminal"))+subtleStyle.Render(shortenPath(fmt.Sprintf("hc run --bg --name muse %s terminal", exe), max(innerW-10, 12))))
 	}
 
 	if width >= 42 {
@@ -161,12 +160,12 @@ func renderWelcomeHero(sess session, sessReady bool, hc hcStatus, width int) []s
 		}
 	}
 
-	quickBar := renderKeyHint("/", "指令") + subtleStyle.Render(" · ") +
-		renderKeyHint("@", "檔案") + subtleStyle.Render(" · ") +
-		renderKeyHint("!", "本機") + subtleStyle.Render(" · ") +
-		renderKeyHint("Ctrl+B", "側欄") + subtleStyle.Render(" · ") +
-		renderKeyHint("?", "快捷鍵") + subtleStyle.Render(" · ") +
-		renderKeyHint("/help", "說明")
+	quickBar := renderKeyHint("/", tr("hint.slash")) + subtleStyle.Render(" · ") +
+		renderKeyHint("@", tr("hint.files")) + subtleStyle.Render(" · ") +
+		renderKeyHint("!", tr("hint.shell")) + subtleStyle.Render(" · ") +
+		renderKeyHint("Ctrl+B", tr("hint.sidebar")) + subtleStyle.Render(" · ") +
+		renderKeyHint("?", tr("hint.shortcuts")) + subtleStyle.Render(" · ") +
+		renderKeyHint("/help", tr("hint.help"))
 	lines = append(lines, "", centerBlockLine(quickBar, width), "")
 	return lines
 }

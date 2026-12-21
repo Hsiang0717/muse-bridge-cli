@@ -120,15 +120,25 @@ var (
 	choicesQuoteRe = regexp.MustCompile(`"([^"]+)"`)
 	// <hc from="t87">...</hc> source wrappers from other agents.
 	hcWrapperOpenRe  = regexp.MustCompile(`<hc(?:\s[^>]*)?>`)
+	hcFromAttrRe     = regexp.MustCompile(`<hc\b[^>]*\bfrom="([^"]+)"[^>]*>`)
 	hcWrapperCloseRe = regexp.MustCompile(`</hc>`)
 	// [hc-target] foreground info lines from herdr.hc results.
 	hcTargetLineRe = regexp.MustCompile(`(?m)^[ \t]*\[hc-target\][^\n]*\n?`)
 )
 
+// extractHCFrom extracts the sender from a <hc from="..."> wrapper, if any.
+func extractHCFrom(text string) string {
+	if m := hcFromAttrRe.FindStringSubmatch(text); len(m) > 1 {
+		return strings.TrimSpace(m[1])
+	}
+	return ""
+}
+
 // sanitizeInfo reports what the pipeline removed, for the one-line
 // indicators the TUI already shows (hc origin, AGENTS.md loaded).
 type sanitizeInfo struct {
 	viaHC       bool
+	hcFrom      string
 	agentsFiles int
 }
 
@@ -177,6 +187,12 @@ prefixesDone:
 		info.agentsFiles += n
 	}
 	rest = hcTargetLineRe.ReplaceAllString(rest, "")
+	if hcWrapperOpenRe.MatchString(rest) {
+		info.viaHC = true
+		if from := extractHCFrom(rest); from != "" {
+			info.hcFrom = from
+		}
+	}
 	rest = hcWrapperOpenRe.ReplaceAllString(rest, "")
 	rest = hcWrapperCloseRe.ReplaceAllString(rest, "")
 	// Choices metadata: keep the choice texts as a summary, drop

@@ -111,6 +111,17 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 		} else {
 			m.setNotice(themeUsageText())
 		}
+	case "/lang":
+		if len(parts) < 2 {
+			return m.openArgMenu("/lang ", langUsageText())
+		}
+		if applyLang(parts[1]) {
+			saveLangConfig(currentLang())
+			m.setNotice(trf("lang.applied", currentLang()))
+			m.refresh()
+		} else {
+			m.setNotice(langUsageText())
+		}
 	case "/sidebar":
 		m.toggleSidebar()
 	case "/jobs":

@@ -52,6 +52,19 @@ type config struct {
 	// already injected into that session, so standing instructions
 	// are sent once per session and re-sent when files change.
 	AgentsInjected map[string]string `json:"agents_injected,omitempty"`
+	// Lang persists the preferred TUI language ("zh-TW" or "en").
+	Lang string `json:"lang,omitempty"`
+}
+
+func saveLangConfig(lang string) {
+	_ = loadConfig()
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	if cfgVal == nil {
+		return
+	}
+	cfgVal.Lang = lang
+	saveConfigLocked()
 }
 
 // copyOnRelease reports whether releasing a mouse selection copies

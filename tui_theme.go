@@ -353,21 +353,33 @@ func renderKeyHint(key, label string) string {
 }
 
 func renderUserHeader(suffix string) string {
-	return userBarStyle.Render("▎") + " " + userStyle.Render("● You"+suffix)
+	return userBarStyle.Render("▎") + " " + userStyle.Render("● "+tr("role.you")+suffix)
+}
+
+func renderAgentHeader(from string) string {
+	label := "⇄ " + tr("role.agent")
+	if clean := strings.TrimSpace(sanitizeDisplayText(from)); clean != "" {
+		label += " · " + clean
+	}
+	return borderFocusStyle.Render("▎") + " " + noticeStyle.Render(label) + "  " + pillMutedStyle.Render("hc")
+}
+
+func renderProactiveHeader() string {
+	return borderWarnStyle.Render("▎") + " " + warnStyle.Render("⚡ "+tr("role.proactive"))
 }
 
 func renderMuseHeader(streaming bool) string {
 	if streaming {
-		return museBarStyle.Render("▎") + " " + museStyle.Render("✦ Muse") + " " + pillAccentStyle.Render("回覆中")
+		return museBarStyle.Render("▎") + " " + museStyle.Render("✦ "+tr("role.muse")) + " " + pillAccentStyle.Render(tr("role.streaming"))
 	}
-	return museBarStyle.Render("▎") + " " + museStyle.Render("✦ Muse")
+	return museBarStyle.Render("▎") + " " + museStyle.Render("✦ "+tr("role.muse"))
 }
 
 func renderMuseHeaderWithSuffix(suffix string) string {
 	if suffix == "" {
 		return renderMuseHeader(false)
 	}
-	return museBarStyle.Render("▎") + " " + museStyle.Render("✦ Muse"+suffix)
+	return museBarStyle.Render("▎") + " " + museStyle.Render("✦ "+tr("role.muse")+suffix)
 }
 
 // indentMessageBody aligns plain-text message lines (user messages

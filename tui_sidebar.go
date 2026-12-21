@@ -26,16 +26,16 @@ func (m tuiModel) sidebarVisible() bool {
 
 func (m *tuiModel) toggleSidebar() {
 	if !m.sidebarOpen && m.width > 0 && m.width < sidebarMinTerminalWidth {
-		m.setNotice(fmt.Sprintf("終端寬度需 >= %d 欄才可展開側欄（目前 %d）", sidebarMinTerminalWidth, m.width))
+		m.setNotice(trf("sidebar.too_narrow", sidebarMinTerminalWidth, m.width))
 		return
 	}
 	m.sidebarOpen = !m.sidebarOpen
 	m.layout()
 	m.refresh()
 	if m.sidebarOpen {
-		m.setNotice("側欄已展開（Ctrl+B 收合）")
+		m.setNotice(tr("sidebar.opened"))
 	} else {
-		m.setNotice("側欄已收合")
+		m.setNotice(tr("sidebar.closed"))
 	}
 }
 
@@ -60,28 +60,28 @@ func (m tuiModel) renderSidebar(height int) string {
 	}
 
 	// 1. WORKSPACE
-	addHead("工作區")
+	addHead(tr("sidebar.workspace"))
 	addRow(accentStyle.Render(projectDisplayName(proj)))
 	addRow(subtleStyle.Render(shortenPath(proj, inner)))
 	sessText := m.sess.label()
 	if !m.sessReady {
-		sessText = "連接中…"
+		sessText = tr("header.connecting")
 	}
 	addRow(renderStatusDot(m.sessReady) + " " + statusStyle.Render(sessText))
 	if m.modelLocked {
-		lockTxt := "模型鎖定"
+		lockTxt := tr("status.locked")
 		if m.modelLockInfo != "" {
 			lockTxt += " (" + sanitizeDisplayText(m.modelLockInfo) + ")"
 		}
 		addRow(warnStyle.Render("🔒 " + lockTxt))
 	}
 
-	// 2. RUNTIME
-	addHead("連線狀態")
+	// 2. CONNECTION
+	addHead(tr("sidebar.connection"))
 	addRow(renderStatusDot(mcpOK) + " " + statusStyle.Render(fileMCPStatusText(false)))
 	addRow(renderStatusDot(m.hc.Found) + " " + statusStyle.Render("Herdr/"+m.hc.text(false)))
 	if agents := activeAgentsSummary(m.hc.Agents, os.Getenv("HC_TERMINAL_ID")); agents != "" {
-		addRow(subtleStyle.Render("協作: ") + statusStyle.Render(agents))
+		addRow(subtleStyle.Render(tr("sidebar.collab")) + statusStyle.Render(agents))
 	}
 	if m.activeSubagents > 0 {
 		addRow(pillAccentStyle.Render(fmt.Sprintf("⚡ subagent %d", m.activeSubagents)))
@@ -89,22 +89,22 @@ func (m tuiModel) renderSidebar(height int) string {
 
 	// 3. PENDING / QUEUE (only when active)
 	if len(m.pending) > 0 || len(m.queue) > 0 || len(m.pendingAttachments) > 0 {
-		addHead("待處理")
+		addHead(tr("sidebar.pending"))
 		if len(m.pending) > 0 {
-			addRow(warnStyle.Render(fmt.Sprintf("⚠ 待核准 %d（F2）", len(m.pending))))
+			addRow(warnStyle.Render(trf("sidebar.approvals", len(m.pending))))
 		}
 		if len(m.queue) > 0 {
-			addRow(noticeStyle.Render(fmt.Sprintf("↳ 佇列 %d 則", len(m.queue))))
+			addRow(noticeStyle.Render(trf("sidebar.queue", len(m.queue))))
 		}
 		if len(m.pendingAttachments) > 0 {
-			addRow(statusStyle.Render(fmt.Sprintf("📎 附件 %d 個", len(m.pendingAttachments))))
+			addRow(statusStyle.Render(trf("sidebar.attachments", len(m.pendingAttachments))))
 		}
 	}
 
 	// 4. JOBS
-	addHead("背景任務 " + subtleStyle.Render("/jobs"))
+	addHead(tr("sidebar.jobs") + " " + subtleStyle.Render("/jobs"))
 	if len(m.jobs) == 0 {
-		addRow(subtleStyle.Render("無背景任務"))
+		addRow(subtleStyle.Render(tr("sidebar.no_jobs")))
 	} else {
 		shown := min(len(m.jobs), 4)
 		for i := 0; i < shown; i++ {
@@ -124,14 +124,14 @@ func (m tuiModel) renderSidebar(height int) string {
 			addRow(iconStyle.Render(icon) + " " + statusStyle.Render(lbl) + subtleStyle.Render(" "+j.elapsed(now).String()))
 		}
 		if len(m.jobs) > shown {
-			addRow(subtleStyle.Render(fmt.Sprintf("… 還有 %d 個任務", len(m.jobs)-shown)))
+			addRow(subtleStyle.Render(trf("sidebar.more_jobs", len(m.jobs)-shown)))
 		}
 	}
 
 	// 5. RECENT EDITS
-	addHead("近期修改 " + subtleStyle.Render("/diff"))
+	addHead(tr("sidebar.edits") + " " + subtleStyle.Render("/diff"))
 	if len(m.recentDiffs) == 0 {
-		addRow(subtleStyle.Render("尚無近期檔案變更"))
+		addRow(subtleStyle.Render(tr("sidebar.no_edits")))
 	} else {
 		n := len(m.recentDiffs)
 		start := max(n-4, 0)

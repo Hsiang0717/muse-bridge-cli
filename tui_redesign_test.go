@@ -162,3 +162,42 @@ func TestActiveAgentsSummaryAndDisplaySourceLabel(t *testing.T) {
 		t.Errorf("displaySourceLabel(ios) = %q", l)
 	}
 }
+
+func TestTurnRolesAndI18nSwitching(t *testing.T) {
+	t.Cleanup(func() { applyLang("zh-TW") })
+
+	m := &tuiModel{tuiSyncState: tuiSyncState{seen: map[string]bool{}}}
+	m.renderSync([]syncMessage{
+		{Seq: 1, ID: "u1", Role: "user", Source: "runtime", Text: "一般本機訊息"},
+		{Seq: 2, ID: "u2", Role: "user", Text: `<hc from="t101 antigravity">請跑測試</hc>`},
+		{Seq: 3, ID: "u3", Role: "user", Source: "ios", Text: "手機傳來的"},
+		{Seq: 4, ID: "a1", Role: "assistant", Source: "背景", Text: "背景任務已完成"},
+	})
+	joined := stripANSI(strings.Join(m.lines, "\n"))
+	if strings.Contains(joined, "runtime") {
+		t.Fatalf("internal runtime label leaked:\n%s", joined)
+	}
+	for _, want := range []string{"● You", "⇄ Agent · t101 antigravity", "● You · App", "⚡ 背景通知"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("turn role missing %q:\n%s", want, joined)
+		}
+	}
+
+	// Live i18n switch to English.
+	if !applyLang("en") {
+		t.Fatal("applyLang(en) failed")
+	}
+	if got := tr("role.proactive"); got != "Notification" {
+		t.Fatalf("en role.proactive = %q, want Notification", got)
+	}
+	if got := trCategory("tools"); got != "Tools" {
+		t.Fatalf("en trCategory(tools) = %q, want Tools", got)
+	}
+	if got := tr("sidebar.workspace"); got != "WORKSPACE" {
+		t.Fatalf("en sidebar.workspace = %q, want WORKSPACE", got)
+	}
+	st := detectArgMenu("/lang ", 6, nil, nil, menuContext{})
+	if !st.Open || len(st.Items) != len(tuiLangOrder) {
+		t.Fatalf("/lang submenu failed: %+v", st)
+	}
+}

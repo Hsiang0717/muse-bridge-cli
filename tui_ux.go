@@ -64,9 +64,9 @@ func displaySourceLabel(source string) string {
 	case "runtime", "gateway", "server", "agent", "api", "system", "default", "unknown", "chat":
 		return ""
 	case "web":
-		return "Web"
+		return tr("role.source.web")
 	case "app", "mobile", "ios", "android":
-		return "App"
+		return tr("role.source.app")
 	default:
 		return clean
 	}
@@ -98,7 +98,7 @@ func headerLines(sess session, sessReady bool, hc hcStatus, width int) []string 
 	proj := currentProject()
 	sessText := sess.label()
 	if !sessReady {
-		sessText = "連接中…"
+		sessText = tr("header.connecting")
 	}
 	if width <= 0 {
 		width = 80
@@ -106,7 +106,7 @@ func headerLines(sess session, sessReady bool, hc hcStatus, width int) []string 
 	mcpOK := getFileMCPState().Running
 	badge := brandBadgeStyle.Render("✦ MUSE")
 	sep := subtleStyle.Render(" · ")
-	sessSeg := sep + renderStatusDot(sessReady) + " " + statusStyle.Render("Session: "+sessText)
+	sessSeg := sep + renderStatusDot(sessReady) + " " + statusStyle.Render(tr("header.session")+sessText)
 
 	// Line 2: semantic telemetry strip + shortened path.
 	mcpText := fileMCPStatusText(false)
@@ -117,7 +117,7 @@ func headerLines(sess session, sessReady bool, hc hcStatus, width int) []string 
 		shortenPath(proj, max(width-lipgloss.Width(prefix), 8)))
 
 	// Line 1: budget project name after badge + session segment.
-	projPrefix := sep + subtleStyle.Render("專案: ")
+	projPrefix := sep + subtleStyle.Render(tr("header.project"))
 	projBudget := width - lipgloss.Width(badge) - lipgloss.Width(projPrefix) - lipgloss.Width(sessSeg)
 	projName := projectDisplayName(proj)
 	if projBudget < 4 {

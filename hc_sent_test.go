@@ -65,9 +65,12 @@ func TestHCSentFingerprintLabel(t *testing.T) {
 		{Seq: 1, ID: "a", Role: "user", Text: "請 review 這個 PR"},
 		{Seq: 2, ID: "b", Role: "user", Text: "我在手機上打的"},
 	})
-	joined := strings.Join(m.lines, "\n")
-	if strings.Count(joined, "You（hc）") != 1 {
-		t.Fatalf("exactly one hc label expected:\n%s", joined)
+	joined := stripANSI(strings.Join(m.lines, "\n"))
+	if strings.Count(joined, "⇄ Agent") != 1 || strings.Count(joined, "hc") != 1 {
+		t.Fatalf("exactly one Agent [hc] turn role expected:\n%s", joined)
+	}
+	if strings.Count(joined, "● You") != 1 {
+		t.Fatalf("exactly one You turn role expected:\n%s", joined)
 	}
 	if strings.Contains(joined, "[via hc]") || strings.Contains(joined, "[project:") {
 		t.Fatalf("no machine markers expected:\n%s", joined)

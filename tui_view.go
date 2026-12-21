@@ -71,19 +71,19 @@ func (m tuiModel) completionMenu() string {
 	innerW := max(w-4, 20) // "│ " + inner + " │"
 
 	// Top border with contextual title + match count.
-	title := "✦ 指令選單"
+	title := tr("menu.title.slash")
 	switch m.comp.Kind {
 	case compFile:
-		title = "✦ 專案檔案"
+		title = tr("menu.title.file")
 	case compArg:
 		if m.comp.Title != "" {
 			title = "✦ " + m.comp.Title
 		} else {
-			title = "✦ 選項"
+			title = tr("menu.title.options")
 		}
 	}
 	if len(m.comp.Items) > 0 {
-		title += fmt.Sprintf(" · %d 項", len(m.comp.Items))
+		title = trf("menu.count", title, len(m.comp.Items))
 	}
 	topLabel := " " + title + " "
 	topRem := max(w-2-2-lipgloss.Width(topLabel), 0)
@@ -94,11 +94,11 @@ func (m tuiModel) completionMenu() string {
 	rows = append(rows, truncateLine(topBorder, w))
 
 	if len(m.comp.Items) == 0 {
-		emptyMsg := "沒有符合的指令"
+		emptyMsg := tr("menu.empty.cmd")
 		if m.comp.Kind == compFile && m.filesLoading {
-			emptyMsg = "載入專案檔案清單…"
+			emptyMsg = tr("menu.loading.file")
 		} else if m.comp.Kind == compFile {
-			emptyMsg = "沒有符合的檔案"
+			emptyMsg = tr("menu.empty.file")
 		}
 		rows = append(rows, frameMenuCardRow(statusStyle.Render("  "+emptyMsg), innerW))
 	} else {
@@ -112,7 +112,7 @@ func (m tuiModel) completionMenu() string {
 		colW := menuLabelColumnWidth(labels)
 		for i := start; i < end; i++ {
 			item := m.comp.Items[i]
-			row := renderAlignedMenuRowRich(item.Label, item.Category, item.Desc, m.comp.Query, colW, i == m.comp.Idx, false, innerW)
+			row := renderAlignedMenuRowRich(item.Label, trCategory(item.Category), item.Desc, m.comp.Query, colW, i == m.comp.Idx, false, innerW)
 			rows = append(rows, frameMenuCardRow(row, innerW))
 		}
 	}
@@ -297,22 +297,22 @@ func (m tuiModel) renderFramedComposer(mode string, draftLines []string, inputLi
 	switch mode {
 	case "shell":
 		bStyle = borderShellStyle
-		tag = " ! 本機指令模式 "
+		tag = tr("mode.shell")
 	case "approval":
 		bStyle = borderWarnStyle
-		tag = " ⚠ 待核准（F2） "
+		tag = tr("mode.approval")
 	case "busy":
 		bStyle = borderBusyStyle
-		tag = " ✦ Muse 回覆中 "
+		tag = tr("mode.busy")
 	default:
 		if m.input.Focused() {
 			bStyle = borderFocusStyle
 		}
 	}
 	if tag == "" && len(m.pendingAttachments) > 0 {
-		tag = fmt.Sprintf(" 📎 附件 %d ", len(m.pendingAttachments))
+		tag = trf("mode.attach", len(m.pendingAttachments))
 	} else if tag == "" && len(m.multiLines) > 0 && m.hasDraft() {
-		tag = fmt.Sprintf(" ✎ 多行 %d 行 ", len(m.multiLines))
+		tag = trf("mode.multiline", len(m.multiLines))
 	}
 
 	var top string
@@ -388,13 +388,13 @@ func (m tuiModel) View() string {
 	draftLines := m.renderDraftSection()
 	inputLine := strings.Split(m.input.View(), "\n")[0]
 	statusLeft := m.renderStatusLeft(m.buildStatusText())
-	keyHints := renderKeyHint("?", "快捷鍵") + subtleStyle.Render(" · ") +
-		renderKeyHint("/", "指令") + subtleStyle.Render(" · ") +
-		renderKeyHint("@", "檔案")
+	keyHints := renderKeyHint("?", tr("hint.shortcuts")) + subtleStyle.Render(" · ") +
+		renderKeyHint("/", tr("hint.slash")) + subtleStyle.Render(" · ") +
+		renderKeyHint("@", tr("hint.files"))
 	if m.width >= sidebarMinTerminalWidth {
-		keyHints += subtleStyle.Render(" · ") + renderKeyHint("Ctrl+B", "側欄")
+		keyHints += subtleStyle.Render(" · ") + renderKeyHint("Ctrl+B", tr("hint.sidebar"))
 	}
-	keyHints += subtleStyle.Render(" · ") + renderKeyHint("Esc", "中斷")
+	keyHints += subtleStyle.Render(" · ") + renderKeyHint("Esc", tr("hint.interrupt"))
 	if m.composerFramed() {
 		parts = append(parts, m.renderFramedComposer(dividerMode, draftLines, inputLine)...)
 		parts = append(parts, renderFooterBar(statusLeft, keyHints, m.width))
