@@ -377,21 +377,14 @@ func cmdUpdate(args []string) int {
 	}
 	fmt.Println(tr("執行中的舊程序不受影響；TUI 重開後使用新版。"))
 	if restart {
-		exe := filepath.Join(dir, "muse.exe")
-		if err := restartFileMCPDaemon(exe, nil, 15*time.Second); err != nil {
-			if errors.Is(err, errLegacyPortBusy) {
-				fmt.Fprintln(os.Stderr, tr("注意:"), err)
-			} else {
-				fmt.Fprintln(os.Stderr, tr("file MCP daemon 重啟失敗:"), err)
-			}
-		} else {
-			fmt.Println(tr("file MCP daemon 已用新版重啟（127.0.0.1:8765）。"))
-		}
-		if err := restartTerminal(name, exe, nil, 60*time.Second); err != nil {
-			fmt.Fprintln(os.Stderr, "error:", err)
+		// Delegate to a detached watchdog helper: restarting the
+		// daemon inline gets this process killed when update runs
+		// inside a muse job (see watchdog.go).
+		if err := spawnRestartHelper(name); err != nil {
+			fmt.Fprintln(os.Stderr, tr("file MCP daemon 重啟失敗:"), err)
 			return 1
 		}
-		fmt.Printf(tr("hc terminal %s 已用新版重啟並 READY。\n"), name)
+		fmt.Println(tr("file MCP daemon 與 hc terminal 將由 watchdog 用新版重啟。"))
 	}
 	return 0
 }

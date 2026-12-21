@@ -118,7 +118,17 @@ func spawnDetached(exePath string, args ...string) error {
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 	configureDetachedCmd(cmd)
-	return cmd.Start()
+	if err := cmd.Start(); err != nil {
+		// Parent job object may forbid breakaway; retry attached.
+		cmd2 := exec.Command(exePath, args...)
+		cmd2.Stdin = nil
+		cmd2.Stdout = nil
+		cmd2.Stderr = nil
+		configureDetachedCmd(cmd2)
+		clearBreakawayFlag(cmd2)
+		return cmd2.Start()
+	}
+	return nil
 }
 
 func currentExePath() string {

@@ -350,6 +350,7 @@ func usage() {
   muse version        顯示建置版本（git hash）
   muse update <新exe> [--restart-terminal]  安全換版（驗證、備份、失敗回滾；不動 cookies/config/token）
   muse restart-terminal [--name muse]  重啟 Herdr hc terminal 並等 READY
+  muse autostart [on|off|status]  開機自啟 file MCP daemon（登入後自動上線）
   muse skills [list]  列出 Agent Skills（專案 .muse/skills、~/.muse/skills，相容 .claude/.agents）
 
 聊天介面裡 /project 列出專案，/project <路徑|名稱> 切換專案。`))
@@ -377,6 +378,10 @@ func main() {
 		os.Exit(cmdUpdate(args[1:]))
 	case "restart-terminal":
 		os.Exit(cmdRestartTerminal(args[1:]))
+	case "autostart":
+		os.Exit(cmdAutostart(args[1:]))
+	case restartHelperArg:
+		os.Exit(cmdRestartHelper(args[1:]))
 	case "skills":
 		os.Exit(cmdSkills(args[1:]))
 	case "probe-subscribe":

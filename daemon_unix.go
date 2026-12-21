@@ -13,4 +13,6 @@ func configureDetachedCmd(cmd *exec.Cmd) {
 	}
 }
 
+func clearBreakawayFlag(cmd *exec.Cmd) {}
+
 func hideCmdWindow(cmd *exec.Cmd) {}
