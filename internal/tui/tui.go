@@ -874,6 +874,12 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.refresh()
 		return m, m.refreshCompletion()
+	case enterConfirmMsg:
+		if !m.enterPending || msg.seq != m.enterSeq {
+			return m, nil
+		}
+		m.enterPending = false
+		return m, m.handleSubmitEnter()
 	case tea.MouseMsg:
 		return m, m.handleMouse(msg)
 	case tea.KeyMsg:

@@ -150,7 +150,13 @@ func TestOptionTypingNotBlocked(t *testing.T) {
 	m.sender = captureSender(sent)
 	m.renderSync([]session.SyncMessage{optionSyncMsg(10, "a1", "部署", "先不要")})
 	m = typeText(m, "先等一下")
-	m = pressKey(m, tea.KeyEnter)
+	m2, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = m2.(tuiModel)
+	if !m.enterPending || cmd == nil {
+		t.Fatalf("typed enter should defer behind confirm timer: pending=%v cmd=%v", m.enterPending, cmd != nil)
+	}
+	m2, _ = m.Update(cmd())
+	m = m2.(tuiModel)
 	if got := waitSent(t, sent); got != "先等一下" {
 		t.Fatalf("typed reply sent %q", got)
 	}

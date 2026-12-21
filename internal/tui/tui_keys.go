@@ -25,6 +25,11 @@ import (
 	"muse/internal/session"
 )
 
+const (
+	enterConfirmDelay = 40 * time.Millisecond
+	pasteBurstWindow  = 60 * time.Millisecond
+)
+
 func (m tuiModel) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if handled, cmd := m.handleApprovalKey(msg); handled {
 		return m, cmd
@@ -39,6 +44,9 @@ func (m tuiModel) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	if handled, cmd := m.handleOptionPromptKey(msg); handled {
+		return m, cmd
+	}
+	if handled, cmd := m.handlePasteBurst(msg); handled {
 		return m, cmd
 	}
 	if handled, cmd := m.handlePaste(msg); handled {
@@ -61,6 +69,71 @@ func (m tuiModel) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(cmd, c)
 	}
 	return m, cmd
+}
+
+func isPasteBurstFollowUp(msg tea.KeyMsg) bool {
+	switch msg.Type {
+	case tea.KeyRunes, tea.KeySpace, tea.KeyTab, tea.KeyEnter:
+		return true
+	}
+	return false
+}
+
+func (m *tuiModel) cancelPendingEnter() {
+	if !m.enterPending {
+		return
+	}
+	m.enterPending = false
+	m.enterSeq++
+}
+
+func (m *tuiModel) commitComposerNewline() {
+	m.multiLines = append(m.multiLines, m.input.Value())
+	m.input.Reset()
+	m.comp = completionState{}
+	m.layout()
+	m.notice = fmt.Sprintf(i18n.T("多行輸入中（%d 行，Enter 送出）"), len(m.multiLines))
+	m.noticeTicks = 6
+}
+
+// handlePasteBurst detects terminals (such as Herdr panes) that do not
+// forward bracketed paste and instead emit pasted lines as rapid key
+// events. While an Enter confirmation timer is pending or a burst window
+// is active, follow-up input turns Enter into a newline in multiLines
+// instead of submitting line by line.
+func (m *tuiModel) handlePasteBurst(msg tea.KeyMsg) (bool, tea.Cmd) {
+	now := time.Now()
+	if m.enterPending {
+		if msg.Type == tea.KeyEnter {
+			m.cancelPendingEnter()
+			m.pasteBurstUntil = now.Add(pasteBurstWindow)
+			m.commitComposerNewline()
+			m.commitComposerNewline()
+			return true, nil
+		}
+		if isPasteBurstFollowUp(msg) {
+			m.cancelPendingEnter()
+			m.pasteBurstUntil = now.Add(pasteBurstWindow)
+			m.commitComposerNewline()
+			return false, nil
+		}
+		switch msg.String() {
+		case "esc", "ctrl+c", "ctrl+g", "ctrl+r", "ctrl+p", "ctrl+j", "alt+enter", "shift+enter", "backspace":
+			m.cancelPendingEnter()
+		}
+		return false, nil
+	}
+	if !m.pasteBurstUntil.IsZero() && now.Before(m.pasteBurstUntil) {
+		if msg.Type == tea.KeyEnter {
+			m.pasteBurstUntil = now.Add(pasteBurstWindow)
+			m.commitComposerNewline()
+			return true, nil
+		}
+		if isPasteBurstFollowUp(msg) {
+			m.pasteBurstUntil = now.Add(pasteBurstWindow)
+		}
+	}
+	return false, nil
 }
 
 // handlePaste keeps multi-line bracketed paste in the composer as
@@ -292,12 +365,7 @@ func (m *tuiModel) handleGlobalComposeShortcut(msg tea.KeyMsg) (bool, tea.Cmd) {
 		return true, m.refreshCompletion()
 	case "ctrl+j", "alt+enter", "shift+enter":
 		// Multiline compose: commit current line, keep typing.
-		m.multiLines = append(m.multiLines, m.input.Value())
-		m.input.Reset()
-		m.comp = completionState{}
-		m.layout()
-		m.notice = fmt.Sprintf(i18n.T("多行輸入中（%d 行，Enter 送出）"), len(m.multiLines))
-		m.noticeTicks = 6
+		m.commitComposerNewline()
 		return true, nil
 	}
 	return false, nil
@@ -505,7 +573,7 @@ func (m *tuiModel) handleComposerKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 		}
 		return true, nil
 	case "enter":
-		return true, m.handleSubmitEnter()
+		return true, m.scheduleOrSubmitEnter()
 	}
 	return false, nil
 }
@@ -565,6 +633,30 @@ func (m *tuiModel) interruptActiveTurn() tea.Cmd {
 	m.updatePlaceholder()
 	m.refresh()
 	return cancelChatCmd(m.sender, m.sess.ID)
+}
+
+// shouldSubmitImmediately bypasses the paste-burst confirmation delay for
+// exact no-arg slash commands when composing a single-line chat command.
+func (m *tuiModel) shouldSubmitImmediately() bool {
+	return !m.shellMode && len(m.multiLines) == 0 &&
+		m.isExactNoArgSlash(strings.TrimSpace(m.input.Value()))
+}
+
+func (m *tuiModel) scheduleOrSubmitEnter() tea.Cmd {
+	if m.shouldSubmitImmediately() {
+		return m.handleSubmitEnter()
+	}
+	text := strings.TrimSpace(strings.Join(
+		append(append([]string{}, m.multiLines...), m.input.Value()), "\n"))
+	if text == "" && len(m.pendingAttachments) == 0 {
+		return nil
+	}
+	m.enterPending = true
+	m.enterSeq++
+	seq := m.enterSeq
+	return tea.Tick(enterConfirmDelay, func(time.Time) tea.Msg {
+		return enterConfirmMsg{seq: seq}
+	})
 }
 
 func (m *tuiModel) handleSubmitEnter() tea.Cmd {

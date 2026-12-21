@@ -105,10 +105,15 @@ func TestMultilineAndQueue(t *testing.T) {
 	if len(m.multiLines) != 1 || m.input.Value() != "" {
 		t.Fatalf("multiline commit failed: %v %q", m.multiLines, m.input.Value())
 	}
-	// Busy: Enter queues instead of dropping.
+	// Busy: Enter queues after paste-burst confirm tick instead of dropping.
 	m.busy = true
 	m.input.SetValue("第二行")
-	next, _ = m.Update(keyMsg("enter"))
+	next, cmd := m.Update(keyMsg("enter"))
+	m = next.(tuiModel)
+	if cmd == nil || !m.enterPending {
+		t.Fatalf("enter should defer behind confirm timer: pending=%v cmd=%v", m.enterPending, cmd != nil)
+	}
+	next, _ = m.Update(cmd())
 	m = next.(tuiModel)
 	if len(m.queue) != 1 || m.queue[0] != "第一行\n第二行" {
 		t.Fatalf("queue = %q", m.queue)

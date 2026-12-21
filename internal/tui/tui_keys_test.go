@@ -141,3 +141,138 @@ func TestMultiLinePasteStaysInComposer(t *testing.T) {
 		t.Fatalf("input = %q, want line3", got.input.Value())
 	}
 }
+
+func TestPasteBurstEnterKeepsLinesInComposer(t *testing.T) {
+	m := testModel(t)
+	m.busy = true // submitting would queue instead of needing a live gateway
+
+	// Simulate rapid key-by-key multi-line paste without bracketed paste.
+	m = typeText(m, "line1")
+	m2, cmd1 := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = m2.(tuiModel)
+	if !m.enterPending || cmd1 == nil {
+		t.Fatal("first Enter should defer submission behind confirm timer")
+	}
+	if len(m.queue) != 0 {
+		t.Fatalf("first Enter submitted immediately: queue=%q", m.queue)
+	}
+	firstSeq := m.enterSeq
+
+	m = typeText(m, "line2")
+	if m.enterPending {
+		t.Fatal("follow-up rune should cancel pending Enter submit")
+	}
+	if len(m.multiLines) != 1 || m.multiLines[0] != "line1" {
+		t.Fatalf("multiLines after line2 = %q, want [line1]", m.multiLines)
+	}
+	if m.input.Value() != "line2" {
+		t.Fatalf("input after line2 = %q, want line2", m.input.Value())
+	}
+
+	// Trailing Enter arriving inside the burst window stays a newline.
+	m2, cmd2 := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = m2.(tuiModel)
+	if cmd2 != nil {
+		t.Fatal("Enter inside active paste burst must not schedule submit")
+	}
+	if len(m.multiLines) != 2 || m.multiLines[1] != "line2" || m.input.Value() != "" {
+		t.Fatalf("after trailing Enter: multi=%q input=%q", m.multiLines, m.input.Value())
+	}
+
+	// Stale confirm message from Enter #1 must be ignored.
+	m2, _ = m.Update(enterConfirmMsg{seq: firstSeq})
+	m = m2.(tuiModel)
+	if len(m.queue) != 0 {
+		t.Fatalf("stale enterConfirmMsg submitted: queue=%q", m.queue)
+	}
+}
+
+func TestPasteBurstDoubleEnterPreservesBlankLine(t *testing.T) {
+	m := testModel(t)
+	m.busy = true
+	m = typeText(m, "line1")
+	m2, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = m2.(tuiModel)
+	m2, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = m2.(tuiModel)
+	if cmd != nil || m.enterPending {
+		t.Fatalf("second Enter inside window should convert to newline: pending=%v cmd=%v", m.enterPending, cmd != nil)
+	}
+	m = typeText(m, "line3")
+	if len(m.multiLines) != 2 || m.multiLines[0] != "line1" || m.multiLines[1] != "" || m.input.Value() != "line3" {
+		t.Fatalf("multi=%q input=%q", m.multiLines, m.input.Value())
+	}
+	if len(m.queue) != 0 {
+		t.Fatalf("double Enter burst submitted: queue=%q", m.queue)
+	}
+}
+
+func TestNormalEnterSubmitsAfterConfirmDelay(t *testing.T) {
+	m := testModel(t)
+	m.busy = true
+	m = typeText(m, "hello")
+	m2, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = m2.(tuiModel)
+	if !m.enterPending || cmd == nil || len(m.queue) != 0 {
+		t.Fatalf("Enter should wait for confirm: pending=%v cmd=%v queue=%q", m.enterPending, cmd != nil, m.queue)
+	}
+	msg := cmd()
+	cm, ok := msg.(enterConfirmMsg)
+	if !ok {
+		t.Fatalf("confirm cmd returned %T, want enterConfirmMsg", msg)
+	}
+	m2, _ = m.Update(cm)
+	m = m2.(tuiModel)
+	if m.enterPending {
+		t.Fatal("enterPending should clear after confirm")
+	}
+	if len(m.queue) != 1 || m.queue[0] != "hello" {
+		t.Fatalf("queue = %q, want [hello]", m.queue)
+	}
+}
+
+func TestEscCancelsPendingEnter(t *testing.T) {
+	m := testModel(t)
+	m.busy = true
+	m = typeText(m, "oops")
+	m2, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = m2.(tuiModel)
+	seq := m.enterSeq
+	m2, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = m2.(tuiModel)
+	if m.enterPending {
+		t.Fatal("Esc should cancel pending Enter")
+	}
+	m2, _ = m.Update(enterConfirmMsg{seq: seq})
+	m = m2.(tuiModel)
+	if len(m.queue) != 0 {
+		t.Fatalf("cancelled Enter still submitted: queue=%q", m.queue)
+	}
+}
+
+func TestExactSlashCommandEnterIsImmediate(t *testing.T) {
+	m := testModel(t)
+	m = typeText(m, "/help")
+	m2, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	got := m2.(tuiModel)
+	if got.enterPending || cmd != nil {
+		t.Fatalf("exact slash /help should execute immediately: pending=%v cmd=%v", got.enterPending, cmd != nil)
+	}
+	if !got.panel.Open {
+		t.Fatal("expected /help panel to open immediately")
+	}
+}
+
+func TestPasteBurstInShellModeStaysInComposer(t *testing.T) {
+	m := testModel(t)
+	m = typeText(m, "!echo 1")
+	m2, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = m2.(tuiModel)
+	m = typeText(m, "echo 2")
+	if !m.shellMode {
+		t.Fatal("shellMode should remain active across burst newline")
+	}
+	if len(m.multiLines) != 1 || m.multiLines[0] != "echo 1" || m.input.Value() != "echo 2" {
+		t.Fatalf("shell burst: multi=%q input=%q", m.multiLines, m.input.Value())
+	}
+}

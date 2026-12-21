@@ -56,6 +56,12 @@ type approvalDecidedMsg struct {
 
 type tickMsg struct{}
 
+// enterConfirmMsg fires after enterConfirmDelay to distinguish a normal
+// submit Enter from a paste burst newline arriving without bracketed paste.
+type enterConfirmMsg struct {
+	seq int
+}
+
 // sessionMsg carries async /session results.
 type sessionMsg struct {
 	action  string // "list", "switch", "init"
@@ -102,8 +108,11 @@ type tuiComposeState struct {
 	histSaved   string // draft saved when search started
 	lastReply          string // for /copy
 	bellOnReply        bool
-	shellMode          bool     // bash mode: prompt !, input is a local command
-	pendingAttachments []string // staged files for next message (/attach)
+	shellMode          bool      // bash mode: prompt !, input is a local command
+	pendingAttachments []string  // staged files for next message (/attach)
+	enterPending       bool      // waiting briefly to confirm Enter is not a paste newline
+	enterSeq           int       // generation counter for enterConfirmMsg
+	pasteBurstUntil    time.Time // active paste-burst window (treats Enter as newline)
 }
 
 // tuiSyncState owns session binding, multi-layer deduplication, and

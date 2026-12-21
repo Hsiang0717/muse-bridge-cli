@@ -69,6 +69,11 @@ func TestShellModeExecuteReturnsToNormal(t *testing.T) {
 		m, _ = sendKey(m, keyMsg(string(r)))
 	}
 	m, cmd := sendKey(m, keyMsg("enter"))
+	if cmd == nil || !m.enterPending {
+		t.Fatalf("enter should defer behind confirm timer: pending=%v cmd=%v", m.enterPending, cmd != nil)
+	}
+	mm, cmd := m.Update(cmd())
+	m = mm.(tuiModel)
 	if m.shellMode || m.input.Value() != "" {
 		t.Fatalf("after execute: mode=%v value=%q", m.shellMode, m.input.Value())
 	}
