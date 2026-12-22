@@ -27,7 +27,7 @@ func ToolDefs() []any {
 	boolean := map[string]any{"type": "boolean"}
 	strArr := map[string]any{"type": "array", "items": str}
 	proj := map[string]any{"type": "string", "description": "Optional registered project name, path, or git worktree path. Defaults to current serve root."}
-	approvalID := map[string]any{"type": "string", "description": "Optional approval_id returned by a prior approval_required response after the user approves locally."}
+	approvalID := map[string]any{"type": "string", "description": "Optional approval_id returned by a prior approval_required response after the user approves locally (for re-call tools such as muse.read/write/edit/batch/herdr.hc; muse.exec/job_start/job_run auto-execute on approval)."}
 	notifySess := map[string]any{"type": "string", "description": "Optional session id (or \"main\") to wake with [MUSE-APPROVAL-EVENT] after local approval decision/expiry."}
 	reasonDesc := map[string]any{"type": "string", "description": "REQUIRED: Why this command is needed (min 3 chars)."}
 	scopeDesc := map[string]any{"type": "string", "description": "REQUIRED: Exact files, processes, or network affected (min 3 chars)."}
@@ -468,22 +468,114 @@ func toolExec(root string, args map[string]any) (string, error) {
 	return combined, nil
 }
 
-func toolJobStart(root string, args map[string]any) (string, error) {
+func deriveExecJobLabel(spec ExecSpec, explicit string) string {
+	label := strings.TrimSpace(explicit)
+	if label != "" {
+		return label
+	}
+	if spec.Command != "" {
+		label = strings.Join(strings.Fields(spec.Command), " ")
+	} else if len(spec.Argv) > 0 {
+		label = strings.Join(spec.Argv, " ")
+	}
+	label = cfg.RedactSensitiveOutput(label)
+	if r := []rune(label); len(r) > 40 {
+		label = string(r[:40])
+	}
+	return label
+}
+
+func startJobFromArgs(root string, args map[string]any, approvalID, opHash string) (JobSnapshot, error) {
 	timeout := durationArg(args, "timeout_seconds", DefaultJobTimeout, MaxJobTimeout)
 	idleTimeout := durationArg(args, "idle_timeout_seconds", 0, MaxJobTimeout)
 	execSpecVal, err := parseExecSpec(root, args, timeout)
 	if err != nil {
-		return "", err
+		return JobSnapshot{}, err
 	}
-	snap, err := DefaultJobManager.Start(JobSpec{
+	return DefaultJobManager.Start(JobSpec{
 		Exec:          execSpecVal,
 		ProjectRoot:   root,
 		Label:         strArg(args, "label"),
+		ApprovalID:    strings.TrimSpace(approvalID),
+		OpHash:        strings.TrimSpace(opHash),
 		Timeout:       timeout,
 		IdleTimeout:   idleTimeout,
 		Notify:        boolArg(args, "notify", true),
 		NotifySession: strArg(args, "notify_session"),
 	})
+}
+
+func startExecJobFromArgs(root string, args map[string]any, approvalID, opHash string) (JobSnapshot, error) {
+	jobTimeout := DefaultJobTimeout
+	if _, hasExplicit := args["timeout_seconds"].(float64); hasExplicit {
+		jobTimeout = timeoutArg(args, 60*time.Second)
+	}
+	idleTimeout := durationArg(args, "idle_timeout_seconds", 0, MaxJobTimeout)
+	execSpecVal, err := parseExecSpec(root, args, jobTimeout)
+	if err != nil {
+		return JobSnapshot{}, err
+	}
+	return DefaultJobManager.Start(JobSpec{
+		Exec:          execSpecVal,
+		ProjectRoot:   root,
+		Label:         deriveExecJobLabel(execSpecVal, strArg(args, "label")),
+		ApprovalID:    strings.TrimSpace(approvalID),
+		OpHash:        strings.TrimSpace(opHash),
+		Timeout:       jobTimeout,
+		IdleTimeout:   idleTimeout,
+		Notify:        boolArg(args, "notify", true),
+		NotifySession: strArg(args, "notify_session"),
+	})
+}
+
+func startClosedJobFromArgs(pol ApprovalPolicy, policyHash, root string, args map[string]any, approvalID, opHash string, denyOnPolicy bool) (JobSnapshot, error) {
+	if pol.ClosedJobs != nil && pol.ClosedJobs.MaxConcurrentJobs > 0 {
+		if rc := DefaultJobManager.RunningCount(); rc >= pol.ClosedJobs.MaxConcurrentJobs {
+			return JobSnapshot{}, fmt.Errorf("max_concurrent_jobs reached (%d/%d); wait for a running job to finish or kill one", rc, pol.ClosedJobs.MaxConcurrentJobs)
+		}
+	}
+	rawParams, _ := args["params"].(map[string]any)
+	resolved, err := ResolveClosedJob(pol, root, strArg(args, "name"), rawParams)
+	if err != nil {
+		return JobSnapshot{}, err
+	}
+	if denyOnPolicy {
+		if resolved.Approval == ModeDeny {
+			return JobSnapshot{}, fmt.Errorf("closed job %q is now denied by policy", resolved.Name)
+		}
+		if ov, ok := pol.Tools["muse.job_run"]; ok && ov.Mode == ModeDeny {
+			return JobSnapshot{}, fmt.Errorf("muse.job_run is now denied by policy")
+		}
+	}
+	label := strings.TrimSpace(strArg(args, "label"))
+	if label == "" {
+		label = resolved.Name
+	}
+	return DefaultJobManager.Start(JobSpec{
+		Exec: ExecSpec{
+			Argv:    resolved.Argv,
+			Dir:     resolved.Cwd,
+			Timeout: resolved.Timeout,
+			Env:     resolved.Env,
+		},
+		ProjectRoot:   root,
+		Label:         label,
+		JobName:       resolved.Name,
+		Params:        resolved.Params,
+		Cwd:           resolved.Cwd,
+		PolicyHash:    policyHash,
+		ApprovalID:    strings.TrimSpace(approvalID),
+		OpHash:        strings.TrimSpace(opHash),
+		Timeout:       resolved.Timeout,
+		IdleTimeout:   resolved.IdleTimeout,
+		Notify:        boolArg(args, "notify", true),
+		NotifySession: strArg(args, "notify_session"),
+	})
+}
+
+func toolJobStart(root string, args map[string]any) (string, error) {
+	opHash, _ := ComputeOpHash("muse.job_start", root, args)
+	snap, err := startJobFromArgs(root, args, strArg(args, "approval_id"), opHash)
 	if err != nil {
 		return "", err
 	}
@@ -590,41 +682,8 @@ func toolJobTemplates(root string, args map[string]any) (string, error) {
 
 func toolJobRun(root string, args map[string]any) (string, error) {
 	pol := DefaultApprovalGate.ActiveClosedJobsPolicy()
-	if pol.ClosedJobs != nil && pol.ClosedJobs.MaxConcurrentJobs > 0 {
-		if rc := DefaultJobManager.RunningCount(); rc >= pol.ClosedJobs.MaxConcurrentJobs {
-			return "", fmt.Errorf("max_concurrent_jobs reached (%d/%d); wait for a running job to finish or kill one", rc, pol.ClosedJobs.MaxConcurrentJobs)
-		}
-	}
-	rawParams, _ := args["params"].(map[string]any)
-	resolved, err := ResolveClosedJob(pol, root, strArg(args, "name"), rawParams)
-	if err != nil {
-		return "", err
-	}
-	label := strings.TrimSpace(strArg(args, "label"))
-	if label == "" {
-		label = resolved.Name
-	}
 	opHash, _ := ComputeOpHash("muse.job_run", root, args)
-	snap, err := DefaultJobManager.Start(JobSpec{
-		Exec: ExecSpec{
-			Argv:    resolved.Argv,
-			Dir:     resolved.Cwd,
-			Timeout: resolved.Timeout,
-			Env:     resolved.Env,
-		},
-		ProjectRoot:   root,
-		Label:         label,
-		JobName:       resolved.Name,
-		Params:        resolved.Params,
-		Cwd:           resolved.Cwd,
-		PolicyHash:    DefaultApprovalGate.ActivePolicyHash(),
-		ApprovalID:    strings.TrimSpace(strArg(args, "approval_id")),
-		OpHash:        opHash,
-		Timeout:       resolved.Timeout,
-		IdleTimeout:   resolved.IdleTimeout,
-		Notify:        boolArg(args, "notify", true),
-		NotifySession: strArg(args, "notify_session"),
-	})
+	snap, err := startClosedJobFromArgs(pol, DefaultApprovalGate.ActivePolicyHash(), root, args, strArg(args, "approval_id"), opHash, false)
 	if err != nil {
 		return "", err
 	}

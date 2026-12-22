@@ -108,3 +108,128 @@ func TestApprovalsSlashAndPanelRender(t *testing.T) {
 		t.Fatalf("/approvals status should list pending item, got: %q", m.panelView())
 	}
 }
+
+func TestLocalApprovalMultiPendingSwitcher(t *testing.T) {
+	m := initialTUIModel(nil)
+	m.width, m.height, m.ready = 110, 34, true
+	m.layout()
+
+	makeItem := func(id, tool, cmd string) mcp.PendingApproval {
+		return mcp.PendingApproval{
+			ID:              id,
+			Nonce:           "nonce-" + id,
+			Tool:            tool,
+			Risk:            mcp.RiskRoutineChange,
+			CommandOrPath:   cmd,
+			AllowGrant:      true,
+			AllowPersistent: true,
+			Questions:       mcp.ThreeQuestions{ImpactScope: "in_project", NetworkEffect: "local_only", Reversibility: "partially_reversible"},
+		}
+	}
+	items := []mcp.PendingApproval{
+		makeItem("apr-1", "muse.exec", "cmd-one"),
+		makeItem("apr-2", "muse.job_start", "cmd-two"),
+		makeItem("apr-3", "muse.write", "file-three.go"),
+	}
+	m.handleLocalApprovalsMsg(localApprovalsMsg{state: mcp.AdminApprovalsState{
+		OK: true, PolicyStatus: "ok", Profile: "balanced", Pending: items,
+	}})
+
+	box := m.localApprovalBox()
+	for _, want := range []string{"第 1 / 3 筆", "cmd-one", "cmd-two", "file-three.go", "[/] 或 PgUp/PgDn"} {
+		if !strings.Contains(box, want) {
+			t.Fatalf("expected %q in multi-pending box, got:\n%s", want, box)
+		}
+	}
+
+	// Option navigation still moves localPickerIdx without changing selected item.
+	m.handleLocalApprovalKey(tea.KeyPressMsg{Code: tea.KeyTab})
+	if m.localPickerIdx != 1 || m.localSelectedID != "apr-1" {
+		t.Fatalf("Tab should move option idx only, got idx=%d id=%q", m.localPickerIdx, m.localSelectedID)
+	}
+	// Open More + Confirm, then switch with ']' -> must reset more/confirm/idx and debounce Enter.
+	m.localPickerMore = true
+	m.localPickerConfirm = true
+	m.localPickerOpenedAt = time.Now().Add(-time.Second)
+	handled, _ := m.handleLocalApprovalKey(tea.KeyPressMsg{Text: "]"})
+	if !handled || m.localSelectedID != "apr-2" {
+		t.Fatalf("']' should select apr-2, got handled=%v id=%q", handled, m.localSelectedID)
+	}
+	if m.localPickerIdx != 0 || m.localPickerMore || m.localPickerConfirm {
+		t.Fatalf("switching must reset idx/more/confirm, got idx=%d more=%v confirm=%v", m.localPickerIdx, m.localPickerMore, m.localPickerConfirm)
+	}
+	if handled, cmd := m.handleLocalApprovalKey(tea.KeyPressMsg{Code: tea.KeyEnter}); !handled || cmd != nil {
+		t.Fatal("immediate Enter right after switching should be debounced")
+	}
+
+	// PgDown wraps from apr-2 -> apr-3 -> apr-1; '[' wraps backward to apr-3.
+	m.handleLocalApprovalKey(tea.KeyPressMsg{Code: tea.KeyPgDown})
+	if m.localSelectedID != "apr-3" {
+		t.Fatalf("PgDown should select apr-3, got %q", m.localSelectedID)
+	}
+	m.handleLocalApprovalKey(tea.KeyPressMsg{Code: tea.KeyPgDown})
+	if m.localSelectedID != "apr-1" {
+		t.Fatalf("PgDown should wrap to apr-1, got %q", m.localSelectedID)
+	}
+	m.handleLocalApprovalKey(tea.KeyPressMsg{Text: "["})
+	if m.localSelectedID != "apr-3" {
+		t.Fatalf("'[' should wrap to apr-3, got %q", m.localSelectedID)
+	}
+	m.handleLocalApprovalKey(tea.KeyPressMsg{Code: tea.KeyPgUp})
+	if m.localSelectedID != "apr-2" {
+		t.Fatalf("PgUp should select apr-2, got %q", m.localSelectedID)
+	}
+
+	// New item arriving ahead in the list MUST NOT silently shift focus away from apr-2.
+	m.localPickerMore = true
+	m.localPickerIdx = 2
+	reordered := []mcp.PendingApproval{
+		makeItem("apr-0", "muse.exec", "cmd-zero"),
+		items[0], items[1], items[2],
+	}
+	m.handleLocalApprovalsMsg(localApprovalsMsg{state: mcp.AdminApprovalsState{
+		OK: true, PolicyStatus: "ok", Profile: "balanced", Pending: reordered,
+	}})
+	if m.localSelectedID != "apr-2" || !m.localPickerMore || m.localPickerIdx != 2 {
+		t.Fatalf("focus/choice drifted on unrelated arrival: id=%q more=%v idx=%d", m.localSelectedID, m.localPickerMore, m.localPickerIdx)
+	}
+
+	// Esc collapses More first, then hides; F3 reopens preserving apr-2 selection.
+	m.handleLocalApprovalKey(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if !m.localPickerOpen || m.localPickerMore {
+		t.Fatalf("first Esc should collapse More and keep modal open, got open=%v more=%v", m.localPickerOpen, m.localPickerMore)
+	}
+	m.handleLocalApprovalKey(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.localPickerOpen {
+		t.Fatal("second Esc should hide modal")
+	}
+	m.handleComposerKey(tea.KeyPressMsg{Code: tea.KeyF3})
+	if !m.localPickerOpen || m.localSelectedID != "apr-2" {
+		t.Fatalf("F3 should reopen preserving apr-2, got open=%v id=%q", m.localPickerOpen, m.localSelectedID)
+	}
+
+	// Deciding apr-2 automatically advances to apr-3, resets choice state, keeps modal open, and debounces Enter.
+	m.localPickerMore = true
+	m.localPickerIdx = 2
+	m.handleLocalApprovalDecidedMsg(localApprovalDecidedMsg{
+		id:  "apr-2",
+		res: mcp.DecideResult{OK: true, Decision: mcp.DecisionApproveOnce, Risk: mcp.RiskRoutineChange},
+	})
+	if !m.localPickerOpen || m.localSelectedID != "apr-3" || m.localPickerMore || m.localPickerIdx != 0 {
+		t.Fatalf("after deciding apr-2 expected open=true id=apr-3 reset, got open=%v id=%q more=%v idx=%d", m.localPickerOpen, m.localSelectedID, m.localPickerMore, m.localPickerIdx)
+	}
+	if handled, cmd := m.handleLocalApprovalKey(tea.KeyPressMsg{Code: tea.KeyEnter}); !handled || cmd != nil {
+		t.Fatal("immediate Enter after auto-advance should be debounced")
+	}
+
+	// Deciding remaining items eventually closes the modal cleanly.
+	for _, id := range []string{"apr-3", "apr-1", "apr-0"} {
+		m.handleLocalApprovalDecidedMsg(localApprovalDecidedMsg{
+			id:  id,
+			res: mcp.DecideResult{OK: true, Decision: mcp.DecisionDenyOnce, Risk: mcp.RiskRoutineChange},
+		})
+	}
+	if m.localPickerOpen || len(m.localPending) != 0 || m.localSelectedID != "" {
+		t.Fatalf("expected closed modal after last decision, got open=%v len=%d id=%q", m.localPickerOpen, len(m.localPending), m.localSelectedID)
+	}
+}

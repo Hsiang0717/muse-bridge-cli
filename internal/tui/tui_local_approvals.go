@@ -29,6 +29,7 @@ type localApprovalsMsg struct {
 }
 
 type localApprovalDecidedMsg struct {
+	id  string
 	res mcp.DecideResult
 	err error
 }
@@ -60,7 +61,57 @@ type tuiLocalApprovalState struct {
 	localPickerConfirm  bool // secondary confirmation for persistent allow
 	localPickerOpenedAt time.Time
 	localDeciding       bool
+	localSelectedID     string
 	editor              approvalEditorState
+}
+
+func (s tuiLocalApprovalState) selectedPendingIndex() int {
+	if len(s.localPending) == 0 {
+		return -1
+	}
+	if s.localSelectedID != "" {
+		for i, p := range s.localPending {
+			if p.ID == s.localSelectedID {
+				return i
+			}
+		}
+	}
+	return 0
+}
+
+func (m *tuiModel) resetLocalPickerChoice() {
+	m.localPickerIdx = 0
+	m.localPickerMore = false
+	m.localPickerConfirm = false
+	m.localPickerOpenedAt = time.Now()
+}
+
+func (m *tuiModel) selectLocalPendingByOffset(delta int) bool {
+	if len(m.localPending) <= 1 {
+		return false
+	}
+	cur := m.selectedPendingIndex()
+	next := (cur + delta + len(m.localPending)) % len(m.localPending)
+	if next == cur {
+		return false
+	}
+	m.localSelectedID = m.localPending[next].ID
+	m.resetLocalPickerChoice()
+	return true
+}
+
+func localPendingShortFact(p mcp.PendingApproval, maxRunes int) string {
+	fact := session.SanitizeDisplayText(p.CommandOrPath)
+	if fact == "" {
+		fact = session.SanitizeDisplayText(p.Summary)
+	}
+	fact = strings.Join(strings.Fields(fact), " ")
+	if maxRunes > 3 {
+		if r := []rune(fact); len(r) > maxRunes {
+			fact = string(r[:maxRunes-1]) + "…"
+		}
+	}
+	return fact
 }
 
 func (s tuiLocalApprovalState) localApprovalActive() bool {
@@ -167,8 +218,9 @@ func (m *tuiModel) handleLocalApprovalsMsg(msg localApprovalsMsg) {
 		return
 	}
 	st := msg.state
-	changed := len(st.Pending) != len(m.localPending) ||
-		(len(st.Pending) > 0 && len(m.localPending) > 0 && st.Pending[0].ID != m.localPending[0].ID)
+	prevCount := len(m.localPending)
+	prevID := m.localSelectedID
+	prevIdx := m.selectedPendingIndex()
 	tamperChanged := st.PolicyStatus != m.localPolicyStatus &&
 		(st.PolicyStatus == "hash_mismatch" || st.PolicyStatus == "corrupt")
 	m.localPending = st.Pending
@@ -180,14 +232,45 @@ func (m *tuiModel) handleLocalApprovalsMsg(msg localApprovalsMsg) {
 	m.localPausedUntil = st.PausedUntil
 	if len(m.localPending) == 0 && st.PolicyStatus != "hash_mismatch" && st.PolicyStatus != "corrupt" {
 		m.localPickerOpen = false
-		m.localPickerMore = false
-		m.localPickerConfirm = false
-	} else if (changed || tamperChanged) && !m.localDeciding && !m.approvalActive() {
+		m.localSelectedID = ""
+		m.resetLocalPickerChoice()
+		m.refresh()
+		return
+	}
+	if len(m.localPending) > 0 {
+		foundSelected := false
+		if prevID != "" {
+			for _, p := range m.localPending {
+				if p.ID == prevID {
+					foundSelected = true
+					break
+				}
+			}
+		}
+		if !foundSelected {
+			nextIdx := prevIdx
+			if nextIdx < 0 {
+				nextIdx = 0
+			}
+			if nextIdx >= len(m.localPending) {
+				nextIdx = len(m.localPending) - 1
+			}
+			m.localSelectedID = m.localPending[nextIdx].ID
+			m.resetLocalPickerChoice()
+			if !m.localDeciding && !m.approvalActive() {
+				m.localPickerOpen = true
+				m.comp = completionState{}
+				m.layout()
+			}
+		} else if (len(m.localPending) != prevCount || tamperChanged) && !m.localPickerOpen && !m.localDeciding && !m.approvalActive() {
+			m.localPickerOpen = true
+			m.localPickerOpenedAt = time.Now()
+			m.comp = completionState{}
+			m.layout()
+		}
+	} else if tamperChanged && !m.localDeciding && !m.approvalActive() {
 		m.localPickerOpen = true
-		m.localPickerIdx = 0
-		m.localPickerMore = false
-		m.localPickerConfirm = false
-		m.localPickerOpenedAt = time.Now()
+		m.resetLocalPickerChoice()
 		m.comp = completionState{}
 		m.layout()
 	}
@@ -201,15 +284,63 @@ func (m *tuiModel) handleLocalApprovalDecidedMsg(msg localApprovalDecidedMsg) {
 		m.refresh()
 		return
 	}
+	if msg.id != "" {
+		removedIdx := -1
+		for i, p := range m.localPending {
+			if p.ID == msg.id {
+				removedIdx = i
+				m.localPending = append(m.localPending[:i], m.localPending[i+1:]...)
+				break
+			}
+		}
+		if removedIdx >= 0 && m.localSelectedID == msg.id {
+			if len(m.localPending) == 0 {
+				m.localSelectedID = ""
+				m.localPickerOpen = false
+				m.resetLocalPickerChoice()
+			} else {
+				nextIdx := removedIdx
+				if nextIdx >= len(m.localPending) {
+					nextIdx = len(m.localPending) - 1
+				}
+				m.localSelectedID = m.localPending[nextIdx].ID
+				m.resetLocalPickerChoice()
+				if !m.approvalActive() {
+					m.localPickerOpen = true
+				}
+			}
+		}
+	}
 	r := msg.res
 	riskLbl := localRiskLabel(r.Risk)
 	switch r.Decision {
 	case mcp.DecisionApproveOnce:
-		m.lines = append(m.lines, toolStyle.Render(i18n.Tf("已允許一次「%s」（5 分鐘內執行有效）", riskLbl)))
+		switch {
+		case r.AutoExecuted && r.JobID != "":
+			m.lines = append(m.lines, toolStyle.Render(i18n.Tf("已允許一次「%s」，已自動開始執行（job_id: %s，可於 /jobs 查看）", riskLbl, r.JobID)))
+		case r.ExecError != "":
+			m.lines = append(m.lines, warnStyle.Render(i18n.Tf("已允許一次「%s」，但自動執行未啟動：%s", riskLbl, r.ExecError)))
+		default:
+			m.lines = append(m.lines, toolStyle.Render(i18n.Tf("已允許一次「%s」（5 分鐘內執行有效）", riskLbl)))
+		}
 	case mcp.DecisionApproveGrant:
-		m.lines = append(m.lines, toolStyle.Render(i18n.Tf("已允許「%s」（%d 分鐘內有效）", riskLbl, r.ExpiresInMin)))
+		switch {
+		case r.AutoExecuted && r.JobID != "":
+			m.lines = append(m.lines, toolStyle.Render(i18n.Tf("已允許「%s」（%d 分鐘內有效），已自動開始執行（job_id: %s）", riskLbl, r.ExpiresInMin, r.JobID)))
+		case r.ExecError != "":
+			m.lines = append(m.lines, warnStyle.Render(i18n.Tf("已允許「%s」（%d 分鐘內有效），但自動執行未啟動：%s", riskLbl, r.ExpiresInMin, r.ExecError)))
+		default:
+			m.lines = append(m.lines, toolStyle.Render(i18n.Tf("已允許「%s」（%d 分鐘內有效）", riskLbl, r.ExpiresInMin)))
+		}
 	case mcp.DecisionApprovePersistent:
-		m.lines = append(m.lines, toolStyle.Render(i18n.Tf("已持續允許「%s」（全域，重啟後自動歸零）", riskLbl)))
+		switch {
+		case r.AutoExecuted && r.JobID != "":
+			m.lines = append(m.lines, toolStyle.Render(i18n.Tf("已持續允許「%s」（全域，重啟後自動歸零），已自動開始執行（job_id: %s）", riskLbl, r.JobID)))
+		case r.ExecError != "":
+			m.lines = append(m.lines, warnStyle.Render(i18n.Tf("已持續允許「%s」（全域，重啟後自動歸零），但自動執行未啟動：%s", riskLbl, r.ExecError)))
+		default:
+			m.lines = append(m.lines, toolStyle.Render(i18n.Tf("已持續允許「%s」（全域，重啟後自動歸零）", riskLbl)))
+		}
 	case mcp.DecisionDenyOnce:
 		m.lines = append(m.lines, toolStyle.Render(i18n.Tf("已拒絕本次「%s」", riskLbl)))
 	case mcp.DecisionDenyPersistent:
@@ -278,13 +409,31 @@ func (m *tuiModel) handleLocalApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		return true, nil
 	}
 
-	p := m.localPending[0]
+	selIdx := m.selectedPendingIndex()
+	if selIdx < 0 {
+		return true, nil
+	}
+	// Multi-pending switcher (conflict-free with option navigation keys and 1-7).
+	if len(m.localPending) > 1 {
+		switch key {
+		case "[", "pgup":
+			m.selectLocalPendingByOffset(-1)
+			m.refresh()
+			return true, nil
+		case "]", "pgdown":
+			m.selectLocalPendingByOffset(1)
+			m.refresh()
+			return true, nil
+		}
+	}
+	p := m.localPending[selIdx]
+	m.localSelectedID = p.ID
 	opts := localOptionsFor(p, m.localPickerMore)
 	if m.localPickerConfirm {
 		switch key {
 		case "y", "Y", "enter":
 			m.localPickerConfirm = false
-			m.localPickerOpen = false
+			m.localPickerOpen = len(m.localPending) > 1
 			m.localDeciding = true
 			return true, func() tea.Msg {
 				res, err := mcp.SendAdminApprovalDecision(mcp.DecideRequest{
@@ -293,7 +442,7 @@ func (m *tuiModel) handleLocalApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 					Decision:          mcp.DecisionApprovePersistent,
 					ConfirmPersistent: true,
 				})
-				return localApprovalDecidedMsg{res: res, err: err}
+				return localApprovalDecidedMsg{id: p.ID, res: res, err: err}
 			}
 		case "n", "N":
 			m.localPickerConfirm = false
@@ -337,7 +486,7 @@ func (m *tuiModel) handleLocalApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 			return true, nil
 		}
 		m.localDeciding = true
-		m.localPickerOpen = false
+		m.localPickerOpen = len(m.localPending) > 1
 		m.localPickerMore = false
 		return true, func() tea.Msg {
 			res, err := mcp.SendAdminApprovalDecision(mcp.DecideRequest{
@@ -346,7 +495,7 @@ func (m *tuiModel) handleLocalApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 				Decision: opt.Decision,
 				TTL:      opt.TTL,
 			})
-			return localApprovalDecidedMsg{res: res, err: err}
+			return localApprovalDecidedMsg{id: p.ID, res: res, err: err}
 		}
 	}
 	return true, nil
@@ -380,8 +529,41 @@ func (m *tuiModel) localApprovalBox() string {
 		return boxStyle.Width(inner).Render(strings.Join(lines, "\n"))
 	}
 
-	p := m.localPending[0]
+	selIdx := m.selectedPendingIndex()
+	p := m.localPending[selIdx]
+	if len(m.localPending) > 1 {
+		posBadge := i18n.Tf("第 %d / %d 筆", selIdx+1, len(m.localPending))
+		lines = append(lines, wrapLine(accentStyle.Render(posBadge), inner)...)
+		const maxListRows = 5
+		start := 0
+		if len(m.localPending) > maxListRows {
+			start = selIdx - maxListRows/2
+			if start < 0 {
+				start = 0
+			}
+			if start+maxListRows > len(m.localPending) {
+				start = len(m.localPending) - maxListRows
+			}
+		}
+		end := min(len(m.localPending), start+maxListRows)
+		summaryCap := max(inner-28, 16)
+		for i := start; i < end; i++ {
+			item := m.localPending[i]
+			rowText := fmt.Sprintf("%d. %s: %s", i+1, item.Tool, localPendingShortFact(item, summaryCap))
+			if i == selIdx {
+				lines = append(lines, wrapLine(selectedRowStyle.Render(" › "+rowText+" "), inner)...)
+			} else {
+				lines = append(lines, wrapLine(subtleStyle.Render("   "+rowText), inner)...)
+			}
+		}
+		if start > 0 || end < len(m.localPending) {
+			lines = append(lines, wrapLine(subtleStyle.Render(i18n.Tf("   （另有 %d 筆未展開，用 [ / ] 或 PgUp/PgDn 切換）", len(m.localPending)-(end-start))), inner)...)
+		}
+	}
 	lines = append(lines, wrapLine(accentStyle.Render(localRiskLabel(p.Risk))+"  "+subtleStyle.Render("("+p.Tool+")"), inner)...)
+	if p.Tool == "muse.exec" || p.Tool == "muse.job_start" || p.Tool == "muse.job_run" {
+		lines = append(lines, wrapLine(subtleStyle.Render(i18n.T("核准後將直接以背景任務自動執行（可於 /jobs 查看日誌或停止）")), inner)...)
+	}
 
 	// Top 3 plain-language questions (live i18n from daemon English codes).
 	qLine := fmt.Sprintf("%s: %s · %s: %s · %s: %s",
@@ -443,8 +625,11 @@ func (m *tuiModel) localApprovalBox() string {
 	if row != "" {
 		lines = append(lines, wrapLine(row, inner)...)
 	}
-	lines = append(lines, wrapLine(subtleStyle.Render(
-		i18n.T("←/→/Tab 選 · 數字鍵直選 · Enter 送出 · M 更多選項 · Esc 暫收 · F3 重開")), inner)...)
+	footer := i18n.T("←/→/Tab 選 · 數字鍵直選 · Enter 送出 · M 更多選項 · Esc 暫收 · F3 重開")
+	if len(m.localPending) > 1 {
+		footer = i18n.T("[/] 或 PgUp/PgDn 切筆（重設選項） · ←/→/Tab 選 · 數字鍵直選 · Enter 送出 · M 更多 · Esc 暫收 · F3 重開")
+	}
+	lines = append(lines, wrapLine(subtleStyle.Render(footer), inner)...)
 	return boxStyle.Width(inner).Render(strings.Join(lines, "\n"))
 }
 
@@ -453,6 +638,9 @@ func (m *tuiModel) openLocalApprovalModal() {
 	m.editor.open = false
 	m.comp = completionState{}
 	m.showShortcuts = false
+	if idx := m.selectedPendingIndex(); idx >= 0 {
+		m.localSelectedID = m.localPending[idx].ID
+	}
 	m.localPickerOpen = true
 	m.localPickerOpenedAt = time.Now()
 	m.resetScrollToBottom()

@@ -628,4 +628,16 @@ var EnBySource = map[string]string{
 	"hc terminal (%s): 已停止\n":                                                      "hc terminal (%s): stopped\n",
 	"hc terminal (%s): 未停止（%s）\n":                                                "hc terminal (%s): not stopped (%s)\n",
 	"hc daemon (%s): 已停止\n":                                                        "hc daemon (%s): stopped\n",
+	// Auto-execute on approval strings
+	"已允許一次「%s」，已自動開始執行（job_id: %s，可於 /jobs 查看）":                 "Approved once for %q — auto-started (job_id: %s, view in /jobs)",
+	"已允許一次「%s」，但自動執行未啟動：%s":                                             "Approved once for %q, but auto-execution did not start: %s",
+	"已允許「%s」（%d 分鐘內有效），已自動開始執行（job_id: %s）":                     "Approved %q (valid for %d min) — auto-started (job_id: %s)",
+	"已允許「%s」（%d 分鐘內有效），但自動執行未啟動：%s":                                 "Approved %q (valid for %d min), but auto-execution did not start: %s",
+	"已持續允許「%s」（全域，重啟後自動歸零），已自動開始執行（job_id: %s）":             "Persistently allowed %q (global, resets on restart) — auto-started (job_id: %s)",
+	"已持續允許「%s」（全域，重啟後自動歸零），但自動執行未啟動：%s":                         "Persistently allowed %q (global, resets on restart), but auto-execution did not start: %s",
+	"核准後將直接以背景任務自動執行（可於 /jobs 查看日誌或停止）":                         "Will auto-run as a background job after approval (inspect or stop in /jobs)",
+	// Multi-pending local approval switcher strings
+	"第 %d / %d 筆":                                                                   "Item %d / %d",
+	"   （另有 %d 筆未展開，用 [ / ] 或 PgUp/PgDn 切換）":                               "   (%d more hidden — use [ / ] or PgUp/PgDn to switch)",
+	"[/] 或 PgUp/PgDn 切筆（重設選項） · ←/→/Tab 選 · 數字鍵直選 · Enter 送出 · M 更多 · Esc 暫收 · F3 重開": "[/] or PgUp/PgDn switch (resets choice) · ←/→/Tab option · 1-7 pick · Enter submit · M more · Esc hide · F3 reopen",
 }

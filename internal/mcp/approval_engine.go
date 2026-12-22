@@ -36,6 +36,8 @@ const (
 	StateConsumed     = "consumed"
 	StateDenied       = "denied"
 	StateExpired      = "expired"
+	EventExecuting    = "executing"
+	EventExecFailed   = "exec_failed"
 
 	DecisionApproveOnce       = "approve_once"
 	DecisionApproveGrant      = "approve_grant"
@@ -147,6 +149,8 @@ type PendingApproval struct {
 	ExecExpiresAt   time.Time          `json:"exec_expires_at,omitempty"`
 	createdMono     time.Time
 	execApprovedAt  time.Time
+	autoExec        bool
+	savedArgs       map[string]any // deep-copied raw args for auto-exec; NEVER serialized or persisted
 }
 
 // MemoryGrant is a Phase 1-3 strictly in-memory global grant (cleared on restart).
@@ -217,6 +221,9 @@ type DecideResult struct {
 	ExpiresInMin  int    `json:"expires_in_min,omitempty"`
 	Persistent    bool   `json:"persistent,omitempty"`
 	ExecExpiresAt string `json:"exec_expires_at,omitempty"`
+	AutoExecuted  bool   `json:"auto_executed,omitempty"`
+	JobID         string `json:"job_id,omitempty"`
+	ExecError     string `json:"exec_error,omitempty"`
 	Message       string `json:"message,omitempty"`
 }
 
@@ -387,9 +394,72 @@ func (g *ApprovalGate) SetNotifyForTest(fn func(projectRoot, sessionTarget, text
 	g.mu.Unlock()
 }
 
-// formatApprovalEvent builds the single-line [MUSE-APPROVAL-EVENT] wakeup payload.
-// Security invariant: NEVER include p.Nonce anywhere in this payload.
+func isAutoExecTool(tool string) bool {
+	switch tool {
+	case "muse.job_start", "muse.job_run", "muse.exec":
+		return true
+	default:
+		return false
+	}
+}
+
+func deepCopyArgs(args map[string]any) map[string]any {
+	if args == nil {
+		return nil
+	}
+	cp := make(map[string]any, len(args))
+	for k, v := range args {
+		cp[k] = deepCopyValue(v)
+	}
+	return cp
+}
+
+func deepCopyValue(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		return deepCopyArgs(x)
+	case []any:
+		out := make([]any, len(x))
+		for i, item := range x {
+			out[i] = deepCopyValue(item)
+		}
+		return out
+	case []string:
+		out := make([]string, len(x))
+		copy(out, x)
+		return out
+	case []float64:
+		out := make([]float64, len(x))
+		copy(out, x)
+		return out
+	case []int:
+		out := make([]int, len(x))
+		copy(out, x)
+		return out
+	default:
+		return v
+	}
+}
+
+func sanitizeAutoExecErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	s := cfg.RedactSensitiveOutput(err.Error())
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > 200 {
+		s = string(r[:200]) + "…"
+	}
+	return s
+}
+
 func formatApprovalEvent(p *PendingApproval, state, decision, execExpiresAt, grantID string) string {
+	return formatApprovalEventWithJob(p, state, decision, execExpiresAt, grantID, "", "")
+}
+
+// formatApprovalEventWithJob builds the single-line [MUSE-APPROVAL-EVENT] wakeup payload.
+// Security invariant: NEVER include p.Nonce anywhere in this payload.
+func formatApprovalEventWithJob(p *PendingApproval, state, decision, execExpiresAt, grantID, jobID, errMsg string) string {
 	proj := filepath.Base(p.Project)
 	if proj == "" || proj == "." {
 		proj = p.Project
@@ -409,8 +479,18 @@ func formatApprovalEvent(p *PendingApproval, state, decision, execExpiresAt, gra
 	if grantID != "" {
 		parts = append(parts, "grant_id="+grantID)
 	}
+	if jobID != "" {
+		parts = append(parts, "job_id="+jobID)
+	}
 	head := strings.Join(parts, " ")
 	switch state {
+	case EventExecuting:
+		return head + " | Auto-started as background job; wait for [MUSE-JOB-EVENT] on completion (do NOT re-call with approval_id)."
+	case EventExecFailed:
+		if errMsg != "" {
+			return head + " error=" + errMsg + " | Approved, but auto-execution did not start; request approval again or inspect policy."
+		}
+		return head + " | Approved, but auto-execution did not start; request approval again or inspect policy."
 	case StateApprovedOnce:
 		return head + " | Re-call the same tool with identical parameters plus approval_id=" + p.ID + " before expiry."
 	case StateDenied:
@@ -1232,7 +1312,7 @@ func (g *ApprovalGate) EvaluateAndGate(tool, root string, args map[string]any) e
 		}
 
 	default:
-		err := g.createPendingLocked(tool, root, opHash, out, nil, now)
+		err := g.createPendingLocked(tool, root, opHash, out, nil, args, now)
 		g.mu.Unlock()
 		g.dispatchNotify(expiredEvents)
 		return err
@@ -1279,7 +1359,7 @@ func (g *ApprovalGate) consumeApprovalLocked(id, opHash string, now time.Time) e
 	}
 }
 
-func (g *ApprovalGate) createPendingLocked(tool, root, opHash string, out EvalOutcome, batchItems []string, now time.Time) error {
+func (g *ApprovalGate) createPendingLocked(tool, root, opHash string, out EvalOutcome, batchItems []string, rawArgs map[string]any, now time.Time) error {
 	pendingCount := 0
 	for _, p := range g.pending {
 		if p.State == StatePending {
@@ -1304,6 +1384,13 @@ func (g *ApprovalGate) createPendingLocked(tool, root, opHash string, out EvalOu
 			RuleID:   out.RuleID,
 			Guidance: "Open the local Muse TUI or run `muse approvals status` to review and adjust policy.",
 		}
+	}
+	autoExec := isAutoExecTool(tool) && rawArgs != nil
+	var savedArgs map[string]any
+	guidance := "Waiting for local user approval in TUI (F3). Once approved, re-call with identical parameters plus approval_id."
+	if autoExec {
+		savedArgs = deepCopyArgs(rawArgs)
+		guidance = "Waiting for local user approval in TUI (F3). Once approved, muse will automatically start it as a background job and send [MUSE-APPROVAL-EVENT] with job_id (followed by [MUSE-JOB-EVENT] on completion). Do NOT re-call with approval_id."
 	}
 	id := "apr-" + randomHex(16)
 	nonce := randomHex(32)
@@ -1336,6 +1423,8 @@ func (g *ApprovalGate) createPendingLocked(tool, root, opHash string, out EvalOu
 		CreatedAt:       now,
 		ExpiresAt:       exp,
 		createdMono:     time.Now(),
+		autoExec:        autoExec,
+		savedArgs:       savedArgs,
 	}
 	g.pending[id] = p
 	RecordApprovalAudit(ApprovalAuditRecord{
@@ -1349,7 +1438,7 @@ func (g *ApprovalGate) createPendingLocked(tool, root, opHash string, out EvalOu
 		Risk:       out.Risk,
 		RuleID:     out.RuleID,
 		ExpiresAt:  exp.UTC().Format(time.RFC3339),
-		Guidance:   "Waiting for local user approval in TUI (F3). Once approved, re-call with identical parameters plus approval_id.",
+		Guidance:   guidance,
 	}
 }
 
@@ -1476,7 +1565,52 @@ func (g *ApprovalGate) PreFlightBatch(defaultRoot string, ops []batchOp, batchAr
 	worstOut.AllowGrant = false
 	worstOut.AllowPersistent = false
 	worstOut.NotifySession = strings.TrimSpace(strArg(batchArgs, "notify_session"))
-	return g.createPendingLocked("muse.batch", defaultRoot, opHash, worstOut, askItems, now)
+	return g.createPendingLocked("muse.batch", defaultRoot, opHash, worstOut, askItems, nil, now)
+}
+
+func (g *ApprovalGate) autoExecBoundaryErrorLocked(tool string) error {
+	if g.policyStatus != "ok" {
+		return fmt.Errorf("approval policy status is %s (fail-closed)", g.policyStatus)
+	}
+	if g.locked {
+		return errors.New("approval gate is currently locked")
+	}
+	if ov, ok := g.policy.Tools[tool]; ok && ov.Exposure == ExposureHidden {
+		return fmt.Errorf("tool %s is now hidden by policy", tool)
+	}
+	if (tool == "muse.exec" || tool == "muse.job_start") && g.policy.ClosedJobs.DenyRawExecEffective() {
+		return errors.New("raw exec/job_start is denied in closed jobs mode")
+	}
+	return nil
+}
+
+type autoExecPlan struct {
+	approvalID    string
+	opHash        string
+	tool          string
+	project       string
+	risk          string
+	ruleID        string
+	summary       string
+	notifySession string
+	args          map[string]any
+	policy        ApprovalPolicy
+	policyHash    string
+	mintedGrantID string
+	pendingCopy   PendingApproval
+}
+
+func (g *ApprovalGate) executeApprovedPlan(plan autoExecPlan) (JobSnapshot, error) {
+	switch plan.tool {
+	case "muse.job_start":
+		return startJobFromArgs(plan.project, plan.args, plan.approvalID, plan.opHash)
+	case "muse.exec":
+		return startExecJobFromArgs(plan.project, plan.args, plan.approvalID, plan.opHash)
+	case "muse.job_run":
+		return startClosedJobFromArgs(plan.policy, plan.policyHash, plan.project, plan.args, plan.approvalID, plan.opHash, true)
+	default:
+		return JobSnapshot{}, fmt.Errorf("unsupported auto-exec tool: %s", plan.tool)
+	}
 }
 
 // Decide applies a local admin decision (constant-time nonce check, first wins).
@@ -1505,6 +1639,7 @@ func (g *ApprovalGate) Decide(req DecideRequest) DecideResult {
 	}
 	if p.isPendingExpired(now) {
 		p.State = StateExpired
+		p.savedArgs = nil
 		events = append(events, approvalNotifyEvent{
 			project:       p.Project,
 			notifySession: p.NotifySession,
@@ -1523,12 +1658,21 @@ func (g *ApprovalGate) Decide(req DecideRequest) DecideResult {
 		Summary:  p.Summary,
 	}
 
+	var plan *autoExecPlan
+	var precheckErr error
+	isApprove := req.Decision == DecisionApproveOnce || req.Decision == DecisionApproveGrant || req.Decision == DecisionApprovePersistent
+
+	if isApprove && p.autoExec {
+		if p.savedArgs == nil {
+			precheckErr = errors.New("saved arguments unavailable (daemon restarted or cleared)")
+		} else {
+			precheckErr = g.autoExecBoundaryErrorLocked(p.Tool)
+		}
+	}
+
 	switch req.Decision {
 	case DecisionApproveOnce:
-		p.State = StateApprovedOnce
-		p.ExecExpiresAt = now.Add(p.ExecTTL)
-		p.execApprovedAt = time.Now()
-		res.ExecExpiresAt = p.ExecExpiresAt.UTC().Format(time.RFC3339)
+		// state transitioned below
 
 	case DecisionApproveGrant:
 		if g.policy.ClosedJobs.DisableGrantsEffective() {
@@ -1543,25 +1687,23 @@ func (g *ApprovalGate) Decide(req DecideRequest) DecideResult {
 		if p.MaxGrantTTL > 0 && ttl > p.MaxGrantTTL {
 			ttl = p.MaxGrantTTL
 		}
-		gid := "grt-" + randomHex(8)
-		g.grants[gid] = &MemoryGrant{
-			ID:        gid,
-			Action:    ModeAllow,
-			Key:       p.GrantKey,
-			Tool:      p.Tool,
-			Risk:      p.Risk,
-			Summary:   p.Summary,
-			CreatedAt: now,
-			ExpiresAt: now.Add(ttl),
-			ttl:       ttl,
-			createdM:  time.Now(),
+		if precheckErr == nil {
+			gid := "grt-" + randomHex(8)
+			g.grants[gid] = &MemoryGrant{
+				ID:        gid,
+				Action:    ModeAllow,
+				Key:       p.GrantKey,
+				Tool:      p.Tool,
+				Risk:      p.Risk,
+				Summary:   p.Summary,
+				CreatedAt: now,
+				ExpiresAt: now.Add(ttl),
+				ttl:       ttl,
+				createdM:  time.Now(),
+			}
+			res.GrantID = gid
+			res.ExpiresInMin = int(ttl.Minutes())
 		}
-		p.State = StateApprovedOnce
-		p.ExecExpiresAt = now.Add(p.ExecTTL)
-		p.execApprovedAt = time.Now()
-		res.GrantID = gid
-		res.ExpiresInMin = int(ttl.Minutes())
-		res.ExecExpiresAt = p.ExecExpiresAt.UTC().Format(time.RFC3339)
 
 	case DecisionApprovePersistent:
 		if g.policy.ClosedJobs.DisableGrantsEffective() {
@@ -1572,27 +1714,26 @@ func (g *ApprovalGate) Decide(req DecideRequest) DecideResult {
 			unlockAndDispatch()
 			return DecideResult{Code: "invalid", Message: "persistent grant is disabled or missing secondary confirmation"}
 		}
-		gid := "grt-" + randomHex(8)
-		g.grants[gid] = &MemoryGrant{
-			ID:         gid,
-			Action:     ModeAllow,
-			Key:        p.GrantKey,
-			Tool:       p.Tool,
-			Risk:       p.Risk,
-			Summary:    p.Summary,
-			Persistent: true,
-			CreatedAt:  now,
-			createdM:   time.Now(),
+		if precheckErr == nil {
+			gid := "grt-" + randomHex(8)
+			g.grants[gid] = &MemoryGrant{
+				ID:         gid,
+				Action:     ModeAllow,
+				Key:        p.GrantKey,
+				Tool:       p.Tool,
+				Risk:       p.Risk,
+				Summary:    p.Summary,
+				Persistent: true,
+				CreatedAt:  now,
+				createdM:   time.Now(),
+			}
+			res.GrantID = gid
+			res.Persistent = true
 		}
-		p.State = StateApprovedOnce
-		p.ExecExpiresAt = now.Add(p.ExecTTL)
-		p.execApprovedAt = time.Now()
-		res.GrantID = gid
-		res.Persistent = true
-		res.ExecExpiresAt = p.ExecExpiresAt.UTC().Format(time.RFC3339)
 
 	case DecisionDenyOnce:
 		p.State = StateDenied
+		p.savedArgs = nil
 
 	case DecisionDenyPersistent:
 		gid := "grt-" + randomHex(8)
@@ -1608,12 +1749,106 @@ func (g *ApprovalGate) Decide(req DecideRequest) DecideResult {
 			createdM:   time.Now(),
 		}
 		p.State = StateDenied
+		p.savedArgs = nil
 		res.GrantID = gid
 		res.Persistent = true
 
 	default:
 		unlockAndDispatch()
 		return DecideResult{Code: "invalid", Message: "unknown decision: " + req.Decision}
+	}
+
+	if isApprove && p.autoExec {
+		// Transition atomically to StateConsumed inside the lock so any concurrent
+		// approval_id re-call or duplicate decision is rejected immediately.
+		p.State = StateConsumed
+		saved := p.savedArgs
+		p.savedArgs = nil
+		pCopy := *p
+		pCopy.savedArgs = nil
+		pCopy.Nonce = ""
+		if precheckErr != nil {
+			safeErr := sanitizeAutoExecErr(precheckErr)
+			res.ExecError = safeErr
+			RecordApprovalAudit(ApprovalAuditRecord{
+				Event: "decision", Tool: p.Tool, ApprovalID: p.ID, Decision: req.Decision, Risk: p.Risk, RuleID: p.RuleID, Project: p.Project, Summary: p.Summary,
+			})
+			RecordApprovalAudit(ApprovalAuditRecord{
+				Event: "auto_exec_failed", Tool: p.Tool, ApprovalID: p.ID, Decision: req.Decision, Risk: p.Risk, RuleID: p.RuleID, Project: p.Project, Summary: p.Summary, Reason: safeErr,
+			})
+			events = append(events, approvalNotifyEvent{
+				project:       p.Project,
+				notifySession: p.NotifySession,
+				text:          formatApprovalEventWithJob(&pCopy, EventExecFailed, req.Decision, "", "", "", safeErr),
+			})
+			unlockAndDispatch()
+			return res
+		}
+		plan = &autoExecPlan{
+			approvalID:    p.ID,
+			opHash:        p.OpHash,
+			tool:          p.Tool,
+			project:       p.Project,
+			risk:          p.Risk,
+			ruleID:        p.RuleID,
+			summary:       p.Summary,
+			notifySession: p.NotifySession,
+			args:          saved,
+			policy:        g.policy,
+			policyHash:    g.policyHash,
+			mintedGrantID: res.GrantID,
+			pendingCopy:   pCopy,
+		}
+		RecordApprovalAudit(ApprovalAuditRecord{
+			Event: "decision", Tool: p.Tool, ApprovalID: p.ID, Decision: req.Decision, Risk: p.Risk, RuleID: p.RuleID, Project: p.Project, Summary: p.Summary,
+		})
+		RecordApprovalAudit(ApprovalAuditRecord{
+			Event: "consumed", Tool: p.Tool, ApprovalID: p.ID, Decision: req.Decision, Risk: p.Risk, RuleID: p.RuleID, Project: p.Project, Summary: p.Summary,
+		})
+		g.mu.Unlock()
+		// Execute outside lock so subprocess startup / SHA-256 verification never blocks the gate.
+		snap, execErr := g.executeApprovedPlan(*plan)
+		if execErr != nil {
+			safeErr := sanitizeAutoExecErr(execErr)
+			if plan.mintedGrantID != "" {
+				g.mu.Lock()
+				delete(g.grants, plan.mintedGrantID)
+				g.mu.Unlock()
+				res.GrantID = ""
+				res.ExpiresInMin = 0
+				res.Persistent = false
+			}
+			res.ExecError = safeErr
+			RecordApprovalAudit(ApprovalAuditRecord{
+				Event: "auto_exec_failed", Tool: plan.tool, ApprovalID: plan.approvalID, Decision: req.Decision, Risk: plan.risk, RuleID: plan.ruleID, Project: plan.project, Summary: plan.summary, Reason: safeErr,
+			})
+			events = append(events, approvalNotifyEvent{
+				project:       plan.project,
+				notifySession: plan.notifySession,
+				text:          formatApprovalEventWithJob(&plan.pendingCopy, EventExecFailed, req.Decision, "", "", "", safeErr),
+			})
+			g.dispatchNotify(events)
+			return res
+		}
+		res.AutoExecuted = true
+		res.JobID = snap.JobID
+		RecordApprovalAudit(ApprovalAuditRecord{
+			Event: "auto_exec_started", Tool: plan.tool, ApprovalID: plan.approvalID, Decision: req.Decision, Risk: plan.risk, RuleID: plan.ruleID, Project: plan.project, Summary: "job_id=" + snap.JobID + " " + plan.summary,
+		})
+		events = append(events, approvalNotifyEvent{
+			project:       plan.project,
+			notifySession: plan.notifySession,
+			text:          formatApprovalEventWithJob(&plan.pendingCopy, EventExecuting, req.Decision, "", res.GrantID, snap.JobID, ""),
+		})
+		g.dispatchNotify(events)
+		return res
+	}
+
+	if isApprove {
+		p.State = StateApprovedOnce
+		p.ExecExpiresAt = now.Add(p.ExecTTL)
+		p.execApprovedAt = time.Now()
+		res.ExecExpiresAt = p.ExecExpiresAt.UTC().Format(time.RFC3339)
 	}
 
 	RecordApprovalAudit(ApprovalAuditRecord{
@@ -1636,7 +1871,9 @@ func (g *ApprovalGate) ListPending() []PendingApproval {
 	var out []PendingApproval
 	for _, p := range g.pending {
 		if p.State == StatePending {
-			out = append(out, *p)
+			cp := *p
+			cp.savedArgs = nil
+			out = append(out, cp)
 		}
 	}
 	g.mu.Unlock()
@@ -1828,7 +2065,9 @@ func (g *ApprovalGate) AdminState() AdminApprovalsState {
 	var pend []PendingApproval
 	for _, p := range g.pending {
 		if p.State == StatePending {
-			pend = append(pend, *p)
+			cp := *p
+			cp.savedArgs = nil
+			pend = append(pend, cp)
 		}
 	}
 	grants := make([]MemoryGrant, 0, len(g.grants))

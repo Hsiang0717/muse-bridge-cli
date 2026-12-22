@@ -18,10 +18,15 @@ func TestApprovalGateStateMachineNonceAndRace(t *testing.T) {
 	withTempConfig(t, dir)
 	withServeRoot(t, dir)
 
-	args := testExecDecl(map[string]any{"command": "rm -rf nope.tmp"})
-	_, err := CallTool("muse.exec", args)
+	args := map[string]any{"path": "demo.txt", "content": "hello"}
+	// Force write=ask so muse.write exercises the re-call (StateApprovedOnce) flow.
+	pol := DefaultApprovalPolicy([]cfg.Project{{Name: "p", Path: dir}}, dir)
+	pol.Categories.Write = ModeAsk
+	DefaultApprovalGate.SetPolicyForTest(pol)
+
+	_, err := CallTool("muse.write", args)
 	if err == nil {
-		t.Fatal("destructive exec must require approval")
+		t.Fatal("write=ask must require approval")
 	}
 	var aprErr ApprovalError
 	if jerr := json.Unmarshal([]byte(err.Error()), &aprErr); jerr != nil {
@@ -46,8 +51,20 @@ func TestApprovalGateStateMachineNonceAndRace(t *testing.T) {
 		t.Fatal("wrong nonce must fail")
 	}
 
-	// Destructive op must refuse timed grant.
-	badGrant := DefaultApprovalGate.Decide(DecideRequest{ID: aprErr.ApprovalID, Nonce: pend[0].Nonce, Decision: DecisionApproveGrant, TTL: "1h"})
+	// Destructive exec must refuse timed grant.
+	execArgs := testExecDecl(map[string]any{"command": "rm -rf nope.tmp"})
+	_, execErr := CallTool("muse.exec", execArgs)
+	var execAprErr ApprovalError
+	if execErr == nil || json.Unmarshal([]byte(execErr.Error()), &execAprErr) != nil {
+		t.Fatalf("destructive exec must require approval, got %v", execErr)
+	}
+	var execNonce string
+	for _, p := range DefaultApprovalGate.ListPending() {
+		if p.ID == execAprErr.ApprovalID {
+			execNonce = p.Nonce
+		}
+	}
+	badGrant := DefaultApprovalGate.Decide(DecideRequest{ID: execAprErr.ApprovalID, Nonce: execNonce, Decision: DecisionApproveGrant, TTL: "1h"})
 	if badGrant.OK {
 		t.Fatal("destructive op must refuse timed grant")
 	}
@@ -57,14 +74,17 @@ func TestApprovalGateStateMachineNonceAndRace(t *testing.T) {
 	if !ok.OK || ok.Code != "decided" {
 		t.Fatalf("approve_once failed: %+v", ok)
 	}
+	if ok.AutoExecuted {
+		t.Fatal("muse.write must stay on re-call flow, not auto-execute")
+	}
 	dup := DefaultApprovalGate.Decide(DecideRequest{ID: aprErr.ApprovalID, Nonce: pend[0].Nonce, Decision: DecisionDenyOnce})
 	if dup.OK || dup.Code != "already_decided" {
 		t.Fatalf("second decision should return already_decided, got %+v", dup)
 	}
 
 	// op_hash mismatch must reject consumption.
-	mismatch := testExecDecl(map[string]any{"command": "rm -rf other.tmp", "approval_id": aprErr.ApprovalID})
-	if _, err := CallTool("muse.exec", mismatch); err == nil || !strings.Contains(err.Error(), "op_hash") {
+	mismatch := map[string]any{"path": "other.txt", "content": "hello", "approval_id": aprErr.ApprovalID}
+	if _, err := CallTool("muse.write", mismatch); err == nil || !strings.Contains(err.Error(), "op_hash") {
 		t.Fatalf("expected op_hash mismatch error, got %v", err)
 	}
 
@@ -76,7 +96,7 @@ func TestApprovalGateStateMachineNonceAndRace(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := DefaultApprovalGate.EvaluateAndGate("muse.exec", dir, args); err == nil {
+			if err := DefaultApprovalGate.EvaluateAndGate("muse.write", dir, args); err == nil {
 				wins.Add(1)
 			}
 		}()
@@ -229,17 +249,21 @@ func TestApprovalGatePostDecisionAndExpiryNotify(t *testing.T) {
 		t.Fatal("muse.read ToolDef missing optional notify_session")
 	}
 
-	// 1. Approve emits [MUSE-APPROVAL-EVENT] with target session and NO nonce.
-	args1 := testExecDecl(map[string]any{"command": "rm -rf approve.tmp", "notify_session": "sess-target-1"})
-	_, err := CallTool("muse.exec", args1)
+	// 1. Approve on non-auto-exec tool (muse.write with write=ask) emits state=approved_once and NO nonce.
+	pol := DefaultApprovalPolicy([]cfg.Project{{Name: "p", Path: dir}}, dir)
+	pol.Categories.Write = ModeAsk
+	DefaultApprovalGate.SetPolicyForTest(pol)
+
+	args1 := map[string]any{"path": "approve.txt", "content": "ok", "notify_session": "sess-target-1"}
+	_, err := CallTool("muse.write", args1)
 	var e1 ApprovalError
 	if err == nil || json.Unmarshal([]byte(err.Error()), &e1) != nil {
 		t.Fatalf("expected approval_required, got %v", err)
 	}
 	p1 := DefaultApprovalGate.ListPending()[0]
 	res1 := DefaultApprovalGate.Decide(DecideRequest{ID: e1.ApprovalID, Nonce: p1.Nonce, Decision: DecisionApproveOnce})
-	if !res1.OK {
-		t.Fatalf("decide approve failed: %+v", res1)
+	if !res1.OK || res1.AutoExecuted {
+		t.Fatalf("decide approve failed or unexpectedly auto-executed: %+v", res1)
 	}
 	ev1 := waitEvent("state=approved_once")
 	if ev1.session != "sess-target-1" {
