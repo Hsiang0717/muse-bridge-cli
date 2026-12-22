@@ -21,7 +21,7 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     if (Test-Path $verFile) {
         $Version = (Get-Content -Raw $verFile).Trim()
     } else {
-        $Version = "v0.1.0-beta.1"
+        $Version = "v0.2.0-beta.1"
     }
 }
 

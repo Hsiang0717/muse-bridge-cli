@@ -15,13 +15,13 @@ internal/i18n ➔ internal/config ➔ internal/protocol ➔ internal/session ➔
 ### CLI 入口（`cmd/muse`）
 | 檔案 | 職責 |
 |---|---|
-| `cmd/muse/main.go` | 薄 CLI 入口、顯式 composition root（同步 `config.BuildVersion`、呼叫 `mcp.WireConfigHooks()` 與 `tui.WireSessionHooks()`）、子命令路由（`wizard`、`serve`、`login`、`status`、`send`、`terminal`、`update`、`skills`、`autostart`） |
+| `cmd/muse/main.go` | 薄 CLI 入口、顯式 composition root（同步 `config.BuildVersion`、呼叫 `mcp.WireConfigHooks()` 與 `tui.WireSessionHooks()`）、子命令路由（`wizard`、`serve`、`login`、`status`、`send`、`terminal`、`update`、`restart-terminal`、`shutdown`/`stop`、`approvals`、`playbook`、`skills`、`autostart`、`probe-subscribe`、`probe-history`） |
 
 ### 基礎葉層（`internal/i18n`, `internal/config`）
 | 套件 / 檔案 | 職責 |
 |---|---|
 | `internal/i18n/` | 全站多國語語系表（`zh-TW` / `en`）、`T()`/`Tf()`/`Category()` 與 AST 語系防漏守衛（零內部依賴） |
-| `internal/config/paths.go` | `BuildVersion`、`MuseHomeDir`/`EnsureMuseHomeDir`、`ExeDir`、`SamePath`、`IsWithinRoot`、`IsTerminal`、`TruncateUTF8`、`HideCmdWindow` |
+| `internal/config/paths.go` / `paths_*.go` / `atomic_*.go` / `perm_*.go` | `BuildVersion`、`MuseHomeDir`/`EnsureMuseHomeDir`、路徑正規化、junction 防護、原子寫入、跨平台 ACL helper、`ExeDir`、`SamePath`、`IsWithinRoot`、`IsTerminal`、`TruncateUTF8`、`HideCmdWindow` |
 | `internal/config/config.go` | `muse-config.json` 讀寫、多進程磁碟優先合併（`mergeDiskConfigLocked`）、專案註冊與回呼 hooks（`OnProjectChanged`、`ServeRootFunc`、`ServeTokenFunc`） |
 | `internal/config/security.go` | 機密檔案硬防線（`IsSensitivePath`/`CheckSensitiveFileAccess`）與敏感字串遮罩（`RedactSensitiveOutput`） |
 | `internal/config/isolation.go` | 工具層 `project` 白名單解析與 git worktree 雙向驗證（`IsGitWorktreeOfAny`） |
@@ -56,15 +56,22 @@ internal/i18n ➔ internal/config ➔ internal/protocol ➔ internal/session ➔
 | 檔案 | 職責 |
 |---|---|
 | `internal/mcp/serve.go` / `tools.go` / `exec.go` / `batch.go` | `127.0.0.1:8765` HTTP JSON-RPC、Bearer 認證、路徑沙箱、受控命令執行與批次工具 |
-| `internal/mcp/jobs.go` / `jobs_store.go` / `proc_*.go` | 本機長任務 Harness、`MUSE_HOME/jobs/jobs.json` 原子持久化、跨平台行程樹控制與終態喚醒 |
+| `internal/mcp/jobs.go` / `jobs_store.go` / `closed_jobs.go` / `proc_*.go` | 本機長任務 Harness、`MUSE_HOME/jobs/jobs.json` 原子持久化、Closed Jobs 模式、job kill API、跨平台行程樹控制與終態喚醒 |
+| `internal/mcp/approval_*.go` / `admin_transport*.go` / `admin_peercred_*.go` | Approval Gate 策略引擎、分類器、稽核紀錄、CAS 管理端點、peercred/ACL 分離 Admin IPC、`muse approvals` CLI 與核准後自動執行 |
+| `internal/mcp/shutdown.go` | `muse shutdown` / `stop` 與 `/shutdown` 優雅關閉協調 |
 | `internal/mcp/daemon*.go` / `watchdog.go` / `autostart_*.go` / `update.go` | 背景 daemon 管理、breakaway 重啟、Windows 開機自啟與安全換版 |
 | `internal/mcp/diff.go` | 本地 `muse.edit`/`muse.write` 變更 diff 記錄與純文字統計（零 UI 依賴） |
+
+### 內嵌文件資源（`docs`）
+| 檔案 | 職責 |
+|---|---|
+| `docs/embed.go` / `playbook.md` / `playbook-agent.md` | 透過 `go:embed` 將使用者與 Agent Playbook 編入執行檔（供 `muse playbook`、TUI `/playbook` 與發行腳本使用） |
 
 ### 終端協定與互動介面（`internal/terminal`, `internal/tui`）
 | 套件 / 檔案 | 職責 |
 |---|---|
 | `internal/terminal/terminal.go` | Herdr `hc` headless 終端模式（`<<<MUSE-RECEIVED>>>` / `<<<MUSE-REPLY-BEGIN/END>>>` 與 OSC 7501） |
-| `internal/tui/` | Bubble Tea 互動 TUI：Editorial Studio 版面、漸層 ASCII Hero、寬螢幕側欄、多主題與 i18n、浮動 Slash 選單、圓角輸入框、9 層鍵盤分派鏈與滑鼠選字（透過 `tui.Run` 提供入口） |
+| `internal/tui/` | Bubble Tea v2 互動 TUI：Editorial Studio 版面、漸層 ASCII Hero、寬螢幕側欄、多主題與 i18n、可編輯多行 Composer 與 paste chip（`tui_composer.go`）、本機核准 modal（`tui_local_approvals.go`）、`/approvals` 策略編輯器（`tui_approvals_editor.go`）、雙欄 `/jobs` 管理器（`tui_jobs_manager.go`）、統一 keymap、浮動 Slash 選單、13 層鍵盤分派鏈與滑鼠選字（透過 `tui.Run` 提供入口） |
 
 ---
 
@@ -83,17 +90,21 @@ internal/i18n ➔ internal/config ➔ internal/protocol ➔ internal/session ➔
 切換或初始化 session 時統一呼叫 `m.clearSelection()`、`m.resetOptions()`、`m.resetSessionSync(now)`，避免漏清跨 session 殘留狀態。
 
 ### 鍵盤焦點優先權鏈（`internal/tui/tui_keys.go`）
-所有 `tea.KeyMsg` 嚴格依下列順序流經分派鏈，高優先權 modal 攔截後不向下洩漏：
+所有 `tea.KeyPressMsg` 嚴格依下列順序流經分派鏈，高優先權 modal 攔截後不向下洩漏：
 
-1. `handleApprovalKey`（核准 picker modal，最高優先）
-2. `handlePanelKey`（覆蓋面板，見 `internal/tui/tui_panel.go`）
-3. `handleShortcutsKey`（`?` 快捷鍵說明）
-4. `handleHistSearchKey`（`Ctrl+R` 反向歷史搜尋）
-5. `handleOptionPromptKey`（未回答的互動選項列，僅在空草稿且無選單時接管導航/確認）
-6. `handleGlobalComposeShortcut`（`Ctrl+R`、`Ctrl+G`、未開選單時的 `Ctrl+P`、`Ctrl+J`/`Alt+Enter`）
-7. `handleCompletionKey`（`/`、`@` 與參數子選單）
-8. `handleComposerKey`（`Ctrl+C`、`F2`、`!`、`?`、捲動鍵、`Esc`、`↑/↓`、`Enter`）
-9. 預設交給 `m.input.Update(msg)` 並同步 shell mode 與補完狀態
+1. `handleApprovalKey`（遠端核准 picker modal，最高優先）
+2. `handleLocalApprovalKey`（本機 Approval Gate modal，支援多筆切換，`F3` 開啟）
+3. `handleApprovalEditorKey`（`/approvals` 策略與 Closed Jobs 編輯器）
+4. `handleJobManagerKey`（雙欄 `/jobs` 管理器）
+5. `handlePanelKey`（覆蓋面板，見 `internal/tui/tui_panel.go`）
+6. `handleShortcutsKey`（`?` 快捷鍵說明）
+7. `handleHistSearchKey`（`Ctrl+R` 反向歷史搜尋）
+8. `handleOptionPromptKey`（未回答的互動選項列，僅在空草稿且無選單時接管導航/確認）
+9. `handlePasteBurst`（非 bracketed paste 終端的貼上突發偵測與摺疊）
+10. `handleGlobalComposeShortcut`（`Ctrl+R`、`Ctrl+G`、未開選單時的 `Ctrl+P`、`Ctrl+J`/`Alt+Enter`）
+11. `handleCompletionKey`（`/`、`@` 與參數子選單）
+12. `handleComposerKey`（`Ctrl+C`、`F2`、`F3`、`!`、`?`、捲動鍵、`Esc`、`↑/↓`、`Enter`）
+13. 預設字元插入 `m.composer.Insert(text)` 並同步 shell mode 與補完狀態
 
 ---
 

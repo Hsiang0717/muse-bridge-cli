@@ -12,7 +12,7 @@ if [ -z "$base_ver" ]; then
   if [ -f VERSION ]; then
     base_ver="$(tr -d '[:space:]' < VERSION)"
   else
-    base_ver="v0.1.0-beta.1"
+    base_ver="v0.2.0-beta.1"
   fi
 fi
 

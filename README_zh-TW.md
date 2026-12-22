@@ -22,7 +22,7 @@
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.26" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-1f2937?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/Protocol-Noise%20XX%20%2B%20MCP-6366f1?style=flat-square" alt="Protocol" />
-  <img src="https://img.shields.io/badge/Status-Beta%20v0.1.0--beta.1-3b82f6?style=flat-square" alt="Beta v0.1.0-beta.1" />
+  <img src="https://img.shields.io/badge/Status-Beta%20v0.2.0--beta.1-3b82f6?style=flat-square" alt="Beta v0.2.0-beta.1" />
 </p>
 
 ---
@@ -33,7 +33,8 @@
 
 - **單一執行檔獨立運作（零外部必備依賴）**：內建 Bubble Tea TUI、背景 File MCP daemon 與原生本機 Job Harness；Herdr（`hc`）整合完全解耦為選用附加功能。
 - **自動計時轉交 Harness（Auto-Detach）**：`muse.exec` 短指令直接同步回傳；一旦超過預設門檻（**20 秒**），不殺行程直接無縫轉交本機 Harness 背景接管（輸出零遺失），完成、失敗、逾時或卡住（`stalled`）時再透過 Noise XX `chat.stream` 主動推送 `[MUSE-JOB-EVENT]` 喚醒雲端 Muse Agent。
-- **多層本機安全防護**：路徑與 symlink 祖先沙箱、git worktree 雙向驗證、常數時間 Bearer Token 認證、SHA-256 `if_match` 原子寫入防撞、Windows Job Object（`KILL_ON_JOB_CLOSE`）/ Unix PGID 整樹清理，以及 `.bat`/`.cmd` 參數安全檢查。
+- **Approval Gate 核准閘門與分離 Admin IPC**：策略驅動的本機核准引擎（`internal/mcp/approval_*.go`）、具 peercred / ACL 隔離的 admin 通道、支援 CAS 存檔的 `/approvals` 策略編輯器、可多筆切換的本機核准視窗（`F3`）、`[MUSE-APPROVAL-EVENT]` 系統事件通知，以及核准後自動執行 `job_start`/`job_run`/`exec`。
+- **多層本機安全防護**：路徑正規化與 junction / symlink 祖先沙箱、原子寫入、跨平台 ACL helper、git worktree 雙向驗證、常數時間 Bearer Token 認證、SHA-256 `if_match` 原子寫入防撞、Windows Job Object（`KILL_ON_JOB_CLOSE`）/ Unix PGID 整樹清理，以及 `.bat`/`.cmd` 參數安全檢查。
 - **乾淨的 `~/.muse/` 目錄與 `MUSE.md`**：設定檔、憑證、token、日誌與 Muse 專用常駐指令（`MUSE.md`）集中管理於 `~/.muse/`（支援 `MUSE_HOME` 覆寫），專案內維持通用的 `AGENTS.md` / `CLAUDE.md` 與 Agent Skills（`SKILL.md`）。
 - **逆向協議層獨立收口（ACL）**：所有官方 Web / Gateway 端點常數、wire 標記與事件／歷史解碼集中於 [`internal/protocol/endpoints.go`](internal/protocol/endpoints.go) 及同套件 ACL 模組（由 `acl_guard_test.go` 守衛），官方更新時只需維護極少數協議層程式碼。
 
@@ -74,7 +75,7 @@ flowchart LR
   <img src="docs/assets/tui-preview-zh.png" alt="muse-bridge-cli Editorial Studio TUI 截圖（Tokyo Midnight 深色主題）" width="100%" />
 </p>
 
-<sub>由 <code>v0.1.0-beta.1</code> 實際 Bubble Tea TUI 輸出渲染而成（使用去敏示範資料；包含漸層 ASCII Hero、<code>Ctrl+B</code> 即時側欄、<code>You</code> / <code>Muse</code> / <code>系統事件</code> 語意回合與背景任務狀態）。</sub>
+<sub>截圖由 <code>v0.1.0-beta.1</code> 實際 Bubble Tea TUI 輸出渲染而成（使用去敏示範資料；包含漸層 ASCII Hero、<code>Ctrl+B</code> 即時側欄、<code>You</code> / <code>Muse</code> / <code>系統事件</code> 語意回合與背景任務狀態）。<code>v0.2.0-beta.1</code> 新增 Bubble Tea v2、Approval Gate 視窗／編輯器、雙欄 <code>/jobs</code> 管理器與內嵌 Playbook。</sub>
 
 ---
 
@@ -134,6 +135,10 @@ xychart-beta
 | `/session [list\|new <名稱>\|<名稱>\|default\|main]` | 管理 Agent 實例：列出、切換檢視、開隔離 sub-agent、回專案預設或主對話 |
 | `/status` | 查看目前專案、Session、File MCP daemon 與選用 `hc` 狀態 |
 | `/diff [expand\|collapse]` | 檢視近期本機 `muse.edit` / `muse.write` 修改 diff（預設摺疊） |
+| `/jobs` | 開啟雙欄 `/jobs` 管理介面（進行中與 Closed Jobs 分頁、中止任務與 log 檢視） |
+| `/approvals` | 管理 Approval Gate 策略（CAS 編輯器分頁）與檢視待審核狀態 |
+| `/playbook` | 檢視內嵌使用者與 Agent Playbook（CLI 為 `muse playbook`） |
+| `/shutdown` | 優雅關閉 daemon 與 TUI（CLI 為 `muse shutdown` / `muse stop`） |
 | `/agents [reload]` | 查看已載入的 `MUSE.md` / `AGENTS.md` / `CLAUDE.md` 清單，或強制下一則重新注入 |
 | `/skills [名稱]` · `/skill <名稱> [參數]` | 列出或呼叫 Agent Skills（`SKILL.md`，亦可直接用 `/<skill名稱>` 呼叫） |
 | `/attach <路徑>` | 附加檔案路徑隨訊息送出（亦可直接打 `@` 開模糊檔案選單） |
@@ -147,8 +152,8 @@ xychart-beta
 ### 常用快捷鍵
 
 - **選單與補完**：`/` 或 `Ctrl+P`（指令面板，支援 `→`/`←` 進出子選單）、`@`（專案檔案模糊搜尋）
-- **多行與佇列**：`Ctrl+J` / `Alt+Enter`（換行）、`Enter`（送出，回覆中自動排隊；空輸入框按 `Esc` 收回最新排隊訊息）
-- **進階模式**：空輸入框按 `!`（本機 shell 模式直接執行指令）、`Ctrl+R`（反向歷史搜尋）、`Ctrl+G`（開啟外部編輯器 `$EDITOR`）、`F2`（重開待核准視窗）、`?`（快捷鍵總覽）
+- **多行與佇列**：Bubble Tea v2 可編輯多行 Composer，支援原生 `Shift+Enter`、`Ctrl+J` / `Alt+Enter`（換行）、貼上 chip（`Ctrl+O` 展開）、`Enter`（送出，回覆中自動排隊；空輸入框按 `Esc` 收回最新排隊訊息）
+- **進階模式**：空輸入框按 `!`（本機 shell 模式直接執行指令）、`Ctrl+R`（反向歷史搜尋）、`Ctrl+G`（開啟外部編輯器 `$EDITOR`）、`F2`（重開遠端待核准視窗）、`F3`（開啟本機 Approval Gate 核准視窗，支援多筆切換）、`?`（快捷鍵總覽）
 - **捲動與複製**：滑鼠滾輪 / 右側卷軸 / `PgUp`/`PgDn` 捲動；拖曳反白放開自動複製（系統剪貼簿 + OSC 52，`Ctrl+Shift+C` 一律複製）
 
 ---

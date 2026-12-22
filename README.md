@@ -22,7 +22,7 @@
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.26" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-1f2937?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/Protocol-Noise%20XX%20%2B%20MCP-6366f1?style=flat-square" alt="Protocol" />
-  <img src="https://img.shields.io/badge/Status-Beta%20v0.1.0--beta.1-3b82f6?style=flat-square" alt="Beta v0.1.0-beta.1" />
+  <img src="https://img.shields.io/badge/Status-Beta%20v0.2.0--beta.1-3b82f6?style=flat-square" alt="Beta v0.2.0-beta.1" />
 </p>
 
 ---
@@ -33,7 +33,8 @@
 
 - **One Binary, Zero External Prerequisites**: Works completely standalone (Bubble Tea TUI + background File MCP daemon + native Job Harness). Optional [Herdr (`hc`)](https://github.com/herdr) integration is cleanly decoupled as an add-on.
 - **Auto-Detach Local Job Harness**: Short commands run synchronously in `muse.exec`; anything exceeding the threshold (default **20s**) is seamlessly promoted to a local background job — preserving pre/post-detach output with zero lost bytes — and wakes the Cloud Muse Agent once via Noise XX `chat.stream` when finished, failed, timed out, or stalled.
-- **Defense-in-Depth Local Sandbox**: Path & symlink ancestor confinement, bidirectional git worktree verification, constant-time Bearer auth, SHA-256 `if_match` atomic file edits, Windows Job Object (`KILL_ON_JOB_CLOSE`) / Unix PGID process-tree cleanup, and `.bat`/`.cmd` injection guards.
+- **Approval Gate & Separated Admin IPC**: Policy-driven local approval engine (`internal/mcp/approval_*.go`) with peercred/ACL-separated admin transport, CAS policy editor (`/approvals`), multi-pending local approval modal (`F3`), `[MUSE-APPROVAL-EVENT]` system notifications, and auto-execution of approved `job_start`/`job_run`/`exec` calls.
+- **Defense-in-Depth Local Sandbox**: Path canonicalization & junction/symlink ancestor confinement, atomic file writes, cross-platform ACL helpers, bidirectional git worktree verification, constant-time Bearer auth, SHA-256 `if_match` atomic file edits, Windows Job Object (`KILL_ON_JOB_CLOSE`) / Unix PGID process-tree cleanup, and `.bat`/`.cmd` injection guards.
 - **Clean `~/.muse/` Workspace & `MUSE.md`**: Runtime config, credentials, tokens, logs, and Muse-specific instructions (`MUSE.md`) live cleanly in `~/.muse/` (`MUSE_HOME`), keeping project repositories clutter-free while staying compatible with cross-tool `AGENTS.md`, `CLAUDE.md`, and Agent Skills (`SKILL.md`).
 - **Isolated Upstream Protocol Layer (ACL)**: All reverse-engineered web/gateway endpoints, wire markers, and event/history decoders are isolated in [`internal/protocol/endpoints.go`](internal/protocol/endpoints.go) and sibling ACL files (guarded by `acl_guard_test.go`) so upstream changes require minimal, localized updates.
 
@@ -74,7 +75,7 @@ flowchart LR
   <img src="docs/assets/tui-preview.png" alt="muse-bridge-cli Editorial Studio TUI Screenshot (Tokyo Midnight)" width="100%" />
 </p>
 
-<sub>Rendered directly from the <code>v0.1.0-beta.1</code> Bubble Tea TUI with synthetic demo data (Tokyo Midnight theme, live sidebar via <code>Ctrl+B</code>, semantic <code>You</code> / <code>Muse</code> / <code>System Event</code> turns, and running Job Harness telemetry).</sub>
+<sub>Rendered from the <code>v0.1.0-beta.1</code> Bubble Tea TUI with synthetic demo data (Tokyo Midnight theme, live sidebar via <code>Ctrl+B</code>, semantic <code>You</code> / <code>Muse</code> / <code>System Event</code> turns, and running Job Harness telemetry). <code>v0.2.0-beta.1</code> adds Bubble Tea v2, Approval Gate modals/editor, split-pane <code>/jobs</code>, and bundled playbooks.</sub>
 
 ---
 
@@ -134,6 +135,10 @@ Local observability endpoints (Bearer-authenticated): `/admin/status`, `/admin/j
 | `/session [list\|new <name>\|<name>\|default\|main]` | Manage agent instances: switch views, spawn isolated sub-agents, or return to project default / main chat |
 | `/status` | Inspect current project, session, File MCP daemon, and optional Herdr `hc` status |
 | `/diff [expand\|collapse]` | View recent local `muse.edit` / `muse.write` unified diffs (collapsed by default) |
+| `/jobs` | Open the split-pane `/jobs` manager (active & Closed Jobs tab, kill API, log inspection) |
+| `/approvals` | Manage Approval Gate policies (CAS save, editor tab) and inspect pending/status |
+| `/playbook` | View the bundled user and agent playbooks (`muse playbook` in CLI) |
+| `/shutdown` | Gracefully shut down the daemon and TUI (`muse shutdown` / `muse stop` in CLI) |
 | `/agents [reload]` | Inspect loaded `MUSE.md` / `AGENTS.md` / `CLAUDE.md` files or force re-injection |
 | `/skills [name]` · `/skill <name> [args]` | List or invoke Agent Skills (`SKILL.md`, also callable directly via `/<skill-name>`) |
 | `/attach <path>` | Attach a project file path to the next message (or type `@` for fuzzy file picker) |
@@ -147,8 +152,8 @@ Custom slash commands can also be added as Markdown templates under `<project>/.
 ### Key Shortcuts
 
 - **Command & File Menus**: `/` or `Ctrl+P` (command palette + submenus with `→`/`←`), `@` (fuzzy file picker)
-- **Multiline & Queue**: `Ctrl+J` / `Alt+Enter` (newline), `Enter` (send, or queue while agent is busy; `Esc` pops queued message)
-- **Power Tools**: `!` on empty input (run local shell command inline), `Ctrl+R` (reverse history search), `Ctrl+G` (open `$EDITOR`), `F2` (reopen pending approval picker), `?` (shortcut overlay)
+- **Multiline & Queue**: Bubble Tea v2 editable multi-line composer with native `Shift+Enter`, `Ctrl+J` / `Alt+Enter` (newline), paste chips (`Ctrl+O` expand), `Enter` (send, or queue while agent is busy; `Esc` pops queued message)
+- **Power Tools**: `!` on empty input (run local shell command inline), `Ctrl+R` (reverse history search), `Ctrl+G` (open `$EDITOR`), `F2` (reopen pending approval picker), `F3` (open local Approval Gate modal with multi-pending switching), `?` (shortcut overlay)
 - **Navigation & Copy**: Mouse wheel / scrollbar / `PgUp`/`PgDn` to scroll; drag-select auto-copies via system clipboard + OSC 52 (`Ctrl+Shift+C` always copies)
 
 ---
