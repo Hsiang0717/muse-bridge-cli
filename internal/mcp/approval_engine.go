@@ -141,6 +141,7 @@ type PendingApproval struct {
 	PendingTTL      time.Duration      `json:"pending_ttl_ns,omitempty"`
 	ExecTTL         time.Duration      `json:"exec_ttl_ns,omitempty"`
 	GrantKey        string             `json:"grant_key,omitempty"`
+	NotifySession   string             `json:"notify_session,omitempty"`
 	CreatedAt       time.Time          `json:"created_at"`
 	ExpiresAt       time.Time          `json:"expires_at"`
 	ExecExpiresAt   time.Time          `json:"exec_expires_at,omitempty"`
@@ -238,8 +239,15 @@ type EvalOutcome struct {
 	ExecTTL         time.Duration
 	MaxGrantTTL     time.Duration
 	GrantKey        string
+	NotifySession   string
 	Guidance        string
 	PolicyInfo      map[string]any
+}
+
+type approvalNotifyEvent struct {
+	project       string
+	notifySession string
+	text          string
 }
 
 type ApprovalGate struct {
@@ -260,6 +268,7 @@ type ApprovalGate struct {
 	grants            map[string]*MemoryGrant
 	lastTUIHeartbeat  time.Time
 	tuiOnlineOverride *bool
+	notifyFn          func(projectRoot, sessionTarget, text string) error
 }
 
 func NewApprovalGate() *ApprovalGate {
@@ -370,7 +379,68 @@ func (g *ApprovalGate) isPausedLocked(now time.Time) bool {
 	return true
 }
 
-func (g *ApprovalGate) pruneLocked(now time.Time) {
+func (g *ApprovalGate) SetNotifyForTest(fn func(projectRoot, sessionTarget, text string) error) {
+	g.mu.Lock()
+	g.notifyFn = fn
+	g.mu.Unlock()
+}
+
+// formatApprovalEvent builds the single-line [MUSE-APPROVAL-EVENT] wakeup payload.
+// Security invariant: NEVER include p.Nonce anywhere in this payload.
+func formatApprovalEvent(p *PendingApproval, state, decision, execExpiresAt, grantID string) string {
+	proj := filepath.Base(p.Project)
+	if proj == "" || proj == "." {
+		proj = p.Project
+	}
+	parts := []string{
+		"[MUSE-APPROVAL-EVENT]",
+		"id=" + p.ID,
+		"state=" + state,
+		"decision=" + decision,
+		"tool=" + p.Tool,
+		"risk=" + p.Risk,
+		"project=" + proj,
+	}
+	if execExpiresAt != "" {
+		parts = append(parts, "exec_expires_at="+execExpiresAt)
+	}
+	if grantID != "" {
+		parts = append(parts, "grant_id="+grantID)
+	}
+	head := strings.Join(parts, " ")
+	switch state {
+	case StateApprovedOnce:
+		return head + " | Re-call the same tool with identical parameters plus approval_id=" + p.ID + " before expiry."
+	case StateDenied:
+		return head + " | User denied this request; do not retry without a new user instruction."
+	default:
+		if decision == "exec_window_expired" {
+			return head + " | Approved execution window expired before re-call; request approval again if still needed."
+		}
+		return head + " | Approval request expired before user decision; request approval again if still needed."
+	}
+}
+
+func (g *ApprovalGate) dispatchNotify(events []approvalNotifyEvent) {
+	if len(events) == 0 {
+		return
+	}
+	g.mu.Lock()
+	fn := g.notifyFn
+	g.mu.Unlock()
+	if fn == nil {
+		fn = DefaultJobManager.defaultNotify
+	}
+	for _, ev := range events {
+		ev := ev
+		go func() {
+			_ = fn(ev.project, ev.notifySession, ev.text)
+		}()
+	}
+}
+
+func (g *ApprovalGate) pruneLocked(now time.Time) []approvalNotifyEvent {
+	var events []approvalNotifyEvent
 	for id, p := range g.pending {
 		switch p.State {
 		case StatePending:
@@ -378,11 +448,21 @@ func (g *ApprovalGate) pruneLocked(now time.Time) {
 				p.State = StateExpired
 				delete(g.pending, id)
 				RecordApprovalAudit(ApprovalAuditRecord{Event: "expired", Tool: p.Tool, ApprovalID: id, Risk: p.Risk, RuleID: p.RuleID, Project: p.Project})
+				events = append(events, approvalNotifyEvent{
+					project:       p.Project,
+					notifySession: p.NotifySession,
+					text:          formatApprovalEvent(p, StateExpired, "expired", "", ""),
+				})
 			}
 		case StateApprovedOnce:
 			if p.isExecExpired(now) {
 				p.State = StateExpired
-				// Keep record briefly? Delete and let callers get expired/unknown.
+				RecordApprovalAudit(ApprovalAuditRecord{Event: "expired", Tool: p.Tool, ApprovalID: id, Risk: p.Risk, RuleID: p.RuleID, Project: p.Project, Reason: "exec_window_expired"})
+				events = append(events, approvalNotifyEvent{
+					project:       p.Project,
+					notifySession: p.NotifySession,
+					text:          formatApprovalEvent(p, StateExpired, "exec_window_expired", "", ""),
+				})
 			}
 		case StateConsumed, StateDenied, StateExpired:
 			if now.Sub(p.CreatedAt) > 2*time.Hour {
@@ -395,6 +475,7 @@ func (g *ApprovalGate) pruneLocked(now time.Time) {
 			delete(g.grants, id)
 		}
 	}
+	return events
 }
 
 // IsToolExposed reports whether tool is exposed in tools/list and callable.
@@ -765,12 +846,6 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 			out.Mode = ModeAsk
 			out.RuleID = "profile.cautious"
 		}
-		if !isWrite && (g.policyStatus == "corrupt" || g.policyStatus == "hash_mismatch") {
-			// Retain read-only inside whitelisted dirs when policy is tampered/corrupt? Fail-closed to ask unless explicitly read=allow?
-			if g.policyStatus == "corrupt" {
-				out.Mode = ModeAsk
-			}
-		}
 
 	case "muse.job_status", "muse.job_read", "muse.job_list":
 		out.Mode = p.Categories.JobRead
@@ -930,12 +1005,10 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 		out.Mode = mode
 	}
 
-	// Emergency lock or tamper/corrupt forces all non-deny decisions to ask.
+	// Emergency lock or tamper/corrupt forces all non-deny decisions (including muse.read) to ask.
 	if corruptLocked && out.Mode == ModeAllow {
-		if tool != "muse.read" || g.policyStatus == "corrupt" || g.locked {
-			out.Mode = ModeAsk
-			out.RuleID = "gate.locked"
-		}
+		out.Mode = ModeAsk
+		out.RuleID = "gate.locked"
 	}
 
 	// Smooth pause (time-boxed auto-resume): downgrades ask -> allow ONLY for non-hard-denied,
@@ -990,15 +1063,18 @@ func (g *ApprovalGate) EvaluateAndGate(tool, root string, args map[string]any) e
 	}
 
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	now := time.Now()
-	g.pruneLocked(now)
+	expiredEvents := g.pruneLocked(now)
 
 	if aid := strings.TrimSpace(strArg(args, "approval_id")); aid != "" {
-		return g.consumeApprovalLocked(aid, opHash, now)
+		err := g.consumeApprovalLocked(aid, opHash, now)
+		g.mu.Unlock()
+		g.dispatchNotify(expiredEvents)
+		return err
 	}
 
 	out := g.evaluateLocked(tool, root, args)
+	out.NotifySession = strings.TrimSpace(strArg(args, "notify_session"))
 	switch out.Mode {
 	case ModeAllow:
 		if g.policy.Defaults.AuditAllow {
@@ -1006,12 +1082,16 @@ func (g *ApprovalGate) EvaluateAndGate(tool, root string, args map[string]any) e
 				Event: "allow", Tool: tool, Risk: out.Risk, RuleID: out.RuleID, Project: root, Summary: out.Summary,
 			})
 		}
+		g.mu.Unlock()
+		g.dispatchNotify(expiredEvents)
 		return nil
 
 	case ModeDeny:
 		RecordApprovalAudit(ApprovalAuditRecord{
 			Event: "deny", Tool: tool, Risk: out.Risk, RuleID: out.RuleID, Project: root, Summary: out.Summary, Reason: out.Guidance,
 		})
+		g.mu.Unlock()
+		g.dispatchNotify(expiredEvents)
 		return &ApprovalError{
 			Code:       "approval_denied",
 			Summary:    out.Summary,
@@ -1022,7 +1102,10 @@ func (g *ApprovalGate) EvaluateAndGate(tool, root string, args map[string]any) e
 		}
 
 	default:
-		return g.createPendingLocked(tool, root, opHash, out, nil, now)
+		err := g.createPendingLocked(tool, root, opHash, out, nil, now)
+		g.mu.Unlock()
+		g.dispatchNotify(expiredEvents)
+		return err
 	}
 }
 
@@ -1119,6 +1202,7 @@ func (g *ApprovalGate) createPendingLocked(tool, root, opHash string, out EvalOu
 		PendingTTL:      out.PendingTTL,
 		ExecTTL:         out.ExecTTL,
 		GrantKey:        out.GrantKey,
+		NotifySession:   out.NotifySession,
 		CreatedAt:       now,
 		ExpiresAt:       exp,
 		createdMono:     time.Now(),
@@ -1170,9 +1254,10 @@ func (g *ApprovalGate) PreFlightBatch(defaultRoot string, ops []batchOp, batchAr
 	}
 
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	now := time.Now()
-	g.pruneLocked(now)
+	expiredEvents := g.pruneLocked(now)
+	defer func() { g.dispatchNotify(expiredEvents) }()
+	defer g.mu.Unlock()
 
 	if aid := strings.TrimSpace(strArg(batchArgs, "approval_id")); aid != "" {
 		return g.consumeApprovalLocked(aid, opHash, now)
@@ -1260,28 +1345,42 @@ func (g *ApprovalGate) PreFlightBatch(defaultRoot string, ops []batchOp, batchAr
 	worstOut.Summary = fmt.Sprintf("batch (%d/%d ops require confirmation)", len(askItems), len(ops))
 	worstOut.AllowGrant = false
 	worstOut.AllowPersistent = false
+	worstOut.NotifySession = strings.TrimSpace(strArg(batchArgs, "notify_session"))
 	return g.createPendingLocked("muse.batch", defaultRoot, opHash, worstOut, askItems, now)
 }
 
 // Decide applies a local admin decision (constant-time nonce check, first wins).
 func (g *ApprovalGate) Decide(req DecideRequest) DecideResult {
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	now := time.Now()
-	g.pruneLocked(now)
+	events := g.pruneLocked(now)
+	unlockAndDispatch := func() {
+		g.mu.Unlock()
+		g.dispatchNotify(events)
+	}
 
 	p, ok := g.pending[req.ID]
 	if !ok {
+		unlockAndDispatch()
 		return DecideResult{Code: "expired", Message: "approval request not found or expired"}
 	}
 	if subtle.ConstantTimeCompare([]byte(p.Nonce), []byte(req.Nonce)) != 1 {
+		unlockAndDispatch()
 		return DecideResult{Code: "invalid", Message: "invalid approval nonce"}
 	}
 	if p.State != StatePending {
-		return DecideResult{Code: "already_decided", Message: "request was already decided (" + p.State + ")"}
+		st := p.State
+		unlockAndDispatch()
+		return DecideResult{Code: "already_decided", Message: "request was already decided (" + st + ")"}
 	}
 	if p.isPendingExpired(now) {
 		p.State = StateExpired
+		events = append(events, approvalNotifyEvent{
+			project:       p.Project,
+			notifySession: p.NotifySession,
+			text:          formatApprovalEvent(p, StateExpired, "expired", "", ""),
+		})
+		unlockAndDispatch()
 		return DecideResult{Code: "expired", Message: "approval request expired"}
 	}
 
@@ -1303,6 +1402,7 @@ func (g *ApprovalGate) Decide(req DecideRequest) DecideResult {
 
 	case DecisionApproveGrant:
 		if !p.AllowGrant {
+			unlockAndDispatch()
 			return DecideResult{Code: "invalid", Message: "timed grants are disabled for this high-risk/single-use operation"}
 		}
 		ttl := parseDurOr(req.TTL, parseDurOr(g.policy.Defaults.DefaultGrantTTL, time.Hour))
@@ -1331,6 +1431,7 @@ func (g *ApprovalGate) Decide(req DecideRequest) DecideResult {
 
 	case DecisionApprovePersistent:
 		if !p.AllowGrant || !p.AllowPersistent || !req.ConfirmPersistent {
+			unlockAndDispatch()
 			return DecideResult{Code: "invalid", Message: "persistent grant is disabled or missing secondary confirmation"}
 		}
 		gid := "grt-" + randomHex(8)
@@ -1373,12 +1474,19 @@ func (g *ApprovalGate) Decide(req DecideRequest) DecideResult {
 		res.Persistent = true
 
 	default:
+		unlockAndDispatch()
 		return DecideResult{Code: "invalid", Message: "unknown decision: " + req.Decision}
 	}
 
 	RecordApprovalAudit(ApprovalAuditRecord{
 		Event: "decision", Tool: p.Tool, ApprovalID: p.ID, Decision: req.Decision, Risk: p.Risk, RuleID: p.RuleID, Project: p.Project, Summary: p.Summary,
 	})
+	events = append(events, approvalNotifyEvent{
+		project:       p.Project,
+		notifySession: p.NotifySession,
+		text:          formatApprovalEvent(p, p.State, req.Decision, res.ExecExpiresAt, res.GrantID),
+	})
+	unlockAndDispatch()
 	return res
 }
 
@@ -1386,26 +1494,28 @@ func (g *ApprovalGate) Decide(req DecideRequest) DecideResult {
 // the authenticated local admin channel only.
 func (g *ApprovalGate) ListPending() []PendingApproval {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.pruneLocked(time.Now())
+	expiredEvents := g.pruneLocked(time.Now())
 	var out []PendingApproval
 	for _, p := range g.pending {
 		if p.State == StatePending {
 			out = append(out, *p)
 		}
 	}
+	g.mu.Unlock()
+	g.dispatchNotify(expiredEvents)
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
 	return out
 }
 
 func (g *ApprovalGate) ListGrants() []MemoryGrant {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.pruneLocked(time.Now())
+	expiredEvents := g.pruneLocked(time.Now())
 	out := make([]MemoryGrant, 0, len(g.grants))
 	for _, gr := range g.grants {
 		out = append(out, *gr)
 	}
+	g.mu.Unlock()
+	g.dispatchNotify(expiredEvents)
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
 	return out
 }
@@ -1493,28 +1603,70 @@ func (g *ApprovalGate) AckPolicyReload() error {
 	return nil
 }
 
+// ErrPolicyConflict indicates a CAS base_sha256 mismatch when saving policy.
+var ErrPolicyConflict = errors.New("policy_conflict")
+
+// PolicySnapshot returns the current policy, status, hashes, diff, and issues.
+func (g *ApprovalGate) PolicySnapshot() AdminPolicyResponse {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.ensureInitLocked()
+	return AdminPolicyResponse{
+		OK:           true,
+		Status:       g.policyStatus,
+		SHA256:       g.policyHash,
+		BaselineHash: g.baselineHash,
+		Policy:       g.policy,
+		Diff:         g.policyDiff,
+		Issues:       g.policyIssues,
+	}
+}
+
 // ApplyPolicyBytes validates raw JSON, saves it + baseline atomically, and activates it.
 func (g *ApprovalGate) ApplyPolicyBytes(raw []byte) (PolicyValidationResult, error) {
+	val, _, err := g.ApplyPolicyBytesCAS(raw, "")
+	return val, err
+}
+
+// ApplyPolicyBytesCAS validates raw JSON, checks baseSHA256 against the current
+// on-disk policy hash (if baseSHA256 != ""), saves policy + baseline atomically,
+// and activates it in memory. Returns ErrPolicyConflict on concurrent modification.
+func (g *ApprovalGate) ApplyPolicyBytesCAS(raw []byte, baseSHA256 string) (PolicyValidationResult, string, error) {
 	val := ValidatePolicy(raw, ValidatePolicyOpts{CheckFilesystem: false})
 	if val.HasErrors() || val.Policy == nil {
-		return val, fmt.Errorf("policy validation failed")
+		return val, "", fmt.Errorf("policy validation failed")
 	}
 	dir := cfg.EnsureMuseHomeDir()
-	if err := SavePolicyAndBaseline(dir, raw); err != nil {
-		return val, err
-	}
 	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.ensureInitLocked()
+
+	if base := strings.TrimSpace(strings.ToLower(baseSHA256)); base != "" {
+		curHash := g.policyHash
+		if diskRaw, rErr := os.ReadFile(PolicyFilePath(dir)); rErr == nil {
+			curHash = PolicySHA256(diskRaw)
+		} else if os.IsNotExist(rErr) {
+			curHash = ""
+		}
+		if curHash != base {
+			return val, curHash, ErrPolicyConflict
+		}
+	}
+
+	if err := SavePolicyAndBaseline(dir, raw); err != nil {
+		return val, "", err
+	}
+	newHash := PolicySHA256(raw)
 	g.policy = *val.Policy
 	g.pendingPolicy = nil
 	g.policyStatus = "ok"
-	g.policyHash = PolicySHA256(raw)
-	g.baselineHash = g.policyHash
+	g.policyHash = newHash
+	g.baselineHash = newHash
 	g.policyDiff = nil
 	g.policyIssues = val.Issues
 	g.initialized = true
-	g.mu.Unlock()
 	RecordApprovalAudit(ApprovalAuditRecord{Event: "policy_change", Summary: "policy updated via local admin"})
-	return val, nil
+	return val, newHash, nil
 }
 
 type AdminApprovalsState struct {
@@ -1530,27 +1682,24 @@ type AdminApprovalsState struct {
 
 func (g *ApprovalGate) AdminState() AdminApprovalsState {
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	g.ensureInitLocked()
 	now := time.Now()
-	g.pruneLocked(now)
+	expiredEvents := g.pruneLocked(now)
 	var pend []PendingApproval
 	for _, p := range g.pending {
 		if p.State == StatePending {
 			pend = append(pend, *p)
 		}
 	}
-	sort.Slice(pend, func(i, j int) bool { return pend[i].CreatedAt.Before(pend[j].CreatedAt) })
 	grants := make([]MemoryGrant, 0, len(g.grants))
 	for _, gr := range g.grants {
 		grants = append(grants, *gr)
 	}
-	sort.Slice(grants, func(i, j int) bool { return grants[i].CreatedAt.Before(grants[j].CreatedAt) })
 	paused := ""
 	if g.isPausedLocked(now) {
 		paused = g.pauseUntil.UTC().Format(time.RFC3339)
 	}
-	return AdminApprovalsState{
+	st := AdminApprovalsState{
 		OK:           true,
 		Pending:      pend,
 		Grants:       grants,
@@ -1560,4 +1709,9 @@ func (g *ApprovalGate) AdminState() AdminApprovalsState {
 		Locked:       g.locked,
 		PausedUntil:  paused,
 	}
+	g.mu.Unlock()
+	g.dispatchNotify(expiredEvents)
+	sort.Slice(st.Pending, func(i, j int) bool { return st.Pending[i].CreatedAt.Before(st.Pending[j].CreatedAt) })
+	sort.Slice(st.Grants, func(i, j int) bool { return st.Grants[i].CreatedAt.Before(st.Grants[j].CreatedAt) })
+	return st
 }

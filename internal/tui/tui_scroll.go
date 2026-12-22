@@ -169,6 +169,9 @@ func (m tuiModel) menuRowRange() (int, int) {
 // jump, new-message indicator click, menu item click, and input
 // focus click.
 func (m *tuiModel) handleMouse(msg tea.MouseMsg) tea.Cmd {
+	if m.editor.open {
+		return nil
+	}
 	if handled, cmd := m.handlePanelMouse(msg); handled {
 		return cmd
 	}

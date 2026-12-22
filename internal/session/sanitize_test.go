@@ -20,6 +20,8 @@ func TestSanitizeDisplayMarkers(t *testing.T) {
 		{"choices shown", "選一個\n[Choices shown with this message: \"甲\", \"乙\".]", "[選項：甲 / 乙]"},
 		{"choices malformed", "[Choices shown with this message: ]", "[選項]"},
 		{"muse markers", "<<<MUSE-RECEIVED #3>>>\nhello\n<<<MUSE-REPLY-BEGIN>>>\nworld\n<<<MUSE-REPLY-END>>>\n<<<MUSE-READY>>>", "hello"},
+		{"approval event line", "[MUSE-APPROVAL-EVENT] id=apr-1 state=approved_once decision=approve_once tool=muse.exec\n後續", "後續"},
+		{"approval event inline", "前 [MUSE-APPROVAL-EVENT] id=apr-1 state=denied", "前 " + InternalMarkerSummary},
 		{"project prefix", "[project: C:\\proj]\n問題", "問題"},
 		{"via hc prefix", "[via hc]\n問題", "問題"},
 		{"hc wrapper", "<hc from=\"t87\">部署驗證回報</hc>", "部署驗證回報"},
@@ -81,7 +83,7 @@ func TestSanitizeStreamingPartialMarkers(t *testing.T) {
 	}
 	for _, partial := range []string{
 		"回覆 [[", "回覆 [[hatch_wid", "回覆 [Choices shown with this mes",
-		"回覆 <<<MUSE-REC", "回覆 <agents-md", "回覆 [proj", "回覆 [via",
+		"回覆 <<<MUSE-REC", "回覆 [MUSE-APPROVAL-EV", "回覆 <agents-md", "回覆 [proj", "回覆 [via",
 		"以下是本機的常",
 	} {
 		got := SanitizeStreamingText(partial)

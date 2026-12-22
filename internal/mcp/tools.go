@@ -28,6 +28,7 @@ func ToolDefs() []any {
 	strArr := map[string]any{"type": "array", "items": str}
 	proj := map[string]any{"type": "string", "description": "Optional registered project name, path, or git worktree path. Defaults to current serve root."}
 	approvalID := map[string]any{"type": "string", "description": "Optional approval_id returned by a prior approval_required response after the user approves locally."}
+	notifySess := map[string]any{"type": "string", "description": "Optional session id (or \"main\") to wake with [MUSE-APPROVAL-EVENT] after local approval decision/expiry."}
 	reasonDesc := map[string]any{"type": "string", "description": "REQUIRED: Why this command is needed (min 3 chars)."}
 	scopeDesc := map[string]any{"type": "string", "description": "REQUIRED: Exact files, processes, or network affected (min 3 chars)."}
 	riskDesc := map[string]any{"type": "string", "description": "REQUIRED: Self-assessed risk and how to undo/recover (min 3 chars)."}
@@ -41,14 +42,14 @@ func ToolDefs() []any {
 	}
 	all := []any{
 		map[string]any{"name": "muse.read", "description": "Read a file or list a directory under the root. Set format=\"json\" to include sha256 and line metadata.",
-			"inputSchema": obj(map[string]any{"path": str, "offset": num, "limit": num, "format": str, "project": proj, "approval_id": approvalID}, "path")},
+			"inputSchema": obj(map[string]any{"path": str, "offset": num, "limit": num, "format": str, "project": proj, "approval_id": approvalID, "notify_session": notifySess}, "path")},
 		map[string]any{"name": "muse.edit", "description": "Replace old_text with new_text atomically. Supports if_match (sha256), replace_all, and require_unique.",
 			"inputSchema": obj(map[string]any{
 				"path": str, "old_text": str, "new_text": str,
 				"if_match": str, "replace_all": boolean, "require_unique": boolean,
-				"project": proj, "approval_id": approvalID}, "path", "old_text", "new_text")},
+				"project": proj, "approval_id": approvalID, "notify_session": notifySess}, "path", "old_text", "new_text")},
 		map[string]any{"name": "muse.write", "description": "Write a file (overwrite atomically or append), creating parent dirs.",
-			"inputSchema": obj(map[string]any{"path": str, "content": str, "mode": str, "project": proj, "approval_id": approvalID}, "path", "content")},
+			"inputSchema": obj(map[string]any{"path": str, "content": str, "mode": str, "project": proj, "approval_id": approvalID, "notify_session": notifySess}, "path", "content")},
 		map[string]any{"name": "muse.exec", "description": "Run a bounded command in the root. Pass either command (with optional shell: cmd|pwsh|sh) or argv array (no shell). REQUIRED on EVERY call: reason, scope, risk, expected. Commands exceeding detach_after_seconds (default 20s; 0 disables) are handed off to the local job harness and notify on completion. Always pass notify_session with your own session id. Set format=\"json\" for structured output.",
 			"inputSchema": obj(map[string]any{
 				"command": str, "argv": strArr, "shell": str, "cwd": str, "stdin": str,
@@ -63,13 +64,13 @@ func ToolDefs() []any {
 				"label": str, "timeout_seconds": num, "idle_timeout_seconds": num,
 				"notify": boolean, "notify_session": str, "project": proj, "approval_id": approvalID}, "reason", "scope", "risk", "expected")},
 		map[string]any{"name": "muse.job_status", "description": "Inspect status and metadata of a background job (scoped to project).",
-			"inputSchema": obj(map[string]any{"job_id": str, "project": proj, "approval_id": approvalID}, "job_id")},
+			"inputSchema": obj(map[string]any{"job_id": str, "project": proj, "approval_id": approvalID, "notify_session": notifySess}, "job_id")},
 		map[string]any{"name": "muse.job_read", "description": "Read a background job's log by byte offset/limit or tail_lines (scoped to project).",
-			"inputSchema": obj(map[string]any{"job_id": str, "offset": num, "limit": num, "tail_lines": num, "project": proj, "approval_id": approvalID}, "job_id")},
+			"inputSchema": obj(map[string]any{"job_id": str, "offset": num, "limit": num, "tail_lines": num, "project": proj, "approval_id": approvalID, "notify_session": notifySess}, "job_id")},
 		map[string]any{"name": "muse.job_kill", "description": "Terminate a background job and its entire process tree (scoped to project).",
-			"inputSchema": obj(map[string]any{"job_id": str, "project": proj, "approval_id": approvalID}, "job_id")},
+			"inputSchema": obj(map[string]any{"job_id": str, "project": proj, "approval_id": approvalID, "notify_session": notifySess}, "job_id")},
 		map[string]any{"name": "muse.job_list", "description": "List running and recent background jobs.",
-			"inputSchema": obj(map[string]any{"status": str, "project": proj, "approval_id": approvalID})},
+			"inputSchema": obj(map[string]any{"status": str, "project": proj, "approval_id": approvalID, "notify_session": notifySess})},
 		map[string]any{"name": "muse.batch", "description": "Run multiple MCP tool calls in a single round trip with atomic pre-flight approval check (sequential by default; set parallel=true for pure read-only ops: muse.read, muse.job_status, muse.job_read, muse.job_list).",
 			"inputSchema": obj(map[string]any{
 				"ops":             map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
@@ -77,10 +78,11 @@ func ToolDefs() []any {
 				"stop_on_error":   boolean,
 				"timeout_seconds": num,
 				"project":         proj,
-				"approval_id":     approvalID}, "ops")},
+				"approval_id":     approvalID,
+				"notify_session":  notifySess}, "ops")},
 		map[string]any{"name": "herdr.hc", "description": "Run Herdr hc with an args array (attach rejected). Read-only allowlist runs directly; control/send requires single-use local approval.",
 			"inputSchema": obj(map[string]any{
-				"args": strArr, "stdin": str, "timeout_seconds": num, "project": proj, "approval_id": approvalID}, "args")},
+				"args": strArr, "stdin": str, "timeout_seconds": num, "project": proj, "approval_id": approvalID, "notify_session": notifySess}, "args")},
 	}
 	out := make([]any, 0, len(all))
 	for _, item := range all {

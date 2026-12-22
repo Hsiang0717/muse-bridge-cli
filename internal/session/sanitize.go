@@ -87,6 +87,8 @@ const (
 var (
 	// Terminal protocol markers; framing for hc, never TUI content.
 	museMarkerRe = regexp.MustCompile(`<<<MUSE-(?:READY|RECEIVED(?:\s+#\d+)?|REPLY-(?:BEGIN|END))>>>`)
+	// Internal daemon-to-agent approval decision/expiry wakeup event.
+	approvalEventRe = regexp.MustCompile(`(?m)\[MUSE-APPROVAL-EVENT\][^\r\n]*`)
 	// <hc from="t87">...</hc> source wrappers from other agents.
 	hcWrapperOpenRe  = regexp.MustCompile(`<hc(?:\s[^>]*)?>`)
 	hcFromAttrRe     = regexp.MustCompile(`<hc\b[^>]*\bfrom="([^"]+)"[^>]*>`)
@@ -201,6 +203,7 @@ prefixesDone:
 	rest = museMarkerRe.ReplaceAllStringFunc(rest, func(m string) string {
 		return InternalMarkerSummary
 	})
+	rest = approvalEventRe.ReplaceAllString(rest, InternalMarkerSummary)
 	rest = dropMarkerOnlyLines(rest)
 	// Collapse blank runs left by removals; preserve the rest.
 	for strings.Contains(rest, "\n\n\n") {
@@ -232,6 +235,7 @@ func dropMarkerOnlyLines(text string) string {
 // for one frame is the same bug as showing the whole token.
 var markerPrefixes = append(protocol.UpstreamMarkerPrefixes(),
 	"<<<MUSE-",
+	"[MUSE-APPROVAL-EVENT]",
 	"<agents-md ",
 	"[project:",
 	"[via hc]",
@@ -290,7 +294,7 @@ func ContainsInternalMarker(text string) bool {
 		return true
 	}
 	for _, s := range []string{
-		"<<<MUSE-", "<agents-md ", "</agents-md>",
+		"<<<MUSE-", "[MUSE-APPROVAL-EVENT]", "<agents-md ", "</agents-md>",
 		"[via hc]", "[hc-target]",
 	} {
 		if strings.Contains(text, s) {

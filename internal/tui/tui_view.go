@@ -375,7 +375,9 @@ func (m tuiModel) View() tea.View {
 		rawBody,
 		max(chatPaneW-scrollbarCols, 10), m.view.Height(),
 		m.view.TotalLineCount(), m.view.YOffset())
-	if m.panel.Open {
+	if m.editor.open {
+		body = m.approvalEditorView()
+	} else if m.panel.Open {
 		body = m.panelView()
 	} else if m.showShortcuts {
 		body = m.renderShortcutsBody()
@@ -435,7 +437,7 @@ func (m tuiModel) View() tea.View {
 	v := tea.NewView(fitFrame(parts, m.width, m.height))
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
-	if m.composer.Focused() && !m.panel.Open && !m.showShortcuts && !m.approvalActive() && !m.localApprovalActive() {
+	if m.composer.Focused() && !m.editor.open && !m.panel.Open && !m.showShortcuts && !m.approvalActive() && !m.localApprovalActive() {
 		firstInputRow := m.height - 1 - len(cr.Rows)
 		offsetX := lipgloss.Width(m.promptGlyph())
 		if m.composerFramed() {

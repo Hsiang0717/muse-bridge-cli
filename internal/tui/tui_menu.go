@@ -2,9 +2,9 @@ package tui
 
 // Unified keyboard navigation for every TUI menu and submenu:
 // the / command menu, @ file menu, Ctrl+P palette (same menu),
-// second-level argument submenus (/project, /session, /theme,
-// /skills, /skill, /agents, /bell, /attach), Ctrl+R history
-// search, the ? shortcut overlay, and the approval picker.
+// second-level argument submenus (/project, /session, /theme, /lang,
+// /approvals, /diff, /jobs, /skills, /skill, /agents, /bell, /attach),
+// Ctrl+R history search, the ? shortcut overlay, and the approval picker.
 //
 // One convention everywhere, so muscle memory transfers:
 //   ↑/↓ (and Ctrl+P/Ctrl+N in menus)  move, wrapping at the ends
@@ -59,11 +59,19 @@ func menuNav(idx, n int, key string, page int) (int, bool) {
 
 // menuContext carries the live data second-level submenus list.
 type menuContext struct {
-	projects    []config.Project
-	currentProj string
-	sessions    []session.Session
-	currentSess string
-	bellOn      bool
+	projects          []config.Project
+	currentProj       string
+	sessions          []session.Session
+	currentSess       string
+	bellOn            bool
+	diffExpanded      bool
+	jobs              []tuiJob
+	localProfile      string
+	localPolicyStatus string
+	localLocked       bool
+	localPausedUntil  string
+	localPendingCount int
+	localGrantsCount  int
 }
 
 // submenuCommands are slash commands with a second-level menu:
@@ -71,6 +79,7 @@ type menuContext struct {
 // leaving the user to type the argument from memory.
 var submenuCommands = map[string]bool{
 	"project": true, "session": true, "theme": true, "lang": true,
+	"approvals": true, "diff": true, "jobs": true,
 	"skills": true, "skill": true, "agents": true,
 	"bell": true, "attach": true,
 }
@@ -103,7 +112,7 @@ func detectArgMenu(input string, cursor int, files []projectFile, skills []sessi
 	// once a second token starts (skill args, etc.). Project
 	// paths, session titles, and attach paths may contain spaces.
 	switch cmd {
-	case "theme", "lang", "agents", "bell", "skills", "skill":
+	case "theme", "lang", "agents", "bell", "skills", "skill", "diff", "jobs":
 		if strings.Contains(query, " ") {
 			return completionState{}
 		}
@@ -214,6 +223,63 @@ func detectArgMenu(input string, cursor int, files []projectFile, skills []sessi
 			completionItem{Label: i18n.T("查看"), Desc: i18n.T("顯示 AGENTS.md 常駐指令狀態"), Insert: "/agents view", Action: "/agents view"},
 			completionItem{Label: "reload", Desc: i18n.T("下一則訊息重新注入常駐指令"), Insert: "/agents reload", Action: "/agents reload"},
 		)
+	case "approvals":
+		statusDesc := i18n.T("顯示本機授權狀態與待確認清單")
+		if ctx.localProfile != "" {
+			statusDesc = i18n.Tf("狀態（%s · 待確認 %d · 臨時許可 %d）", ctx.localProfile, ctx.localPendingCount, ctx.localGrantsCount)
+		}
+		if ctx.localPausedUntil != "" {
+			statusDesc += " " + i18n.T("[授權暫停中]")
+		} else if ctx.localLocked || ctx.localPolicyStatus == "corrupt" || ctx.localPolicyStatus == "hash_mismatch" {
+			statusDesc += " " + i18n.T("[授權已鎖定]")
+		}
+		lockDesc := i18n.T("緊急鎖定（全部改為先問）")
+		if ctx.localLocked {
+			lockDesc += i18n.T("（目前）")
+		}
+		revokeDesc := i18n.T("撤銷全部臨時許可")
+		if ctx.localGrantsCount > 0 {
+			revokeDesc = i18n.Tf("撤銷全部臨時許可（目前 %d 筆）", ctx.localGrantsCount)
+		}
+		items = append(items,
+			completionItem{Label: "status", Desc: statusDesc, Insert: "/approvals status", Action: "/approvals status"},
+			completionItem{Label: "edit", Desc: i18n.T("開啟互動式政策編輯器（分類／目錄／工具）"), Insert: "/approvals edit", Action: "/approvals edit"},
+			completionItem{Label: "lock", Desc: lockDesc, Insert: "/approvals lock", Action: "/approvals lock"},
+			completionItem{Label: "unlock", Desc: i18n.T("解除鎖定並恢復正常授權檢查"), Insert: "/approvals unlock", Action: "/approvals unlock"},
+			completionItem{Label: "pause 15", Desc: i18n.T("暫停部分確認 15 分鐘（自動恢復）"), Insert: "/approvals pause 15", Action: "/approvals pause 15"},
+			completionItem{Label: "pause 30", Desc: i18n.T("暫停部分確認 30 分鐘（自動恢復）"), Insert: "/approvals pause 30", Action: "/approvals pause 30"},
+			completionItem{Label: "pause 60", Desc: i18n.T("暫停部分確認 60 分鐘（自動恢復）"), Insert: "/approvals pause 60", Action: "/approvals pause 60"},
+			completionItem{Label: "revoke", Desc: revokeDesc, Insert: "/approvals revoke", Action: "/approvals revoke"},
+		)
+	case "diff":
+		expDesc := i18n.T("展開近期檔案修改 diff")
+		colDesc := i18n.T("摺疊近期檔案修改 diff")
+		if ctx.diffExpanded {
+			expDesc += i18n.T("（目前）")
+			preselect = 0
+		} else {
+			colDesc += i18n.T("（目前）")
+			preselect = 1
+		}
+		items = append(items,
+			completionItem{Label: "expand", Desc: expDesc, Insert: "/diff expand", Action: "/diff expand"},
+			completionItem{Label: "collapse", Desc: colDesc, Insert: "/diff collapse", Action: "/diff collapse"},
+		)
+	case "jobs":
+		for _, j := range ctx.jobs {
+			if j.ID == "" {
+				continue
+			}
+			desc := "[" + j.Status + "]"
+			if j.Label != "" {
+				desc += " " + j.Label
+			}
+			items = append(items, completionItem{
+				Label: j.ID, Desc: desc,
+				Insert: "/jobs " + j.ID,
+				Action: "/jobs " + j.ID,
+			})
+		}
 	case "skills", "skill":
 		for _, sk := range skills {
 			items = append(items, completionItem{

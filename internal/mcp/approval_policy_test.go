@@ -1,7 +1,13 @@
 package mcp
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -65,5 +71,143 @@ func TestDiffPoliciesDetectsRiskDelta(t *testing.T) {
 	diffs := DiffPolicies(a, b)
 	if len(diffs) == 0 || diffs[0].RiskDelta != "higher" {
 		t.Fatalf("expected higher risk delta diff, got %+v", diffs)
+	}
+}
+
+func TestDiffPoliciesCoversAllEditableFields(t *testing.T) {
+	dir := t.TempDir()
+	a := DefaultApprovalPolicy([]cfg.Project{{Name: "p", Path: dir}}, dir)
+	b := a
+	b.Tools = map[string]ToolOverride{}
+	for k, v := range a.Tools {
+		b.Tools[k] = v
+	}
+	b.UnlistedDirectoryDefaults.Read = ModeAllow
+	b.Categories.JobRead = ModeDeny
+	b.Categories.Herdr.ReadOnly = ModeAsk
+	b.Categories.Herdr.Default = ModeAllow
+	b.Tools["muse.read"] = ToolOverride{
+		AllowGrant:      boolPtr(true),
+		AllowPersistent: boolPtr(true),
+	}
+	diffs := DiffPolicies(a, b)
+	got := map[string]string{}
+	for _, d := range diffs {
+		got[d.Field] = d.RiskDelta
+	}
+	want := map[string]string{
+		"unlisted_directory_defaults.read": "higher",
+		"categories.job_read":              "lower",
+		"categories.herdr.read_only":       "lower",
+		"categories.herdr.default":         "higher",
+		"tools.muse.read.allow_grant":      "higher",
+		"tools.muse.read.allow_persistent": "higher",
+	}
+	for field, wantDelta := range want {
+		if delta, ok := got[field]; !ok {
+			t.Errorf("DiffPolicies missing field %q (got %+v)", field, got)
+		} else if delta != wantDelta {
+			t.Errorf("DiffPolicies[%s] delta = %q, want %q", field, delta, wantDelta)
+		}
+	}
+}
+
+func TestHashMismatchDoesNotLoadTamperedPolicyAndLocksRead(t *testing.T) {
+	dir := t.TempDir()
+	withTempConfig(t, dir)
+	withServeRoot(t, dir)
+	museHome := cfg.EnsureMuseHomeDir()
+
+	def := DefaultApprovalPolicy([]cfg.Project{{Name: "p", Path: dir}}, dir)
+	defBytes, _ := json.MarshalIndent(def, "", "  ")
+	if err := SavePolicyAndBaseline(museHome, defBytes); err != nil {
+		t.Fatal(err)
+	}
+	// Tamper policy on disk to relax destructive exec and keep stale baseline hash.
+	tampered := def
+	tampered.Categories.Exec.Destructive = ModeAllow
+	tampered.Profile = ProfileSmooth
+	tamperedBytes, _ := json.MarshalIndent(tampered, "", "  ")
+	if err := cfg.WriteFileAtomic(PolicyFilePath(museHome), tamperedBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded := LoadPolicyWithIntegrity(museHome, []cfg.Project{{Name: "p", Path: dir}}, dir)
+	if loaded.Status != "hash_mismatch" {
+		t.Fatalf("status = %q, want hash_mismatch", loaded.Status)
+	}
+	if loaded.Policy.Categories.Exec.Destructive == ModeAllow {
+		t.Fatal("tampered policy must NOT be loaded into active Policy on hash_mismatch")
+	}
+	if loaded.PendingPolicy == nil || loaded.PendingPolicy.Categories.Exec.Destructive != ModeAllow {
+		t.Fatal("expected tampered candidate policy in PendingPolicy")
+	}
+	if len(loaded.Diff) == 0 {
+		t.Fatal("expected non-empty Diff on hash_mismatch")
+	}
+
+	// Engine must lock down muse.read as well when status == hash_mismatch.
+	_ = os.WriteFile(filepath.Join(dir, "hello.txt"), []byte("hi"), 0o600)
+	DefaultApprovalGate.InitFromDisk()
+	err := DefaultApprovalGate.EvaluateAndGate("muse.read", dir, map[string]any{"path": "hello.txt"})
+	if err == nil || !strings.Contains(err.Error(), `"code":"approval_required"`) || !strings.Contains(err.Error(), `"rule_id":"gate.locked"`) {
+		t.Fatalf("expected muse.read to be forced to ask (gate.locked) on hash_mismatch, got %v", err)
+	}
+}
+
+func TestApplyPolicyCASAndAdminEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	withTempConfig(t, dir)
+	withServeRoot(t, dir)
+	withAdminToken(t, "admin-cas-token-12345678")
+
+	def := DefaultApprovalPolicy([]cfg.Project{{Name: "p", Path: dir}}, dir)
+	raw, _ := json.MarshalIndent(def, "", "  ")
+	val, hash1, err := DefaultApprovalGate.ApplyPolicyBytesCAS(raw, "")
+	if err != nil || val.HasErrors() || hash1 == "" {
+		t.Fatalf("initial ApplyPolicyBytesCAS failed: err=%v issues=%+v hash=%q", err, val.Issues, hash1)
+	}
+
+	// Stale base_sha256 must return ErrPolicyConflict.
+	updated := def
+	updated.Categories.Exec.HighRisk = ModeAllow // emits warning
+	rawUpd, _ := json.MarshalIndent(updated, "", "  ")
+	if _, _, err := DefaultApprovalGate.ApplyPolicyBytesCAS(rawUpd, "deadbeef"); !errors.Is(err, ErrPolicyConflict) {
+		t.Fatalf("expected ErrPolicyConflict for stale hash, got %v", err)
+	}
+
+	// Matching base_sha256 via HTTP PUT returns 200 with new hash and warning.
+	env, _ := json.Marshal(PutPolicyRequest{BaseSHA256: hash1, Policy: rawUpd})
+	req := httptest.NewRequest(http.MethodPut, "http://127.0.0.1:8766/admin/approvals/policy", bytes.NewReader(env))
+	req.Header.Set("Authorization", "Bearer admin-cas-token-12345678")
+	w := httptest.NewRecorder()
+	HandleAdminApprovalsPolicy(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT status = %d, want 200 (%s)", w.Code, w.Body.String())
+	}
+	var resp AdminPolicyResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.OK || resp.SHA256 == "" || resp.SHA256 == hash1 {
+		t.Fatalf("unexpected PUT response: %+v", resp)
+	}
+	hasWarn := false
+	for _, it := range resp.Issues {
+		if it.Severity == "warning" && it.Code == "relaxed_high_risk" {
+			hasWarn = true
+		}
+	}
+	if !hasWarn {
+		t.Fatalf("expected relaxed_high_risk warning in PUT response: %+v", resp.Issues)
+	}
+
+	// Replaying with old hash1 returns 409 Conflict.
+	req2 := httptest.NewRequest(http.MethodPut, "http://127.0.0.1:8766/admin/approvals/policy", bytes.NewReader(env))
+	req2.Header.Set("Authorization", "Bearer admin-cas-token-12345678")
+	w2 := httptest.NewRecorder()
+	HandleAdminApprovalsPolicy(w2, req2)
+	if w2.Code != http.StatusConflict {
+		t.Fatalf("stale PUT status = %d, want 409 (%s)", w2.Code, w2.Body.String())
 	}
 }

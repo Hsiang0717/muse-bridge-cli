@@ -60,6 +60,7 @@ type tuiLocalApprovalState struct {
 	localPickerConfirm  bool // secondary confirmation for persistent allow
 	localPickerOpenedAt time.Time
 	localDeciding       bool
+	editor              approvalEditorState
 }
 
 func (s tuiLocalApprovalState) localApprovalActive() bool {
@@ -449,6 +450,7 @@ func (m *tuiModel) localApprovalBox() string {
 
 func (m *tuiModel) openLocalApprovalModal() {
 	m.panel = panelState{}
+	m.editor.open = false
 	m.comp = completionState{}
 	m.showShortcuts = false
 	m.localPickerOpen = true
@@ -478,7 +480,7 @@ func (m *tuiModel) openApprovalsStatusPanel() tea.Cmd {
 			lines = append(lines, fmt.Sprintf("  • [%s] %s: %s", p.Risk, p.Tool, target))
 		}
 	}
-	lines = append(lines, "", i18n.T("用法: /approvals [status|lock|unlock|pause 30|revoke] · CLI: muse approvals status|lint|diff|unlock|allow-dir"))
+	lines = append(lines, "", i18n.T("用法: /approvals [status|edit|lock|unlock|pause 30|revoke] · CLI: muse approvals status|lint|diff|unlock|allow-dir"))
 	m.openPanel(i18n.T("/approvals 本機授權閘門"), lines, nil, 0)
 	return fetchLocalApprovalsCmd()
 }
@@ -491,6 +493,8 @@ func (m *tuiModel) slashApprovals(parts []string) tea.Cmd {
 	switch sub {
 	case "status":
 		return m.openApprovalsStatusPanel()
+	case "edit", "config", "settings":
+		return m.openApprovalsEditor()
 	case "lock":
 		locked := true
 		return func() tea.Msg {
@@ -530,7 +534,7 @@ func (m *tuiModel) slashApprovals(parts []string) tea.Cmd {
 		}
 		return m.openApprovalsStatusPanel()
 	default:
-		m.setNotice(i18n.T("用法: /approvals [status|lock|unlock|pause 30|revoke]"))
+		m.setNotice(i18n.T("用法: /approvals [status|edit|lock|unlock|pause 30|revoke]"))
 		return nil
 	}
 }

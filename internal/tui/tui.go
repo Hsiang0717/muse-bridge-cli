@@ -336,7 +336,7 @@ func (m *tuiModel) updatePlaceholder() {
 // refreshCompletion recomputes the menu from the current input.
 // Returns a command when the project file list needs loading.
 func (m *tuiModel) refreshCompletion() tea.Cmd {
-	if m.shellMode || m.showShortcuts || m.panel.Open || m.approvalActive() {
+	if m.shellMode || m.showShortcuts || m.panel.Open || m.editor.open || m.approvalActive() {
 		m.comp = completionState{}
 		m.layout()
 		return nil
@@ -354,7 +354,15 @@ func (m *tuiModel) refreshCompletion() tea.Cmd {
 	st := detectCompletionCtx(value, cursorRune, m.files, m.skills, menuContext{
 		projects: projects, currentProj: currentProj,
 		sessions: m.knownSessions, currentSess: m.sess.ID,
-		bellOn: m.bellOnReply,
+		bellOn:            m.bellOnReply,
+		diffExpanded:      m.diffExpanded,
+		jobs:              m.jobs,
+		localProfile:      m.localProfile,
+		localPolicyStatus: m.localPolicyStatus,
+		localLocked:       m.localLocked,
+		localPausedUntil:  m.localPausedUntil,
+		localPendingCount: len(m.localPending),
+		localGrantsCount:  len(m.localGrants),
 	})
 	// Slash completion only applies on a single-line buffer starting at line 0.
 	if st.Open && st.Kind == compSlash && (lineIdx > 0 || m.composer.HasNewline()) {
@@ -852,6 +860,12 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case localApprovalDecidedMsg:
 		m.handleLocalApprovalDecidedMsg(msg)
 		return m, fetchLocalApprovalsCmd()
+	case localPolicyLoadedMsg:
+		m.handleLocalPolicyLoadedMsg(msg)
+		return m, nil
+	case localPolicySavedMsg:
+		m.handleLocalPolicySavedMsg(msg)
+		return m, fetchLocalApprovalsCmd()
 	case localApprovalModeMsg:
 		if msg.err != nil {
 			m.setNotice(i18n.T("授權模式更新失敗: ") + msg.err.Error())
@@ -931,7 +945,7 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.enterPending = false
 		return m, m.handleSubmitEnter()
 	case tea.PasteMsg:
-		if m.approvalActive() || m.panel.Open || m.showShortcuts || m.histSearch {
+		if m.approvalActive() || m.editor.open || m.panel.Open || m.showShortcuts || m.histSearch {
 			return m, nil
 		}
 		_, cmd := m.handlePaste(msg)

@@ -590,9 +590,15 @@ func DiffPolicies(oldP, newP ApprovalPolicy) []PolicyDiffItem {
 	add("defaults.explain_level", oldP.Defaults.ExplainLevel, newP.Defaults.ExplainLevel, "neutral")
 	add("defaults.pause_auto_resume", oldP.Defaults.PauseAutoResume, newP.Defaults.PauseAutoResume, "neutral")
 	add("auto_exec_config_write_mode", oldP.AutoExecConfigWriteMode, newP.AutoExecConfigWriteMode, modeRiskDelta(oldP.AutoExecConfigWriteMode, newP.AutoExecConfigWriteMode))
+	add("unlisted_directory_defaults.read", oldP.UnlistedDirectoryDefaults.Read, newP.UnlistedDirectoryDefaults.Read, modeRiskDelta(oldP.UnlistedDirectoryDefaults.Read, newP.UnlistedDirectoryDefaults.Read))
+	add("unlisted_directory_defaults.write", oldP.UnlistedDirectoryDefaults.Write, newP.UnlistedDirectoryDefaults.Write, modeRiskDelta(oldP.UnlistedDirectoryDefaults.Write, newP.UnlistedDirectoryDefaults.Write))
+	add("unlisted_directory_defaults.exec_cwd", oldP.UnlistedDirectoryDefaults.ExecCwd, newP.UnlistedDirectoryDefaults.ExecCwd, modeRiskDelta(oldP.UnlistedDirectoryDefaults.ExecCwd, newP.UnlistedDirectoryDefaults.ExecCwd))
 	add("categories.read", oldP.Categories.Read, newP.Categories.Read, modeRiskDelta(oldP.Categories.Read, newP.Categories.Read))
+	add("categories.job_read", oldP.Categories.JobRead, newP.Categories.JobRead, modeRiskDelta(oldP.Categories.JobRead, newP.Categories.JobRead))
 	add("categories.write", oldP.Categories.Write, newP.Categories.Write, modeRiskDelta(oldP.Categories.Write, newP.Categories.Write))
 	add("categories.job", oldP.Categories.Job, newP.Categories.Job, modeRiskDelta(oldP.Categories.Job, newP.Categories.Job))
+	add("categories.herdr.read_only", oldP.Categories.Herdr.ReadOnly, newP.Categories.Herdr.ReadOnly, modeRiskDelta(oldP.Categories.Herdr.ReadOnly, newP.Categories.Herdr.ReadOnly))
+	add("categories.herdr.default", oldP.Categories.Herdr.Default, newP.Categories.Herdr.Default, modeRiskDelta(oldP.Categories.Herdr.Default, newP.Categories.Herdr.Default))
 	add("categories.exec.safe", oldP.Categories.Exec.Safe, newP.Categories.Exec.Safe, modeRiskDelta(oldP.Categories.Exec.Safe, newP.Categories.Exec.Safe))
 	add("categories.exec.normal", oldP.Categories.Exec.Normal, newP.Categories.Exec.Normal, modeRiskDelta(oldP.Categories.Exec.Normal, newP.Categories.Exec.Normal))
 	add("categories.exec.routine_change", oldP.Categories.Exec.RoutineChange, newP.Categories.Exec.RoutineChange, modeRiskDelta(oldP.Categories.Exec.RoutineChange, newP.Categories.Exec.RoutineChange))
@@ -632,17 +638,63 @@ func DiffPolicies(oldP, newP ApprovalPolicy) []PolicyDiffItem {
 			})
 		}
 	}
+	boolPtrStr := func(p *bool) string {
+		if p == nil {
+			return "(default)"
+		}
+		if *p {
+			return "true"
+		}
+		return "false"
+	}
+	boolRiskDelta := func(oldB, newB *bool) string {
+		if oldB == nil && newB == nil {
+			return "neutral"
+		}
+		ov := oldB != nil && *oldB
+		nv := newB != nil && *newB
+		switch {
+		case !ov && nv:
+			return "higher"
+		case ov && !nv:
+			return "lower"
+		default:
+			return "neutral"
+		}
+	}
+	exposureRiskDelta := func(before, after string) string {
+		if before == after {
+			return "neutral"
+		}
+		if before == ExposureHidden && after == ExposureExposed {
+			return "higher"
+		}
+		if before == ExposureExposed && after == ExposureHidden {
+			return "lower"
+		}
+		return "neutral"
+	}
 	for _, name := range AllMCPTools {
 		ot, okO := oldP.Tools[name]
 		nt, okN := newP.Tools[name]
 		if !okO && !okN {
 			continue
 		}
-		add("tools."+name+".mode", ot.Mode, nt.Mode, "neutral")
-		add("tools."+name+".exposure", ot.Exposure, nt.Exposure, "neutral")
+		modeDelta := "neutral"
+		if ot.Mode != "" && nt.Mode != "" {
+			modeDelta = modeRiskDelta(ot.Mode, nt.Mode)
+		} else if ot.Mode != nt.Mode && (nt.Mode == ModeAllow || ot.Mode == ModeDeny) {
+			modeDelta = "higher"
+		} else if ot.Mode != nt.Mode && (nt.Mode == ModeDeny || ot.Mode == ModeAllow) {
+			modeDelta = "lower"
+		}
+		add("tools."+name+".mode", ot.Mode, nt.Mode, modeDelta)
+		add("tools."+name+".exposure", ot.Exposure, nt.Exposure, exposureRiskDelta(ot.Exposure, nt.Exposure))
 		add("tools."+name+".pending_ttl", ot.PendingTTL, nt.PendingTTL, "neutral")
 		add("tools."+name+".exec_ttl", ot.ExecTTL, nt.ExecTTL, "neutral")
 		add("tools."+name+".max_grant_ttl", ot.MaxGrantTTL, nt.MaxGrantTTL, "neutral")
+		add("tools."+name+".allow_grant", boolPtrStr(ot.AllowGrant), boolPtrStr(nt.AllowGrant), boolRiskDelta(ot.AllowGrant, nt.AllowGrant))
+		add("tools."+name+".allow_persistent", boolPtrStr(ot.AllowPersistent), boolPtrStr(nt.AllowPersistent), boolRiskDelta(ot.AllowPersistent, nt.AllowPersistent))
 	}
 	if len(oldP.CommandRules) != len(newP.CommandRules) {
 		add("command_rules.count", fmt.Sprint(len(oldP.CommandRules)), fmt.Sprint(len(newP.CommandRules)), "neutral")
@@ -752,13 +804,15 @@ func LoadPolicyWithIntegrity(dir string, projects []cfg.Project, current string)
 		}
 	}
 	if curHash != baseHash {
+		def := DefaultApprovalPolicy(projects, current)
 		return PolicyLoadResult{
-			Policy:        *val.Policy,
+			Policy:        def,
 			PendingPolicy: val.Policy,
 			Status:        "hash_mismatch",
 			SHA256:        curHash,
 			BaselineHash:  baseHash,
 			Issues:        val.Issues,
+			Diff:          DiffPolicies(def, *val.Policy),
 		}
 	}
 	return PolicyLoadResult{

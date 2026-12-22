@@ -181,3 +181,110 @@ func TestApprovalGateJobIsolationHerdrHiddenAndPolicyDeny(t *testing.T) {
 		t.Fatalf("expected sanitized approval_denied for policy write, got %v", err)
 	}
 }
+
+func TestApprovalGatePostDecisionAndExpiryNotify(t *testing.T) {
+	dir := t.TempDir()
+	withTempConfig(t, dir)
+	withServeRoot(t, dir)
+
+	type captured struct {
+		project string
+		session string
+		text    string
+	}
+	ch := make(chan captured, 8)
+	DefaultApprovalGate.SetNotifyForTest(func(projectRoot, sessionTarget, text string) error {
+		ch <- captured{project: projectRoot, session: sessionTarget, text: text}
+		return nil
+	})
+	t.Cleanup(func() { DefaultApprovalGate.SetNotifyForTest(nil) })
+
+	waitEvent := func(wantSub string) captured {
+		t.Helper()
+		select {
+		case ev := <-ch:
+			if !strings.Contains(ev.text, wantSub) {
+				t.Fatalf("notify text %q missing %q", ev.text, wantSub)
+			}
+			return ev
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for notify event containing %q", wantSub)
+			return captured{}
+		}
+	}
+
+	// Non-exec tool schema exposes optional notify_session.
+	foundReadNotify := false
+	for _, td := range ToolDefs() {
+		m, _ := td.(map[string]any)
+		if m["name"] == "muse.read" {
+			schema, _ := m["inputSchema"].(map[string]any)
+			props, _ := schema["properties"].(map[string]any)
+			if _, ok := props["notify_session"]; ok {
+				foundReadNotify = true
+			}
+		}
+	}
+	if !foundReadNotify {
+		t.Fatal("muse.read ToolDef missing optional notify_session")
+	}
+
+	// 1. Approve emits [MUSE-APPROVAL-EVENT] with target session and NO nonce.
+	args1 := testExecDecl(map[string]any{"command": "rm -rf approve.tmp", "notify_session": "sess-target-1"})
+	_, err := CallTool("muse.exec", args1)
+	var e1 ApprovalError
+	if err == nil || json.Unmarshal([]byte(err.Error()), &e1) != nil {
+		t.Fatalf("expected approval_required, got %v", err)
+	}
+	p1 := DefaultApprovalGate.ListPending()[0]
+	res1 := DefaultApprovalGate.Decide(DecideRequest{ID: e1.ApprovalID, Nonce: p1.Nonce, Decision: DecisionApproveOnce})
+	if !res1.OK {
+		t.Fatalf("decide approve failed: %+v", res1)
+	}
+	ev1 := waitEvent("state=approved_once")
+	if ev1.session != "sess-target-1" {
+		t.Fatalf("notify session = %q, want sess-target-1", ev1.session)
+	}
+	if !strings.Contains(ev1.text, "[MUSE-APPROVAL-EVENT]") || !strings.Contains(ev1.text, "approval_id="+e1.ApprovalID) {
+		t.Fatalf("unexpected approve notify text: %q", ev1.text)
+	}
+	if strings.Contains(ev1.text, p1.Nonce) || strings.Contains(strings.ToLower(ev1.text), "nonce") {
+		t.Fatalf("nonce leaked in approval event: %q", ev1.text)
+	}
+
+	// 2. Deny emits [MUSE-APPROVAL-EVENT] with state=denied and NO nonce.
+	args2 := testExecDecl(map[string]any{"command": "rm -rf deny.tmp", "notify_session": "sess-target-2"})
+	_, err = CallTool("muse.exec", args2)
+	var e2 ApprovalError
+	if err == nil || json.Unmarshal([]byte(err.Error()), &e2) != nil {
+		t.Fatalf("expected approval_required, got %v", err)
+	}
+	p2 := DefaultApprovalGate.ListPending()[0]
+	res2 := DefaultApprovalGate.Decide(DecideRequest{ID: e2.ApprovalID, Nonce: p2.Nonce, Decision: DecisionDenyOnce})
+	if !res2.OK {
+		t.Fatalf("decide deny failed: %+v", res2)
+	}
+	ev2 := waitEvent("state=denied")
+	if ev2.session != "sess-target-2" || strings.Contains(ev2.text, p2.Nonce) || strings.Contains(strings.ToLower(ev2.text), "nonce") {
+		t.Fatalf("unexpected deny notify event: %+v", ev2)
+	}
+
+	// 3. Expired pending approval emits [MUSE-APPROVAL-EVENT] with state=expired and NO nonce.
+	args3 := testExecDecl(map[string]any{"command": "rm -rf expire.tmp", "notify_session": "sess-target-3"})
+	_, err = CallTool("muse.exec", args3)
+	var e3 ApprovalError
+	if err == nil || json.Unmarshal([]byte(err.Error()), &e3) != nil {
+		t.Fatalf("expected approval_required, got %v", err)
+	}
+	var nonce3 string
+	DefaultApprovalGate.mu.Lock()
+	p3 := DefaultApprovalGate.pending[e3.ApprovalID]
+	nonce3 = p3.Nonce
+	p3.ExpiresAt = time.Now().Add(-time.Second)
+	DefaultApprovalGate.mu.Unlock()
+	_ = DefaultApprovalGate.ListPending()
+	ev3 := waitEvent("state=expired")
+	if ev3.session != "sess-target-3" || strings.Contains(ev3.text, nonce3) || strings.Contains(strings.ToLower(ev3.text), "nonce") {
+		t.Fatalf("unexpected expired notify event: %+v", ev3)
+	}
+}

@@ -5,6 +5,7 @@ package mcp
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,24 @@ import (
 	"strings"
 	"time"
 )
+
+// AdminPolicyResponse is returned by GET/PUT /admin/approvals/policy.
+type AdminPolicyResponse struct {
+	OK           bool             `json:"ok"`
+	Status       string           `json:"status,omitempty"`
+	SHA256       string           `json:"sha256,omitempty"`
+	BaselineHash string           `json:"baseline_hash,omitempty"`
+	Policy       ApprovalPolicy   `json:"policy,omitempty"`
+	Diff         []PolicyDiffItem `json:"diff,omitempty"`
+	Issues       []PolicyIssue    `json:"issues,omitempty"`
+	Error        string           `json:"error,omitempty"`
+}
+
+// PutPolicyRequest is the envelope payload for CAS-protected PUT /admin/approvals/policy.
+type PutPolicyRequest struct {
+	BaseSHA256 string          `json:"base_sha256,omitempty"`
+	Policy     json.RawMessage `json:"policy"`
+}
 
 func matchRegexSafe(pattern, text string) (bool, error) {
 	re, err := regexp.Compile(pattern)
@@ -93,33 +112,48 @@ func HandleAdminApprovalsPolicy(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch r.Method {
 	case http.MethodGet:
-		DefaultApprovalGate.mu.Lock()
-		DefaultApprovalGate.ensureInitLocked()
-		p := DefaultApprovalGate.policy
-		st := DefaultApprovalGate.policyStatus
-		diff := DefaultApprovalGate.policyDiff
-		issues := DefaultApprovalGate.policyIssues
-		DefaultApprovalGate.mu.Unlock()
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":     true,
-			"status": st,
-			"policy": p,
-			"diff":   diff,
-			"issues": issues,
-		})
+		_ = json.NewEncoder(w).Encode(DefaultApprovalGate.PolicySnapshot())
 	case http.MethodPut:
 		raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		if err != nil {
 			http.Error(w, "read failed", http.StatusBadRequest)
 			return
 		}
-		val, err := DefaultApprovalGate.ApplyPolicyBytes(raw)
-		if err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "issues": val.Issues})
+		baseSHA := strings.TrimSpace(strings.Trim(r.Header.Get("If-Match"), `"`))
+		policyRaw := raw
+		var env PutPolicyRequest
+		if json.Unmarshal(raw, &env) == nil && len(bytes.TrimSpace(env.Policy)) > 0 {
+			policyRaw = env.Policy
+			if env.BaseSHA256 != "" {
+				baseSHA = env.BaseSHA256
+			}
+		}
+		val, newHash, err := DefaultApprovalGate.ApplyPolicyBytesCAS(policyRaw, baseSHA)
+		if errors.Is(err, ErrPolicyConflict) {
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(AdminPolicyResponse{
+				OK:     false,
+				SHA256: newHash,
+				Error:  "policy_conflict",
+			})
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "issues": val.Issues})
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(AdminPolicyResponse{
+				OK:     false,
+				Issues: val.Issues,
+				Error:  err.Error(),
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(AdminPolicyResponse{
+			OK:           true,
+			Status:       "ok",
+			SHA256:       newHash,
+			BaselineHash: newHash,
+			Issues:       val.Issues,
+		})
 	default:
 		http.Error(w, "GET or PUT only", http.StatusMethodNotAllowed)
 	}
@@ -248,4 +282,25 @@ func RevokeAdminApprovalGrants(id string) error {
 
 func AckAdminPolicyReload() error {
 	return adminDoJSON(http.MethodPost, "/admin/approvals/policy/ack-reload", nil, nil, 2*time.Second)
+}
+
+func FetchAdminApprovalsPolicy() (AdminPolicyResponse, error) {
+	var resp AdminPolicyResponse
+	err := adminDoJSON(http.MethodGet, "/admin/approvals/policy", nil, &resp, 2*time.Second)
+	return resp, err
+}
+
+func PutAdminApprovalsPolicy(policy ApprovalPolicy, baseSHA256 string) (AdminPolicyResponse, error) {
+	rawPolicy, err := json.MarshalIndent(policy, "", "  ")
+	if err != nil {
+		return AdminPolicyResponse{}, err
+	}
+	rawPolicy = append(rawPolicy, '\n')
+	env := PutPolicyRequest{
+		BaseSHA256: baseSHA256,
+		Policy:     rawPolicy,
+	}
+	var resp AdminPolicyResponse
+	err = adminDoJSON(http.MethodPut, "/admin/approvals/policy", env, &resp, 3*time.Second)
+	return resp, err
 }
