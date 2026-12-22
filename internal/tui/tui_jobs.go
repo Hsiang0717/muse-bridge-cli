@@ -219,6 +219,147 @@ func formatJobEventSummary(e parsedJobEvent) string {
 	return strings.Join(parts, " · ")
 }
 
+// parsedApprovalEvent holds fields extracted from a [MUSE-APPROVAL-EVENT]
+// wake-up message produced by internal/mcp/approval_engine.go.
+type parsedApprovalEvent struct {
+	ID       string
+	State    string
+	Decision string
+	Tool     string
+	Risk     string
+	Project  string
+	JobID    string
+	GrantID  string
+	Error    string
+}
+
+// parseMuseApprovalEvent detects and parses a [MUSE-APPROVAL-EVENT] line from
+// raw message text (before SanitizeDisplay strips it). Tolerates an optional
+// leading AGENTS.md indicator line.
+func parseMuseApprovalEvent(rawText string) (parsedApprovalEvent, bool) {
+	lines := strings.Split(strings.TrimSpace(rawText), "\n")
+	evLine := ""
+	for i, raw := range lines {
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			continue
+		}
+		if strings.HasPrefix(t, "[MUSE-APPROVAL-EVENT]") {
+			evLine = t
+			break
+		}
+		if i == 0 && strings.HasPrefix(t, "[AGENTS.md ") {
+			continue
+		}
+		return parsedApprovalEvent{}, false
+	}
+	if evLine == "" {
+		return parsedApprovalEvent{}, false
+	}
+	head, _, _ := strings.Cut(evLine, " | ")
+	head = strings.TrimSpace(strings.TrimPrefix(head, "[MUSE-APPROVAL-EVENT]"))
+	var ev parsedApprovalEvent
+	if idx := strings.Index(head, " error="); idx >= 0 {
+		ev.Error = strings.TrimSpace(head[idx+len(" error="):])
+		head = strings.TrimSpace(head[:idx])
+	}
+	for _, tok := range strings.Fields(head) {
+		k, v, ok := strings.Cut(tok, "=")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "id":
+			ev.ID = v
+		case "state":
+			ev.State = v
+		case "decision":
+			ev.Decision = v
+		case "tool":
+			ev.Tool = v
+		case "risk":
+			ev.Risk = v
+		case "project":
+			ev.Project = v
+		case "job_id":
+			ev.JobID = v
+		case "grant_id":
+			ev.GrantID = v
+		}
+	}
+	return ev, true
+}
+
+func (e parsedApprovalEvent) displayLabel() string {
+	switch e.State {
+	case "executing":
+		return i18n.T("本機授權已自動執行")
+	case "approved_once":
+		return i18n.T("本機授權已核准")
+	case "denied":
+		return i18n.T("本機授權已拒絕")
+	case "expired":
+		if e.Decision == "exec_window_expired" {
+			return i18n.T("本機授權執行逾時")
+		}
+		return i18n.T("本機授權已逾時")
+	case "exec_failed":
+		return i18n.T("本機授權啟動失敗")
+	default:
+		return i18n.T("本機授權事件")
+	}
+}
+
+func (e parsedApprovalEvent) headerStatus() string {
+	switch e.State {
+	case "executing":
+		return "running"
+	case "approved_once":
+		return "done"
+	case "denied":
+		return "killed"
+	case "expired":
+		return "timeout"
+	case "exec_failed":
+		return "failed"
+	default:
+		return ""
+	}
+}
+
+func formatApprovalEventSummary(e parsedApprovalEvent) string {
+	var parts []string
+	if e.Tool != "" {
+		parts = append(parts, session.SanitizeDisplayText(e.Tool))
+	}
+	if e.JobID != "" {
+		parts = append(parts, "job="+session.SanitizeDisplayText(e.JobID))
+	}
+	if e.ID != "" {
+		parts = append(parts, session.SanitizeDisplayText(e.ID))
+	}
+	if e.Risk != "" {
+		parts = append(parts, session.SanitizeDisplayText(e.Risk))
+	}
+	if e.GrantID != "" {
+		parts = append(parts, "grant="+session.SanitizeDisplayText(e.GrantID))
+	}
+	if e.Error != "" {
+		errTxt := strings.Join(strings.Fields(session.SanitizeDisplayText(e.Error)), " ")
+		if r := []rune(errTxt); len(r) > jobEventTailMaxRunes {
+			errTxt = string(r[:jobEventTailMaxRunes]) + "…"
+		}
+		parts = append(parts, errTxt)
+	}
+	if len(parts) == 0 {
+		if e.State != "" {
+			return session.SanitizeDisplayText(e.State)
+		}
+		return i18n.T("本機授權事件")
+	}
+	return strings.Join(parts, " · ")
+}
+
 func (j tuiJob) panelLabel(now time.Time) string {
 	label := j.Label
 	if label == "" {

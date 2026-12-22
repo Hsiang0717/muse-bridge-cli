@@ -512,6 +512,12 @@ func (m *tuiModel) renderSync(msgs []session.SyncMessage) int {
 			if ev, ok := parseMuseJobEvent(text); ok {
 				headerLine = renderSystemEventHeader(ev.displayLabel(), ev.Status)
 				text = formatJobEventSummary(ev)
+			} else if aev, ok := parseMuseApprovalEvent(msg.Text); ok {
+				headerLine = renderSystemEventHeader(aev.displayLabel(), aev.headerStatus())
+				text = formatApprovalEventSummary(aev)
+			} else if strings.TrimSpace(text) == "" && strings.Contains(msg.Text, "[MUSE-APPROVAL-EVENT]") {
+				headerLine = renderSystemEventHeader(i18n.T("本機授權事件"), "")
+				text = i18n.T("本機授權事件")
 			} else {
 				viaHC := info.ViaHC
 				hcFrom := info.HCFrom

@@ -689,4 +689,12 @@ var EnBySource = map[string]string{
 	"/playbook Agent 精簡參考（CLI: muse playbook --agent）":                                            "/playbook Agent Brief (CLI: muse playbook --agent)",
 	"來源: 內嵌於執行檔（muse playbook）":                                                               "Source: bundled in executable (muse playbook)",
 	"隨附檔案: %s（同時內嵌於執行檔）":                                                                   "Companion file: %s (also bundled in executable)",
+	// System approval event summary labels
+	"本機授權已自動執行":                                                                                "Local approval auto-started",
+	"本機授權已核准":                                                                                    "Local approval approved",
+	"本機授權已拒絕":                                                                                    "Local approval denied",
+	"本機授權執行逾時":                                                                                  "Local approval window expired",
+	"本機授權已逾時":                                                                                    "Local approval expired",
+	"本機授權啟動失敗":                                                                                  "Local approval start failed",
+	"本機授權事件":                                                                                      "Local approval event",
 }

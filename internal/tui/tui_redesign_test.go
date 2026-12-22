@@ -223,6 +223,45 @@ func TestJobEventSystemTurnRole(t *testing.T) {
 	}
 }
 
+func TestApprovalEventSystemRenderingNotBlankYou(t *testing.T) {
+	i18n.ApplyLang("zh-TW")
+	t.Cleanup(func() { i18n.ApplyLang("zh-TW") })
+
+	m := &tuiModel{tuiSyncState: tuiSyncState{seen: map[string]bool{}}}
+	m.renderSync([]session.SyncMessage{
+		{Seq: 1, ID: "a0", Role: "user", Source: "hatch-web", Text: "real user message"},
+		{Seq: 2, ID: "a1", Role: "user", Source: "hatch-web", Text: "[MUSE-APPROVAL-EVENT] id=apr-1 state=expired decision=expired tool=muse.exec risk=destructive project=muse | Approval request expired before user decision."},
+		{Seq: 3, ID: "a2", Role: "user", Source: "hatch-web", Text: "[MUSE-APPROVAL-EVENT] id=apr-2 state=executing decision=approve_once tool=muse.job_start risk=normal project=muse job_id=job-abc123 | Auto-started as background job."},
+		{Seq: 4, ID: "a3", Role: "user", Source: "hatch-web", Text: "[MUSE-APPROVAL-EVENT] id=apr-3 state=denied decision=deny_once tool=muse.write risk=routine_change project=muse | User denied."},
+		{Seq: 5, ID: "a4", Role: "user", Source: "hatch-web", Text: "[MUSE-APPROVAL-EVENT] id=apr-4 state=approved_once decision=approve_once tool=muse.edit risk=routine_change project=muse | Re-call with approval_id."},
+		{Seq: 6, ID: "a5", Role: "user", Source: "hatch-web", Text: "[MUSE-APPROVAL-EVENT] id=apr-5 state=exec_failed decision=approve_once tool=muse.job_run risk=routine_change project=muse error=sha256 mismatch for tool.py | Approved, but auto-execution did not start."},
+		{Seq: 7, ID: "a6", Role: "user", Source: "hatch-web", Text: "[AGENTS.md 已載入: 1 檔]\n[MUSE-APPROVAL-EVENT] id=apr-6 state=expired decision=exec_window_expired tool=muse.write risk=routine_change project=muse | Expired."},
+	})
+
+	joined := stripANSI(strings.Join(m.lines, "\n"))
+	if strings.Count(joined, "● You") != 1 {
+		t.Fatalf("approval events must NOT render as blank You · Web; got:\n%s", joined)
+	}
+	if strings.Contains(joined, "[MUSE-APPROVAL-EVENT]") {
+		t.Fatalf("raw [MUSE-APPROVAL-EVENT] marker leaked:\n%s", joined)
+	}
+	for _, want := range []string{
+		"⚙ 系統事件 · 本機授權已逾時",
+		"⚙ 系統事件 · 本機授權已自動執行",
+		"job=job-abc123",
+		"⚙ 系統事件 · 本機授權已拒絕",
+		"⚙ 系統事件 · 本機授權已核准",
+		"⚙ 系統事件 · 本機授權啟動失敗",
+		"sha256 mismatch for tool.py",
+		"⚙ 系統事件 · 本機授權執行逾時",
+		"real user message",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing %q in rendered approval events:\n%s", want, joined)
+		}
+	}
+}
+
 func TestTurnRolesAndI18nSwitching(t *testing.T) {
 	t.Cleanup(func() { i18n.ApplyLang("zh-TW") })
 
