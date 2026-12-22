@@ -85,6 +85,13 @@ if (Get-Command go -ErrorAction SilentlyContinue) {
         Set-Content -Path "${OutPath}.sha256" -Value "$hash  $OutName" -NoNewline
         Add-Content -Path "${OutPath}.sha256" -Value ""
         Write-Host "checksum: ${OutPath}.sha256"
+        $distDocs = Join-Path $distDir "docs"
+        New-Item -ItemType Directory -Force -Path $distDocs | Out-Null
+        foreach ($doc in @("playbook.md", "playbook-agent.md")) {
+            $srcDoc = Join-Path $RepoRoot (Join-Path "docs" $doc)
+            if (Test-Path $srcDoc) { Copy-Item -Force $srcDoc (Join-Path $distDocs $doc) }
+        }
+        Write-Host "docs: $distDocs (playbook.md, playbook-agent.md)"
     } finally {
         Pop-Location
     }

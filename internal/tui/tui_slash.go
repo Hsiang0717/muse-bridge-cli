@@ -11,6 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"muse/docs"
 	"muse/internal/config"
 	"muse/internal/i18n"
 	"muse/internal/mcp"
@@ -23,6 +24,8 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 	switch parts[0] {
 	case "/help":
 		m.slashHelp()
+	case "/playbook":
+		m.slashPlaybook(parts)
 	case "/project":
 		if len(parts) < 2 {
 			// Switching is a menu, not chat text.
@@ -198,7 +201,11 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 }
 
 func (m *tuiModel) slashHelp() {
-	lines := []string{i18n.T("指令（輸入 / 開選單，↑↓ 選擇，Tab 填入，Enter 確認）:"), ""}
+	lines := []string{
+		i18n.T("指令（輸入 / 開選單，↑↓ 選擇，Tab 填入，Enter 確認）:"),
+		subtleStyle.Render(i18n.T("完整操作手冊：/playbook（精簡版 /playbook agent） · CLI：muse playbook [--agent|--path]")),
+		"",
+	}
 	for _, c := range allSlashCommands(m.skills) {
 		label := "/" + c.Name
 		if c.Args != "" {
@@ -209,6 +216,30 @@ func (m *tuiModel) slashHelp() {
 	lines = append(lines, "")
 	lines = append(lines, shortcutLines()...)
 	m.openPanel(i18n.T("/help 指令與快捷鍵"), lines, nil, 0)
+}
+
+func (m *tuiModel) slashPlaybook(parts []string) {
+	isAgent := len(parts) >= 2 && strings.EqualFold(parts[1], "agent")
+	title := i18n.T("/playbook 操作手冊（內嵌，CLI: muse playbook）")
+	content := docs.PlaybookMD
+	if isAgent {
+		title = i18n.T("/playbook Agent 精簡參考（CLI: muse playbook --agent）")
+		content = docs.PlaybookAgentMD
+	}
+	exeDir := filepath.Dir(mcp.CurrentExePath())
+	docName := "playbook.md"
+	if isAgent {
+		docName = "playbook-agent.md"
+	}
+	header := i18n.T("來源: 內嵌於執行檔（muse playbook）")
+	for _, c := range []string{filepath.Join(exeDir, "docs", docName), filepath.Join(exeDir, docName)} {
+		if _, err := os.Stat(c); err == nil {
+			header = i18n.Tf("隨附檔案: %s（同時內嵌於執行檔）", c)
+			break
+		}
+	}
+	lines := append([]string{subtleStyle.Render(header), ""}, strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")...)
+	m.openPanel(title, lines, nil, 0)
 }
 
 func (m *tuiModel) slashSearch(parts []string) {

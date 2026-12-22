@@ -27,11 +27,13 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"muse/docs"
 	"muse/internal/config"
 	"muse/internal/i18n"
 	"muse/internal/mcp"
@@ -306,6 +308,54 @@ func lastLine(s string) string {
 	return line
 }
 
+func cmdPlaybook(args []string) int {
+	agent := false
+	showPath := false
+	for _, a := range args {
+		switch a {
+		case "--agent", "agent":
+			agent = true
+		case "--path", "path":
+			showPath = true
+		case "-h", "--help":
+			fmt.Println("usage: muse playbook [--agent] [--path]")
+			return 0
+		default:
+			fmt.Fprintln(os.Stderr, "usage: muse playbook [--agent] [--path]")
+			return 2
+		}
+	}
+	if showPath {
+		name := "playbook.md"
+		if agent {
+			name = "playbook-agent.md"
+		}
+		exeDir := filepath.Dir(mcp.CurrentExePath())
+		candidates := []string{
+			filepath.Join(exeDir, "docs", name),
+			filepath.Join(exeDir, name),
+		}
+		for _, c := range candidates {
+			if _, err := os.Stat(c); err == nil {
+				fmt.Println(c)
+				return 0
+			}
+		}
+		fmt.Printf("embedded:docs/%s (run `muse playbook", name)
+		if agent {
+			fmt.Print(" --agent")
+		}
+		fmt.Println("`)")
+		return 0
+	}
+	if agent {
+		fmt.Print(docs.PlaybookAgentMD)
+	} else {
+		fmt.Print(docs.PlaybookMD)
+	}
+	return 0
+}
+
 func usage() {
 	fmt.Println(i18n.T(`muse：個人 Muse 本機端，一個 exe 搞定
 
@@ -321,9 +371,10 @@ func usage() {
   muse shutdown|stop [--name muse] [--timeout seconds] [--json]  優雅關閉 daemon、hc terminal 與背景任務（保留 autostart）
   muse autostart [on|off|status]  開機自啟 file MCP daemon（登入後自動上線）
   muse approvals <status|lint|diff|unlock|reset|allow-dir>  管理本機授權閘門政策
+  muse playbook [--agent] [--path]  顯示內建操作手冊（或 agent 精簡版 / 隨附路徑）
   muse skills [list]  列出 Agent Skills（專案 .muse/skills、~/.muse/skills，相容 .claude/.agents）
 
-聊天介面裡 /project 列出專案，/project <路徑|名稱> 切換專案。`))
+聊天介面裡 /project 列出專案，/project <路徑|名稱> 切換專案；/playbook 檢視完整手冊。`))
 }
 
 func resolveProbeSession(sessionArg string) (*protocol.Gateway, string, string, error) {
@@ -386,6 +437,8 @@ func main() {
 		os.Exit(mcp.CmdAutostart(args[1:]))
 	case "approvals":
 		os.Exit(mcp.CmdApprovals(args[1:]))
+	case "playbook":
+		os.Exit(cmdPlaybook(args[1:]))
 	case mcp.RestartHelperArg:
 		os.Exit(mcp.CmdRestartHelper(args[1:]))
 	case "skills":

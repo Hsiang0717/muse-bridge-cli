@@ -57,4 +57,11 @@ elif command -v shasum >/dev/null 2>&1; then
   echo "checksum: dist/${out_name}.sha256"
 fi
 
+if [ -f docs/playbook.md ] || [ -f docs/playbook-agent.md ]; then
+  mkdir -p dist/docs
+  [ -f docs/playbook.md ] && cp docs/playbook.md dist/docs/playbook.md
+  [ -f docs/playbook-agent.md ] && cp docs/playbook-agent.md dist/docs/playbook-agent.md
+  echo "docs: dist/docs/ (playbook.md, playbook-agent.md)"
+fi
+
 echo "release ok: ${out_path}"

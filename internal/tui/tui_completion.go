@@ -47,6 +47,7 @@ var slashCommands = []slashCommand{
 	{"clear", "清除畫面", "", "chat"},
 	{"restart", "就地重啟 TUI（套用新版並保留草稿）", "", "system"},
 	{"shutdown", "完整關閉 daemon、hc terminal 與背景任務（保留 autostart 設定）", "", "system"},
+	{"playbook", "顯示完整操作手冊（加 agent 看精簡版）", "[agent]", "system"},
 	{"quit", "離開 Muse", "", "system"},
 }
 
