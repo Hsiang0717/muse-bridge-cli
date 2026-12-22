@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // procHandle owns the Unix process group id for a spawned command so
@@ -44,8 +45,18 @@ func (h *procHandle) Kill() error {
 	h.mu.Unlock()
 
 	if pid > 0 {
-		if err := syscall.Kill(-pid, syscall.SIGKILL); err == nil {
-			return nil
+		// Graceful SIGTERM first so child processes can release locks/temp files.
+		if err := syscall.Kill(-pid, syscall.SIGTERM); err == nil {
+			deadline := time.Now().Add(500 * time.Millisecond)
+			for time.Now().Before(deadline) {
+				if syscall.Kill(-pid, 0) != nil {
+					return nil
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			if err := syscall.Kill(-pid, syscall.SIGKILL); err == nil {
+				return nil
+			}
 		}
 		if err := syscall.Kill(pid, syscall.SIGKILL); err == nil {
 			return nil

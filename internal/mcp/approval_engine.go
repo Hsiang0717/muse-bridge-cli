@@ -303,6 +303,8 @@ func (g *ApprovalGate) InitFromDisk() {
 	g.policyDiff = loaded.Diff
 	g.policyIssues = loaded.Issues
 	g.initialized = true
+	// Sync closed-jobs retention settings to DefaultJobManager.
+	syncJobRetentionFromPolicy(g.policy)
 	// Restart always clears pending/approved_once/grants (fail-closed).
 	g.pending = map[string]*PendingApproval{}
 	g.grants = map[string]*MemoryGrant{}
@@ -478,11 +480,42 @@ func (g *ApprovalGate) pruneLocked(now time.Time) []approvalNotifyEvent {
 	return events
 }
 
+func syncJobRetentionFromPolicy(p ApprovalPolicy) {
+	if p.ClosedJobs == nil {
+		DefaultJobManager.SetRetention(0, 0)
+		return
+	}
+	var dur time.Duration
+	if d, err := time.ParseDuration(strings.TrimSpace(p.ClosedJobs.RetainDuration)); err == nil && d > 0 {
+		dur = d
+	}
+	DefaultJobManager.SetRetention(dur, p.ClosedJobs.MaxRetained)
+}
+
+// ActivePolicyHash returns the normalized SHA-256 hash of the active policy.
+func (g *ApprovalGate) ActivePolicyHash() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.ensureInitLocked()
+	return g.policyHash
+}
+
+// ActiveClosedJobsPolicy returns a snapshot of the active closed_jobs policy.
+func (g *ApprovalGate) ActiveClosedJobsPolicy() ApprovalPolicy {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.ensureInitLocked()
+	return g.policy
+}
+
 // IsToolExposed reports whether tool is exposed in tools/list and callable.
 func (g *ApprovalGate) IsToolExposed(name string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.ensureInitLocked()
+	if g.policy.ClosedJobs.DenyRawExecEffective() && (name == "muse.exec" || name == "muse.job_start") {
+		return false
+	}
 	if ov, ok := g.policy.Tools[name]; ok && ov.Exposure == ExposureHidden {
 		return false
 	}
@@ -500,11 +533,11 @@ func toolCategory(tool string) string {
 	switch tool {
 	case "muse.read":
 		return "read"
-	case "muse.job_status", "muse.job_read", "muse.job_list":
+	case "muse.job_status", "muse.job_read", "muse.job_list", "muse.job_templates":
 		return "job_read"
 	case "muse.write", "muse.edit":
 		return "write"
-	case "muse.exec", "muse.job_start":
+	case "muse.exec", "muse.job_start", "muse.job_run":
 		return "exec"
 	case "muse.job_kill":
 		return "job"
@@ -643,8 +676,19 @@ func canonicalOpPayload(tool, canonicalRoot string, args map[string]any) map[str
 			p["limit"] = args["limit"]
 			p["tail_lines"] = args["tail_lines"]
 		}
-	case "muse.job_list":
+	case "muse.job_list", "muse.job_templates":
 		p["status"] = strings.TrimSpace(strArg(args, "status"))
+	case "muse.job_run":
+		p["name"] = strings.TrimSpace(strArg(args, "name"))
+		if rawParams, ok := args["params"].(map[string]any); ok {
+			p["params"] = rawParams
+		}
+		p["reason"] = strings.TrimSpace(strArg(args, "reason"))
+		p["scope"] = strings.TrimSpace(strArg(args, "scope"))
+		p["risk"] = strings.TrimSpace(strArg(args, "risk"))
+		p["expected"] = strings.TrimSpace(strArg(args, "expected"))
+		p["notify"] = boolArg(args, "notify", true)
+		p["notify_session"] = strings.TrimSpace(strArg(args, "notify_session"))
 	case "herdr.hc":
 		if argv, ok := strSliceArg(args, "args"); ok {
 			p["args"] = argv
@@ -846,6 +890,14 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 			out.Mode = ModeAsk
 			out.RuleID = "profile.cautious"
 		}
+		if p.ClosedJobs.RequireApprovalForWritesEffective() && isWrite && out.Mode == ModeAllow {
+			out.Mode = ModeAsk
+			out.RuleID = "closed_jobs.write_requires_approval"
+		}
+		if p.ClosedJobs.DisableGrantsEffective() {
+			out.AllowGrant = false
+			out.AllowPersistent = false
+		}
 
 	case "muse.job_status", "muse.job_read", "muse.job_list":
 		out.Mode = p.Categories.JobRead
@@ -854,6 +906,62 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 		out.Summary = tool
 		if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
 			out.Mode = ov.Mode
+		}
+
+	case "muse.job_templates":
+		if p.ClosedJobs.IsEnabled() && !p.ClosedJobs.AllowReadOnlyEffective() {
+			out.Mode = ModeAsk
+		} else {
+			out.Mode = ModeAllow
+		}
+		out.Risk = RiskSafe
+		out.RuleID = "closed_jobs.templates"
+		out.Summary = "list closed job templates"
+		if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
+			out.Mode = stricterMode(out.Mode, ov.Mode)
+		}
+
+	case "muse.job_run":
+		if corruptLocked {
+			out.Mode = ModeDeny
+			out.Risk = RiskHighRisk
+			out.RuleID = "gate.locked_exec_deny"
+			out.Summary = "closed job denied while approval policy is locked/tampered"
+			out.AllowGrant = false
+			out.AllowPersistent = false
+			return out
+		}
+		rawParams, _ := args["params"].(map[string]any)
+		resolved, rerr := ResolveClosedJob(p, root, strArg(args, "name"), rawParams)
+		if rerr != nil {
+			out.Mode = ModeDeny
+			out.Risk = RiskHighRisk
+			out.RuleID = "closed_jobs.invalid_request"
+			out.Summary = rerr.Error()
+			out.AllowGrant = false
+			out.AllowPersistent = false
+			return out
+		}
+		out.Mode = resolved.Approval
+		out.TargetDir = resolved.Cwd
+		out.CommandOrPath = strings.Join(resolved.Argv, " ")
+		out.Summary = "closed job " + resolved.Name
+		out.GrantKey = "closed_job:" + resolved.Name
+		out.AllowGrant = resolved.AllowGrant
+		out.AllowPersistent = false
+		if resolved.Template.Effect == ClosedJobEffectMutating {
+			out.Risk = RiskRoutineChange
+			out.RuleID = "closed_jobs.mutating"
+			out.Questions.Reversibility = "partially_reversible"
+			if p.ClosedJobs.RequireApprovalForWritesEffective() && out.Mode == ModeAllow {
+				out.Mode = ModeAsk
+			}
+		} else {
+			out.Risk = RiskNormal
+			out.RuleID = "closed_jobs.read_only"
+		}
+		if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
+			out.Mode = stricterMode(out.Mode, ov.Mode)
 		}
 
 	case "muse.job_kill":
@@ -889,6 +997,9 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 			out.Summary = "hc read-only: " + strings.Join(argv, " ")
 		} else {
 			out.Mode = p.Categories.Herdr.Default
+			if p.ClosedJobs.IsEnabled() {
+				out.Mode = stricterMode(out.Mode, p.ClosedJobs.HerdrControlModeEffective())
+			}
 			out.Risk = RiskHighRisk
 			out.RuleID = "herdr.control"
 			out.AllowGrant = false
@@ -901,6 +1012,24 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 		}
 
 	case "muse.exec", "muse.job_start":
+		if p.ClosedJobs.DenyRawExecEffective() {
+			out.Mode = ModeDeny
+			out.Risk = RiskHighRisk
+			out.RuleID = "closed_jobs.raw_exec_denied"
+			out.Summary = "raw exec/job_start is denied in closed jobs mode; use muse.job_templates / muse.job_run"
+			out.AllowGrant = false
+			out.AllowPersistent = false
+			return out
+		}
+		if corruptLocked {
+			out.Mode = ModeDeny
+			out.Risk = RiskHighRisk
+			out.RuleID = "gate.locked_exec_deny"
+			out.Summary = "exec/job_start denied while approval policy is locked/tampered"
+			out.AllowGrant = false
+			out.AllowPersistent = false
+			return out
+		}
 		spec, specErr := parseExecSpec(root, args, 60*time.Second)
 		if specErr != nil {
 			out.Mode = ModeDeny
@@ -1014,6 +1143,7 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 	// Smooth pause (time-boxed auto-resume): downgrades ask -> allow ONLY for non-hard-denied,
 	// non-destructive, non-high-risk, non-auto-exec-config calls.
 	if g.isPausedLocked(now) && out.Mode == ModeAsk && !corruptLocked &&
+		!p.ClosedJobs.DisablePauseEffective() &&
 		out.Risk != RiskHighRisk && out.Risk != RiskDestructive &&
 		out.RuleID != "auto_exec_config.write" && out.RuleID != "herdr.control" {
 		out.Mode = ModeAllow
@@ -1033,7 +1163,7 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 					out.Guidance = "Denied by active session deny rule. Manage via `/approvals`."
 					return out
 				}
-				if gr.Action == ModeAllow && out.AllowGrant {
+				if gr.Action == ModeAllow && out.AllowGrant && !p.ClosedJobs.DisableGrantsEffective() {
 					out.Mode = ModeAllow
 					out.RuleID = "grant.allow"
 					return out
@@ -1294,7 +1424,7 @@ func (g *ApprovalGate) PreFlightBatch(defaultRoot string, ops []batchOp, batchAr
 		if op.toolName == "muse.write" || op.toolName == "muse.edit" {
 			hasWrite = true
 		}
-		if (op.toolName == "muse.exec" || op.toolName == "muse.job_start") && out.Mode == ModeAllow {
+		if (op.toolName == "muse.exec" || op.toolName == "muse.job_start" || op.toolName == "muse.job_run") && out.Mode == ModeAllow {
 			hasAutoExec = true
 		}
 		if out.Mode == ModeDeny {
@@ -1401,6 +1531,10 @@ func (g *ApprovalGate) Decide(req DecideRequest) DecideResult {
 		res.ExecExpiresAt = p.ExecExpiresAt.UTC().Format(time.RFC3339)
 
 	case DecisionApproveGrant:
+		if g.policy.ClosedJobs.DisableGrantsEffective() {
+			unlockAndDispatch()
+			return DecideResult{Code: "invalid", Message: "timed grants are disabled in closed jobs mode (single approval only)"}
+		}
 		if !p.AllowGrant {
 			unlockAndDispatch()
 			return DecideResult{Code: "invalid", Message: "timed grants are disabled for this high-risk/single-use operation"}
@@ -1430,6 +1564,10 @@ func (g *ApprovalGate) Decide(req DecideRequest) DecideResult {
 		res.ExecExpiresAt = p.ExecExpiresAt.UTC().Format(time.RFC3339)
 
 	case DecisionApprovePersistent:
+		if g.policy.ClosedJobs.DisableGrantsEffective() {
+			unlockAndDispatch()
+			return DecideResult{Code: "invalid", Message: "persistent grants are disabled in closed jobs mode (single approval only)"}
+		}
 		if !p.AllowGrant || !p.AllowPersistent || !req.ConfirmPersistent {
 			unlockAndDispatch()
 			return DecideResult{Code: "invalid", Message: "persistent grant is disabled or missing secondary confirmation"}
@@ -1598,6 +1736,7 @@ func (g *ApprovalGate) AckPolicyReload() error {
 	g.policyDiff = nil
 	g.policyIssues = val.Issues
 	g.initialized = true
+	syncJobRetentionFromPolicy(g.policy)
 	g.mu.Unlock()
 	RecordApprovalAudit(ApprovalAuditRecord{Event: "policy_change", Summary: "ack-reload baseline updated"})
 	return nil
@@ -1665,6 +1804,7 @@ func (g *ApprovalGate) ApplyPolicyBytesCAS(raw []byte, baseSHA256 string) (Polic
 	g.policyDiff = nil
 	g.policyIssues = val.Issues
 	g.initialized = true
+	syncJobRetentionFromPolicy(g.policy)
 	RecordApprovalAudit(ApprovalAuditRecord{Event: "policy_change", Summary: "policy updated via local admin"})
 	return val, newHash, nil
 }

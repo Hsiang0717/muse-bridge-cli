@@ -24,15 +24,26 @@ import (
 )
 
 type tuiJob struct {
-	ID         string
-	Label      string
-	Project    string
-	Status     string
-	ExitCode   *int
-	StartedAt  time.Time
-	FinishedAt time.Time
-	LogPath    string
-	LogBytes   int64
+	ID            string
+	Label         string
+	JobName       string
+	Params        map[string]string
+	Cwd           string
+	PolicyHash    string
+	ApprovalID    string
+	OpHash        string
+	Project       string
+	Status        string
+	PID           int
+	ExitCode      *int
+	StartedAt     time.Time
+	FinishedAt    time.Time
+	LogPath       string
+	LogBytes      int64
+	Truncated     bool
+	Stalled       bool
+	NotifyStatus  string
+	NotifySession string
 }
 
 type jobsMsg struct{ jobs []tuiJob }
@@ -55,8 +66,14 @@ func readTUIJobs(home string) []tuiJob {
 	}
 	jobs := make([]tuiJob, 0, len(store.Jobs))
 	for _, p := range store.Jobs {
-		j := tuiJob{ID: p.JobID, Label: p.Label, Project: p.Project, Status: p.Status,
-			ExitCode: p.ExitCode, LogPath: p.LogPath, LogBytes: p.LogBytes}
+		j := tuiJob{
+			ID: p.JobID, Label: p.Label, JobName: p.JobName, Params: p.Params,
+			Cwd: p.Cwd, PolicyHash: p.PolicyHash, ApprovalID: p.ApprovalID, OpHash: p.OpHash,
+			Project: p.Project, Status: p.Status, PID: p.PID,
+			ExitCode: p.ExitCode, LogPath: p.LogPath, LogBytes: p.LogBytes,
+			Truncated: p.Truncated, Stalled: p.Stalled,
+			NotifyStatus: p.NotifyStatus, NotifySession: p.NotifySession,
+		}
 		j.StartedAt, _ = time.Parse(time.RFC3339, p.StartedAt)
 		j.FinishedAt, _ = time.Parse(time.RFC3339, p.FinishedAt)
 		// Log size on disk is fresher than the persisted snapshot
@@ -245,10 +262,13 @@ func runningJobsSummary(jobs []tuiJob, now time.Time) string {
 	return s + " · /jobs"
 }
 
-// applyJobsMsg stores the tick refresh and, when a job log panel is
-// open, re-renders it so a running job log tails live.
+// applyJobsMsg stores the tick refresh and keeps any open job manager
+// or legacy job log panel synchronized live.
 func (m *tuiModel) applyJobsMsg(msg jobsMsg) {
 	m.jobs = msg.jobs
+	if m.jobMgr.open {
+		m.syncJobManagerAfterRefresh()
+	}
 	if m.panel.Open && strings.HasPrefix(m.panel.Title, jobLogPanelPrefix) {
 		id := strings.TrimSpace(strings.TrimPrefix(m.panel.Title, jobLogPanelPrefix))
 		if lines, ok := jobLogPanelLines(m.jobs, id, time.Now()); ok {
@@ -265,27 +285,14 @@ const jobLogPanelPrefix = "/jobs log "
 
 func (m *tuiModel) slashJobs(parts []string) {
 	m.jobs = readTUIJobs(config.MuseHomeDir())
-	now := time.Now()
 	if len(parts) >= 2 {
-		id := parts[1]
-		lines, ok := jobLogPanelLines(m.jobs, id, now)
-		if !ok {
+		id := strings.TrimSpace(parts[1])
+		if !m.openJobManagerForID(id) {
 			m.setNotice(i18n.T("找不到 job: ") + id + i18n.T("（/jobs 看清單）"))
-			return
 		}
-		m.openPanel(jobLogPanelPrefix+id, lines, nil, 0)
-		m.panel.Offset = max(len(lines)-m.panelContentRows(), 0)
 		return
 	}
-	if len(m.jobs) == 0 {
-		m.openPanel(i18n.T("/jobs 背景任務"), []string{i18n.T("目前沒有背景 job。"), i18n.T("長時間指令（>20s）會自動轉背景，或由 agent 用 job_start 啟動。")}, nil, 0)
-		return
-	}
-	items := make([]panelItem, len(m.jobs))
-	for i, j := range m.jobs {
-		items[i] = panelItem{Label: j.panelLabel(now), Desc: j.panelDesc(), Action: "/jobs " + j.ID}
-	}
-	m.openPanel(i18n.T("/jobs 背景任務（Enter 看 log）"), nil, items, 0)
+	m.openJobManager()
 }
 
 func jobLogPanelLines(jobs []tuiJob, id string, now time.Time) ([]string, bool) {

@@ -377,6 +377,8 @@ func (m tuiModel) View() tea.View {
 		m.view.TotalLineCount(), m.view.YOffset())
 	if m.editor.open {
 		body = m.approvalEditorView()
+	} else if m.jobMgr.open {
+		body = m.jobManagerView()
 	} else if m.panel.Open {
 		body = m.panelView()
 	} else if m.showShortcuts {

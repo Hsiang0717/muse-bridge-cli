@@ -304,3 +304,21 @@ func PutAdminApprovalsPolicy(policy ApprovalPolicy, baseSHA256 string) (AdminPol
 	err = adminDoJSON(http.MethodPut, "/admin/approvals/policy", env, &resp, 3*time.Second)
 	return resp, err
 }
+
+// KillAdminJob requests forced termination of a background job via the local admin IPC.
+func KillAdminJob(id string) (JobSnapshot, string, error) {
+	var resp struct {
+		OK      bool        `json:"ok"`
+		Outcome string      `json:"outcome"`
+		Job     JobSnapshot `json:"job"`
+		Error   string      `json:"error"`
+	}
+	err := adminDoJSON(http.MethodPost, "/admin/jobs/"+id+"/kill", nil, &resp, 6*time.Second)
+	if err != nil {
+		return JobSnapshot{}, "", err
+	}
+	if !resp.OK {
+		return JobSnapshot{}, "", fmt.Errorf("%s", resp.Error)
+	}
+	return resp.Job, resp.Outcome, nil
+}

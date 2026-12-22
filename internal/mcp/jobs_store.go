@@ -28,9 +28,15 @@ type PersistedJobStore struct {
 }
 
 type PersistedJob struct {
-	JobID            string `json:"job_id"`
-	Label            string `json:"label,omitempty"`
-	Project          string `json:"project"`
+	JobID            string            `json:"job_id"`
+	Label            string            `json:"label,omitempty"`
+	JobName          string            `json:"job_name,omitempty"`
+	Params           map[string]string `json:"params,omitempty"`
+	Cwd              string            `json:"cwd,omitempty"`
+	PolicyHash       string            `json:"policy_hash,omitempty"`
+	ApprovalID       string            `json:"approval_id,omitempty"`
+	OpHash           string            `json:"op_hash,omitempty"`
+	Project          string            `json:"project"`
 	Status           string `json:"status"`
 	PID              int    `json:"pid"`
 	ExitCode         *int   `json:"exit_code,omitempty"`
@@ -46,6 +52,17 @@ type PersistedJob struct {
 	NotifyError      string `json:"notify_error,omitempty"`
 	NotifyWarning    string `json:"notify_warning,omitempty"`
 	TerminalNotified bool   `json:"terminal_notified,omitempty"`
+}
+
+func copyStringMap(src map[string]string) map[string]string {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string]string, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
 }
 
 func isValidJobID(id string) bool {
@@ -194,6 +211,12 @@ func (m *JobManager) loadFromDisk(dir string) {
 		m.jobs[pj.JobID] = &managedJob{
 			id:               pj.JobID,
 			label:            pj.Label,
+			jobName:          pj.JobName,
+			params:           copyStringMap(pj.Params),
+			cwd:              pj.Cwd,
+			policyHash:       pj.PolicyHash,
+			approvalID:       pj.ApprovalID,
+			opHash:           pj.OpHash,
 			projectRoot:      pj.Project,
 			status:           status,
 			pid:              pj.PID,
@@ -258,6 +281,12 @@ func snapshotPersistedJob(j *managedJob) PersistedJob {
 	pj := PersistedJob{
 		JobID:            j.id,
 		Label:            j.label,
+		JobName:          j.jobName,
+		Params:           copyStringMap(j.params),
+		Cwd:              j.cwd,
+		PolicyHash:       j.policyHash,
+		ApprovalID:       j.approvalID,
+		OpHash:           j.opHash,
 		Project:          j.projectRoot,
 		Status:           j.status,
 		PID:              j.pid,

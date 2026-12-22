@@ -836,6 +836,8 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case jobsMsg:
 		m.applyJobsMsg(msg)
 		return m, nil
+	case jobKilledMsg:
+		return m, m.handleJobKilledMsg(msg)
 	case activityTickMsg:
 		m.activityTick++
 		if m.busy {

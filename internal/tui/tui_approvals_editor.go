@@ -21,6 +21,7 @@ const (
 	editorTabCategories = 0
 	editorTabDirs       = 1
 	editorTabTools      = 2
+	editorTabClosedJobs = 3
 )
 
 type localPolicyLoadedMsg struct {
@@ -230,6 +231,13 @@ func fmtBoolPtr(cur *bool) string {
 	return "false"
 }
 
+func (m *tuiModel) ensureClosedJobsDraft() *mcp.ClosedJobsPolicy {
+	if m.editor.draftPolicy.ClosedJobs == nil {
+		m.editor.draftPolicy.ClosedJobs = &mcp.ClosedJobsPolicy{}
+	}
+	return m.editor.draftPolicy.ClosedJobs
+}
+
 func (m *tuiModel) editorRowCount() int {
 	switch m.editor.tab {
 	case editorTabCategories:
@@ -238,6 +246,8 @@ func (m *tuiModel) editorRowCount() int {
 		return len(m.editor.draftPolicy.Directories)
 	case editorTabTools:
 		return len(mcp.AllMCPTools)
+	case editorTabClosedJobs:
+		return 7
 	default:
 		return 0
 	}
@@ -395,7 +405,7 @@ func (m *tuiModel) handleApprovalEditorKey(msg tea.KeyPressMsg) (bool, tea.Cmd) 
 		if key == "shift+tab" {
 			dir = -1
 		}
-		m.editor.tab = (m.editor.tab + dir + 3) % 3
+		m.editor.tab = (m.editor.tab + dir + 4) % 4
 		m.editor.rowIdx = 0
 		m.editor.colIdx = 0
 		m.editor.offset = 0
@@ -410,6 +420,9 @@ func (m *tuiModel) handleApprovalEditorKey(msg tea.KeyPressMsg) (bool, tea.Cmd) 
 		m.editor.rowIdx, m.editor.colIdx, m.editor.offset = 0, 0, 0
 	case "3":
 		m.editor.tab = editorTabTools
+		m.editor.rowIdx, m.editor.colIdx, m.editor.offset = 0, 0, 0
+	case "4":
+		m.editor.tab = editorTabClosedJobs
 		m.editor.rowIdx, m.editor.colIdx, m.editor.offset = 0, 0, 0
 	case "up", "k":
 		if m.editor.rowIdx > 0 {
@@ -446,6 +459,8 @@ func (m *tuiModel) handleApprovalEditorKey(msg tea.KeyPressMsg) (bool, tea.Cmd) 
 			if m.editor.colIdx > 0 {
 				m.editor.colIdx--
 			}
+		case editorTabClosedJobs:
+			m.cycleEditorCurrentCell(-1)
 		}
 	case "right", "l":
 		switch m.editor.tab {
@@ -464,6 +479,8 @@ func (m *tuiModel) handleApprovalEditorKey(msg tea.KeyPressMsg) (bool, tea.Cmd) 
 			if m.editor.colIdx < 3 {
 				m.editor.colIdx++
 			}
+		case editorTabClosedJobs:
+			m.cycleEditorCurrentCell(1)
 		}
 	case "enter", " ", "space":
 		m.cycleEditorCurrentCell(1)
@@ -557,6 +574,37 @@ func (m *tuiModel) cycleEditorCurrentCell(dir int) {
 		}
 		m.editor.draftPolicy.Tools[name] = ov
 		m.editor.errText = ""
+	case editorTabClosedJobs:
+		cj := m.ensureClosedJobsDraft()
+		toggleBool := func(cur *bool, def bool) *bool {
+			v := def
+			if cur != nil {
+				v = *cur
+			}
+			nv := !v
+			return &nv
+		}
+		switch m.editor.rowIdx {
+		case 0:
+			cj.Enabled = !cj.Enabled
+		case 1:
+			cj.DenyRawExec = toggleBool(cj.DenyRawExec, true)
+		case 2:
+			cj.AllowReadOnlyTools = toggleBool(cj.AllowReadOnlyTools, true)
+		case 3:
+			cj.RequireApprovalForWrites = toggleBool(cj.RequireApprovalForWrites, true)
+		case 4:
+			cj.DisableGrants = toggleBool(cj.DisableGrants, true)
+		case 5:
+			cj.DisablePause = toggleBool(cj.DisablePause, true)
+		case 6:
+			cur := cj.HerdrControlMode
+			if cur == "" {
+				cur = mcp.ModeDeny
+			}
+			cj.HerdrControlMode = cycleOption([]string{mcp.ModeDeny, mcp.ModeAsk}, cur, dir)
+		}
+		m.editor.errText = ""
 	}
 }
 
@@ -574,7 +622,8 @@ func (m tuiModel) approvalEditorView() string {
 	tabs := []string{
 		i18n.T("1: 分類與風險"),
 		i18n.T("2: 目錄白名單"),
-		i18n.T("3: 工具 (11)"),
+		fmt.Sprintf(i18n.T("3: 工具 (%d)"), len(mcp.AllMCPTools)),
+		"4: Closed Jobs",
 	}
 	var tabParts []string
 	for i, t := range tabs {
@@ -703,6 +752,36 @@ func (m tuiModel) approvalEditorView() string {
 				line = selectedRowStyle.Render(line)
 			}
 			list = append(list, truncateLine(line, w))
+		}
+	case editorTabClosedJobs:
+		cj := m.editor.draftPolicy.ClosedJobs
+		rowsData := []struct {
+			k, v string
+		}{
+			{"closed_jobs.enabled", fmt.Sprint(cj.IsEnabled())},
+			{"closed_jobs.deny_raw_exec", fmt.Sprint(cj.DenyRawExecEffective())},
+			{"closed_jobs.allow_read_only_tools", fmt.Sprint(cj.AllowReadOnlyEffective())},
+			{"closed_jobs.require_approval_for_writes", fmt.Sprint(cj.RequireApprovalForWritesEffective())},
+			{"closed_jobs.disable_grants", fmt.Sprint(cj.DisableGrantsEffective())},
+			{"closed_jobs.disable_pause", fmt.Sprint(cj.DisablePauseEffective())},
+			{"closed_jobs.herdr_control_mode", cj.HerdrControlModeEffective()},
+		}
+		for i, rd := range rowsData {
+			line := fmt.Sprintf("  %-40s  [%s]", rd.k, rd.v)
+			if i == m.editor.rowIdx {
+				line = selectedRowStyle.Render(fmt.Sprintf("› %-40s  [%s] ", rd.k, rd.v))
+			}
+			list = append(list, truncateLine(line, w))
+		}
+		list = append(list, "")
+		list = append(list, truncateLine(subtleStyle.Render("  "+i18n.T("已定義的 Closed Job 範本（唯讀，請於 approval-policy.json 維護）:")), w))
+		tpls := mcp.ListClosedJobTemplates(m.editor.draftPolicy)
+		if len(tpls) == 0 {
+			list = append(list, truncateLine(subtleStyle.Render("  "+i18n.T("（尚未啟用或未定義任何範本）")), w))
+		} else {
+			for _, tp := range tpls {
+				list = append(list, truncateLine(fmt.Sprintf("  • %s  [%s · %s]  %s", tp.Name, tp.Effect, tp.Approval, tp.Description), w))
+			}
 		}
 	}
 

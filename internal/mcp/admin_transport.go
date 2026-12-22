@@ -207,6 +207,7 @@ func NewAdminMux() *http.ServeMux {
 	mux.HandleFunc("/admin/root", HandleAdminRoot)
 	mux.HandleFunc("/admin/status", HandleAdminStatus)
 	mux.HandleFunc("/admin/jobs", HandleAdminJobs)
+	mux.HandleFunc("/admin/jobs/", HandleAdminJobKill)
 	mux.HandleFunc("/admin/shutdown", HandleAdminShutdown)
 	mux.HandleFunc("/admin/approvals/pending", HandleAdminApprovalsPending)
 	mux.HandleFunc("/admin/approvals/decide", HandleAdminApprovalsDecide)

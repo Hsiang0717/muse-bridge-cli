@@ -47,6 +47,12 @@ type JobSpec struct {
 	Exec          ExecSpec
 	ProjectRoot   string
 	Label         string
+	JobName       string
+	Params        map[string]string
+	Cwd           string
+	PolicyHash    string
+	ApprovalID    string
+	OpHash        string
 	Timeout       time.Duration
 	IdleTimeout   time.Duration
 	Notify        bool
@@ -54,9 +60,15 @@ type JobSpec struct {
 }
 
 type JobSnapshot struct {
-	JobID         string `json:"job_id"`
-	Label         string `json:"label,omitempty"`
-	Project       string `json:"project"`
+	JobID         string            `json:"job_id"`
+	Label         string            `json:"label,omitempty"`
+	JobName       string            `json:"job_name,omitempty"`
+	Params        map[string]string `json:"params,omitempty"`
+	Cwd           string            `json:"cwd,omitempty"`
+	PolicyHash    string            `json:"policy_hash,omitempty"`
+	ApprovalID    string            `json:"approval_id,omitempty"`
+	OpHash        string            `json:"op_hash,omitempty"`
+	Project       string            `json:"project"`
 	Status        string `json:"status"` // running, done, failed, timeout, killed
 	PID           int    `json:"pid"`
 	ExitCode      *int   `json:"exit_code,omitempty"`
@@ -142,6 +154,12 @@ type managedJob struct {
 	mu               sync.Mutex
 	id               string
 	label            string
+	jobName          string
+	params           map[string]string
+	cwd              string
+	policyHash       string
+	approvalID       string
+	opHash           string
 	projectRoot      string
 	status           string
 	pid              int
@@ -179,6 +197,12 @@ func (j *managedJob) snapshot() JobSnapshot {
 	snap := JobSnapshot{
 		JobID:         j.id,
 		Label:         j.label,
+		JobName:       j.jobName,
+		Params:        copyStringMap(j.params),
+		Cwd:           j.cwd,
+		PolicyHash:    j.policyHash,
+		ApprovalID:    j.approvalID,
+		OpHash:        j.opHash,
 		Project:       j.projectRoot,
 		Status:        j.status,
 		PID:           j.pid,
@@ -214,8 +238,10 @@ type JobManager struct {
 	loadedDir   string
 	notifyFn    jobNotifyFunc
 	notifyTTL   time.Duration
-	retryDelays []time.Duration
-	senderMu    sync.Mutex
+	retryDelays    []time.Duration
+	retainDuration time.Duration
+	maxRetained    int
+	senderMu       sync.Mutex
 	sender      *sess.GatewaySender
 	stopCh      chan struct{}
 	stopOnce    sync.Once
@@ -289,6 +315,12 @@ func (m *JobManager) Start(spec JobSpec) (JobSnapshot, error) {
 	job := &managedJob{
 		id:            id,
 		label:         strings.TrimSpace(spec.Label),
+		jobName:       strings.TrimSpace(spec.JobName),
+		params:        copyStringMap(spec.Params),
+		cwd:           strings.TrimSpace(spec.Cwd),
+		policyHash:    strings.TrimSpace(spec.PolicyHash),
+		approvalID:    strings.TrimSpace(spec.ApprovalID),
+		opHash:        strings.TrimSpace(spec.OpHash),
 		projectRoot:   spec.ProjectRoot,
 		status:        "running",
 		pid:           cmd.Process.Pid,
@@ -620,13 +652,36 @@ func (m *JobManager) List(projectFilter, statusFilter string) []JobSnapshot {
 	return out
 }
 
+// RunningCount returns the number of currently running jobs.
+func (m *JobManager) RunningCount() int {
+	m.ensureLoaded()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, j := range m.jobs {
+		j.mu.Lock()
+		if j.status == "running" {
+			n++
+		}
+		j.mu.Unlock()
+	}
+	return n
+}
+
 func (m *JobManager) Kill(id string) (JobSnapshot, error) {
+	snap, _, err := m.KillWithOutcome(id)
+	return snap, err
+}
+
+// KillWithOutcome terminates a running job and its process tree, returning
+// outcome: "killed", "already_finished", or "kill_timeout".
+func (m *JobManager) KillWithOutcome(id string) (JobSnapshot, string, error) {
 	m.ensureLoaded()
 	m.mu.Lock()
 	job, ok := m.jobs[id]
 	m.mu.Unlock()
 	if !ok {
-		return JobSnapshot{}, fmt.Errorf("job not found: %s", id)
+		return JobSnapshot{}, "", fmt.Errorf("job not found: %s", id)
 	}
 	job.mu.Lock()
 	running := job.status == "running"
@@ -635,14 +690,19 @@ func (m *JobManager) Kill(id string) (JobSnapshot, error) {
 	}
 	proc := job.proc
 	job.mu.Unlock()
-	if running && proc != nil {
+	if !running {
+		return job.snapshot(), "already_finished", nil
+	}
+	outcome := "killed"
+	if proc != nil {
 		_ = proc.Kill()
 		select {
 		case <-job.doneCh:
 		case <-time.After(3 * time.Second):
+			outcome = "kill_timeout"
 		}
 	}
-	return job.snapshot(), nil
+	return job.snapshot(), outcome, nil
 }
 
 type JobReadResult struct {
@@ -786,7 +846,24 @@ func (m *JobManager) StopAll() {
 	}
 }
 
+// SetRetention configures finished-job retention duration and max retained count.
+// Zero or negative values fall back to jobRetainDuration / jobMaxRetained.
+func (m *JobManager) SetRetention(dur time.Duration, maxRetained int) {
+	m.mu.Lock()
+	m.retainDuration = dur
+	m.maxRetained = maxRetained
+	m.mu.Unlock()
+}
+
 func (m *JobManager) pruneLocked(now time.Time) bool {
+	retainDur := m.retainDuration
+	if retainDur <= 0 {
+		retainDur = jobRetainDuration
+	}
+	maxRet := m.maxRetained
+	if maxRet <= 0 {
+		maxRet = jobMaxRetained
+	}
 	type fin struct {
 		id string
 		at time.Time
@@ -802,7 +879,7 @@ func (m *JobManager) pruneLocked(now time.Time) bool {
 		if !done {
 			continue
 		}
-		if now.Sub(finAt) > jobRetainDuration {
+		if now.Sub(finAt) > retainDur {
 			delete(m.jobs, id)
 			_ = os.Remove(logPath)
 			pruned = true
@@ -810,11 +887,11 @@ func (m *JobManager) pruneLocked(now time.Time) bool {
 		}
 		finished = append(finished, fin{id: id, at: finAt})
 	}
-	if len(finished) <= jobMaxRetained {
+	if len(finished) <= maxRet {
 		return pruned
 	}
 	sort.Slice(finished, func(i, j int) bool { return finished[i].at.Before(finished[j].at) })
-	for i := 0; i < len(finished)-jobMaxRetained; i++ {
+	for i := 0; i < len(finished)-maxRet; i++ {
 		if j, ok := m.jobs[finished[i].id]; ok {
 			delete(m.jobs, finished[i].id)
 			_ = os.Remove(j.logPath)
@@ -1062,5 +1139,37 @@ func HandleAdminJobs(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":   true,
 		"jobs": DefaultJobManager.List(r.URL.Query().Get("project"), r.URL.Query().Get("status")),
+	})
+}
+
+// HandleAdminJobKill handles POST /admin/jobs/{id}/kill on the local admin listener.
+func HandleAdminJobKill(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	if !requireAdminAuth(w, r) {
+		return
+	}
+	rest := strings.TrimPrefix(r.URL.Path, "/admin/jobs/")
+	id, ok := strings.CutSuffix(rest, "/kill")
+	id = strings.TrimSpace(id)
+	if !ok || !isValidJobID(id) {
+		http.Error(w, "bad request: expected /admin/jobs/{job_id}/kill", http.StatusBadRequest)
+		return
+	}
+	snap, outcome, err := DefaultJobManager.KillWithOutcome(id)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	Audit("admin.job_kill "+id+" "+outcome, nil)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":      true,
+		"outcome": outcome,
+		"job":     snap,
 	})
 }

@@ -58,6 +58,8 @@ var AllMCPTools = []string{
 	"muse.job_read",
 	"muse.job_kill",
 	"muse.job_list",
+	"muse.job_templates",
+	"muse.job_run",
 	"muse.batch",
 	"herdr.hc",
 }
@@ -81,6 +83,7 @@ type ApprovalPolicy struct {
 	Directories               []DirectoryRule           `json:"directories"`
 	Tools                     map[string]ToolOverride   `json:"tools,omitempty"`
 	CommandRules              []CommandPatternRule      `json:"command_rules,omitempty"`
+	ClosedJobs                *ClosedJobsPolicy         `json:"closed_jobs,omitempty"`
 }
 
 type PolicyDefaults struct {
@@ -552,6 +555,8 @@ func ValidatePolicy(raw []byte, opts ValidatePolicyOpts) PolicyValidationResult 
 		}
 	}
 
+	ValidateClosedJobsPolicy(&p, addErr, addWarn)
+
 	res.Policy = &p
 	return res
 }
@@ -698,6 +703,33 @@ func DiffPolicies(oldP, newP ApprovalPolicy) []PolicyDiffItem {
 	}
 	if len(oldP.CommandRules) != len(newP.CommandRules) {
 		add("command_rules.count", fmt.Sprint(len(oldP.CommandRules)), fmt.Sprint(len(newP.CommandRules)), "neutral")
+	}
+	oldCJ := oldP.ClosedJobs.IsEnabled()
+	newCJ := newP.ClosedJobs.IsEnabled()
+	if oldCJ != newCJ {
+		delta := "lower"
+		if oldCJ && !newCJ {
+			delta = "higher"
+		}
+		add("closed_jobs.enabled", fmt.Sprint(oldCJ), fmt.Sprint(newCJ), delta)
+	}
+	if oldP.ClosedJobs != nil || newP.ClosedJobs != nil {
+		add("closed_jobs.deny_raw_exec", fmt.Sprint(oldP.ClosedJobs.DenyRawExecEffective()), fmt.Sprint(newP.ClosedJobs.DenyRawExecEffective()), "neutral")
+		add("closed_jobs.allow_read_only_tools", fmt.Sprint(oldP.ClosedJobs.AllowReadOnlyEffective()), fmt.Sprint(newP.ClosedJobs.AllowReadOnlyEffective()), "neutral")
+		add("closed_jobs.require_approval_for_writes", fmt.Sprint(oldP.ClosedJobs.RequireApprovalForWritesEffective()), fmt.Sprint(newP.ClosedJobs.RequireApprovalForWritesEffective()), "neutral")
+		add("closed_jobs.disable_grants", fmt.Sprint(oldP.ClosedJobs.DisableGrantsEffective()), fmt.Sprint(newP.ClosedJobs.DisableGrantsEffective()), "neutral")
+		add("closed_jobs.disable_pause", fmt.Sprint(oldP.ClosedJobs.DisablePauseEffective()), fmt.Sprint(newP.ClosedJobs.DisablePauseEffective()), "neutral")
+		add("closed_jobs.herdr_control_mode", oldP.ClosedJobs.HerdrControlModeEffective(), newP.ClosedJobs.HerdrControlModeEffective(), "neutral")
+		var oldRet, newRet string
+		var oldMax, newMax int
+		if oldP.ClosedJobs != nil {
+			oldRet, oldMax = oldP.ClosedJobs.RetainDuration, oldP.ClosedJobs.MaxRetained
+		}
+		if newP.ClosedJobs != nil {
+			newRet, newMax = newP.ClosedJobs.RetainDuration, newP.ClosedJobs.MaxRetained
+		}
+		add("closed_jobs.retain_duration", oldRet, newRet, "neutral")
+		add("closed_jobs.max_retained", fmt.Sprint(oldMax), fmt.Sprint(newMax), "neutral")
 	}
 	return items
 }

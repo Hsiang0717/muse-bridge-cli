@@ -69,8 +69,16 @@ func ToolDefs() []any {
 			"inputSchema": obj(map[string]any{"job_id": str, "offset": num, "limit": num, "tail_lines": num, "project": proj, "approval_id": approvalID, "notify_session": notifySess}, "job_id")},
 		map[string]any{"name": "muse.job_kill", "description": "Terminate a background job and its entire process tree (scoped to project).",
 			"inputSchema": obj(map[string]any{"job_id": str, "project": proj, "approval_id": approvalID, "notify_session": notifySess}, "job_id")},
-		map[string]any{"name": "muse.job_list", "description": "List running and recent background jobs.",
+		map[string]any{"name": "muse.job_list", "description": "List running and recent background jobs (scoped to project).",
 			"inputSchema": obj(map[string]any{"status": str, "project": proj, "approval_id": approvalID, "notify_session": notifySess})},
+		map[string]any{"name": "muse.job_templates", "description": "List available user-defined closed job templates and their parameter schemas (read-only).",
+			"inputSchema": obj(map[string]any{"project": proj, "approval_id": approvalID, "notify_session": notifySess})},
+		map[string]any{"name": "muse.job_run", "description": "Run a user-defined closed job template by name with validated parameters (argv-only, no shell). Mutating jobs require single-use local approval.",
+			"inputSchema": obj(map[string]any{
+				"name": str, "params": map[string]any{"type": "object"},
+				"reason": str, "scope": str, "risk": str, "expected": str,
+				"label": str, "notify": boolean, "notify_session": str,
+				"project": proj, "approval_id": approvalID}, "name")},
 		map[string]any{"name": "muse.batch", "description": "Run multiple MCP tool calls in a single round trip with atomic pre-flight approval check (sequential by default; set parallel=true for pure read-only ops: muse.read, muse.job_status, muse.job_read, muse.job_list).",
 			"inputSchema": obj(map[string]any{
 				"ops":             map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
@@ -175,6 +183,10 @@ func callToolDirect(name, root string, args map[string]any) (string, error) {
 		return toolJobKill(root, args)
 	case "muse.job_list":
 		return toolJobList(root, args)
+	case "muse.job_templates":
+		return toolJobTemplates(root, args)
+	case "muse.job_run":
+		return toolJobRun(root, args)
 	case "herdr.hc":
 		return toolHerdrHC(root, args)
 	default:
@@ -402,6 +414,10 @@ func resolveExecDetachAfter(args map[string]any, timeout time.Duration) time.Dur
 
 func toolExec(root string, args map[string]any) (string, error) {
 	timeout := timeoutArg(args, 60*time.Second)
+	jobTimeout := DefaultJobTimeout
+	if _, hasExplicit := args["timeout_seconds"].(float64); hasExplicit {
+		jobTimeout = timeout
+	}
 	spec, err := parseExecSpec(root, args, timeout)
 	if err != nil {
 		return "", err
@@ -410,7 +426,7 @@ func toolExec(root string, args map[string]any) (string, error) {
 	res, err := RunExecSpecWithAutoDetach(spec, AutoDetachOpts{
 		Manager:       DefaultJobManager,
 		DetachAfter:   detachAfter,
-		JobTimeout:    DefaultJobTimeout,
+		JobTimeout:    jobTimeout,
 		IdleTimeout:   durationArg(args, "idle_timeout_seconds", 0, MaxJobTimeout),
 		ProjectRoot:   root,
 		Label:         strArg(args, "label"),
@@ -546,15 +562,73 @@ func toolJobKill(root string, args map[string]any) (string, error) {
 }
 
 func toolJobList(root string, args map[string]any) (string, error) {
-	projFilter := ""
-	if strings.TrimSpace(strArg(args, "project")) != "" {
-		projFilter = root
-	}
+	// Always scope to resolved project root to prevent cross-project job leakage.
+	projFilter := root
 	jobs := DefaultJobManager.List(projFilter, strArg(args, "status"))
 	if jobs == nil {
 		jobs = []JobSnapshot{}
 	}
 	b, err := json.Marshal(map[string]any{"jobs": jobs})
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+func toolJobTemplates(root string, args map[string]any) (string, error) {
+	pol := DefaultApprovalGate.ActiveClosedJobsPolicy()
+	list := ListClosedJobTemplates(pol)
+	b, err := json.Marshal(map[string]any{
+		"closed_jobs_enabled": pol.ClosedJobs.IsEnabled(),
+		"templates":           list,
+	})
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+func toolJobRun(root string, args map[string]any) (string, error) {
+	pol := DefaultApprovalGate.ActiveClosedJobsPolicy()
+	if pol.ClosedJobs != nil && pol.ClosedJobs.MaxConcurrentJobs > 0 {
+		if rc := DefaultJobManager.RunningCount(); rc >= pol.ClosedJobs.MaxConcurrentJobs {
+			return "", fmt.Errorf("max_concurrent_jobs reached (%d/%d); wait for a running job to finish or kill one", rc, pol.ClosedJobs.MaxConcurrentJobs)
+		}
+	}
+	rawParams, _ := args["params"].(map[string]any)
+	resolved, err := ResolveClosedJob(pol, root, strArg(args, "name"), rawParams)
+	if err != nil {
+		return "", err
+	}
+	label := strings.TrimSpace(strArg(args, "label"))
+	if label == "" {
+		label = resolved.Name
+	}
+	opHash, _ := ComputeOpHash("muse.job_run", root, args)
+	snap, err := DefaultJobManager.Start(JobSpec{
+		Exec: ExecSpec{
+			Argv:    resolved.Argv,
+			Dir:     resolved.Cwd,
+			Timeout: resolved.Timeout,
+			Env:     resolved.Env,
+		},
+		ProjectRoot:   root,
+		Label:         label,
+		JobName:       resolved.Name,
+		Params:        resolved.Params,
+		Cwd:           resolved.Cwd,
+		PolicyHash:    DefaultApprovalGate.ActivePolicyHash(),
+		ApprovalID:    strings.TrimSpace(strArg(args, "approval_id")),
+		OpHash:        opHash,
+		Timeout:       resolved.Timeout,
+		IdleTimeout:   resolved.IdleTimeout,
+		Notify:        boolArg(args, "notify", true),
+		NotifySession: strArg(args, "notify_session"),
+	})
+	if err != nil {
+		return "", err
+	}
+	b, err := json.Marshal(snap)
 	if err != nil {
 		return "", err
 	}

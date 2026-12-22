@@ -40,6 +40,9 @@ func (m tuiModel) handleKeyMsg(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if handled, cmd := m.handleApprovalEditorKey(msg); handled {
 		return m, cmd
 	}
+	if handled, cmd := m.handleJobManagerKey(msg); handled {
+		return m, cmd
+	}
 	if handled, cmd := m.handlePanelKey(msg); handled {
 		return m, cmd
 	}
