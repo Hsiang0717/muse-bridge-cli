@@ -46,6 +46,7 @@ var slashCommands = []slashCommand{
 	{"skill", "呼叫 Agent Skill", "<名稱> [參數]", "skill"},
 	{"clear", "清除畫面", "", "chat"},
 	{"restart", "就地重啟 TUI（套用新版並保留草稿）", "", "system"},
+	{"shutdown", "完整關閉 daemon、hc terminal 與背景任務（保留 autostart 設定）", "", "system"},
 	{"quit", "離開 Muse", "", "system"},
 }
 

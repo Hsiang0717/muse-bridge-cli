@@ -58,6 +58,10 @@ var progCell atomic.Pointer[tea.Program]
 // after the Bubble Tea program exits cleanly.
 var ErrRestartRequested = errors.New("restart requested")
 
+// ErrShutdownRequested signals the caller to run a full graceful shutdown
+// (daemon, hc terminal, managed jobs) after the TUI exits cleanly.
+var ErrShutdownRequested = errors.New("shutdown requested")
+
 // WireSessionHooks binds the session package's optional image-line renderer
 // to the TUI half-block preview helper. Call explicitly from cmd/muse/main.go
 // or TestMain so importing internal/tui has no cross-package init side effects.
@@ -1332,6 +1336,9 @@ func Run(sender *session.GatewaySender) error {
 	}
 	if fm, ok := finalModel.(tuiModel); ok && fm.restartRequested {
 		return ErrRestartRequested
+	}
+	if fm, ok := finalModel.(tuiModel); ok && fm.shutdownRequested {
+		return ErrShutdownRequested
 	}
 	return nil
 }

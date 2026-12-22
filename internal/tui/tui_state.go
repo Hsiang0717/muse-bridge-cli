@@ -260,9 +260,10 @@ type tuiModel struct {
 	herdrState string // last reported state
 	herdrErr   bool   // last reply errored
 
-	// /restart state (restart.go)
-	restartRequested bool
-	restoreSession   *session.Session
+	// /restart and /shutdown state (restart.go, shutdown.go)
+	restartRequested  bool
+	shutdownRequested bool
+	restoreSession    *session.Session
 
 	tuiScrollState
 	tuiComposeState

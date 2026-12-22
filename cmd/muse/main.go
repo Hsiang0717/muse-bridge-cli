@@ -104,6 +104,10 @@ func cmdWizard(projectArg string) int {
 			sender.Close()
 			return config.ReexecMuse(mcp.CurrentExePath(), nil)
 		}
+		if errors.Is(err, tui.ErrShutdownRequested) {
+			sender.Close()
+			return mcp.CmdShutdown(nil)
+		}
 		fmt.Println("error:", err)
 		return 1
 	}
@@ -314,6 +318,7 @@ func usage() {
   muse version        顯示建置版本（git hash）
   muse update <新exe> [--restart-terminal]  安全換版（驗證、備份、失敗回滾；不動 cookies/config/token）
   muse restart-terminal [--name muse]  重啟 Herdr hc terminal 並等 READY
+  muse shutdown|stop [--name muse] [--timeout seconds] [--json]  優雅關閉 daemon、hc terminal 與背景任務（保留 autostart）
   muse autostart [on|off|status]  開機自啟 file MCP daemon（登入後自動上線）
   muse approvals <status|lint|diff|unlock|reset|allow-dir>  管理本機授權閘門政策
   muse skills [list]  列出 Agent Skills（專案 .muse/skills、~/.muse/skills，相容 .claude/.agents）
@@ -375,6 +380,8 @@ func main() {
 		os.Exit(mcp.CmdUpdate(args[1:]))
 	case "restart-terminal":
 		os.Exit(mcp.CmdRestartTerminal(args[1:]))
+	case "shutdown", "stop":
+		os.Exit(mcp.CmdShutdown(args[1:]))
 	case "autostart":
 		os.Exit(mcp.CmdAutostart(args[1:]))
 	case "approvals":

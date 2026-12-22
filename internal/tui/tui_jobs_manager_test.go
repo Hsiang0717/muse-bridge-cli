@@ -145,3 +145,14 @@ func TestJobManagerInteractions(t *testing.T) {
 		}
 	}
 }
+
+func TestSlashShutdownSetsFlagAndQuits(t *testing.T) {
+	m := initialTUIModel(nil)
+	cmd := m.slash("/shutdown")
+	if cmd == nil {
+		t.Fatal("/shutdown must return tea.Quit cmd")
+	}
+	if !m.shutdownRequested {
+		t.Fatal("expected m.shutdownRequested = true")
+	}
+}

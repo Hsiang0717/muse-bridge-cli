@@ -182,6 +182,9 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 		_ = config.SaveRestartState(config.EnsureMuseHomeDir(), st)
 		m.restartRequested = true
 		return tea.Quit
+	case "/shutdown":
+		m.shutdownRequested = true
+		return tea.Quit
 	case "/quit", "/exit":
 		return tea.Quit
 	default:
