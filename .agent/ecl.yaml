@@ -56,7 +56,7 @@ clusters:
       - node: internal/tui/tui.go#L718-739
         symbol: refresh
         effect: Wraps sanitized conversation lines to m.view.Width and stores m.contentLines so viewport YOffset and selection extraction share one wrapped coordinate space.
-      - node: internal/tui/tui_view.go#L3-63
+      - node: internal/tui/tui_view.go#L3-65
         symbol: View
         effect: Renders header(2) -> updateBanner? -> body(highlight -> padBodyLeft -> scrollbar -> sidebar?) -> completionMenu? -> optionMenu? -> composer -> footer.
       - node: internal/tui/tui_scroll.go#L167-267
@@ -81,7 +81,7 @@ clusters:
       TUI live log visibility, and session-aware completion notify routing via injected
       session identity blocks.
     entrypoint:
-      id: internal/mcp/exec.go#L362-377
+      id: internal/mcp/exec.go#L430-445
       symbol: RunExecSpecWithAutoDetach
       anchor: "func RunExecSpecWithAutoDetach(spec ExecSpec, opts AutoDetachOpts) (ExecResult, error)"
     chain:
@@ -134,10 +134,10 @@ clusters:
       - node: internal/tui/tui_events.go#L96-108
         symbol: shouldReconcile
         effect: Drives state-aware safety-net history pulls (exponential error backoff, 3s active/warm, 60s idle, plus one-shot syncFollowUpDelay) instead of fixed polling.
-      - node: internal/tui/tui.go#L841-853
+      - node: internal/tui/tui.go#L843-868
         symbol: handleEventWakeMsg
         effect: Routes approvals.* directly, applies statusOnly updates without history fetch, coalesces busy/in-flight wakes via syncPending, and triggers syncCmd.
-      - node: internal/tui/tui.go#L843-853
+      - node: internal/tui/tui.go#L845-868
         symbol: handleSyncMsg
         effect: Renders synced messages, schedules one-shot syncFollowUpDelay when an event beat history commit, and drains queued syncPending.
       - node: internal/tui/tui_dedupe.go#L39-59
@@ -169,7 +169,7 @@ clusters:
       - node: internal/session/session_recovery.go#L87-144
         symbol: RecoverStaleSession
         effect: Clears stale session_id in config, recreates/re-resolves by title, persists the new binding, and populates oldID->live.ID remap for callers still holding oldID.
-      - node: internal/config/isolation.go#L93-96
+      - node: internal/config/isolation.go#L96-99
         symbol: IsGitWorktreeOfAny
         effect: Authorizes cross-worktree file MCP tool calls only after two-way .git <-> .git/worktrees/<name>/gitdir verification against whitelisted roots.
       - node: internal/i18n/i18n.go#L65-74

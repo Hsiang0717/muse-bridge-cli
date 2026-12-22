@@ -115,7 +115,7 @@ func (m tuiModel) Init() tea.Cmd {
 	if m.restoreSession != nil {
 		sessCmd = switchSessionCmd(m.sender, *m.restoreSession)
 	}
-	return tea.Batch(fetchApprovalsCmd(m.sender), tickCmd(), startEventsCmd(m),
+	return tea.Batch(fetchApprovalsCmd(m.sender), fetchLocalApprovalsCmd(), tickCmd(), startEventsCmd(m),
 		sessCmd, hcStatusCmd(), jobsCmd())
 }
 
@@ -751,6 +751,8 @@ func (m *tuiModel) refresh() {
 	}
 	if m.approvalActive() {
 		content += "\n" + m.approvalBox()
+	} else if m.localApprovalActive() {
+		content += "\n" + m.localApprovalBox()
 	}
 	// Last defense: whatever path produced these lines (slash
 	// output, shell blocks, errors, labels), no internal marker
@@ -844,6 +846,28 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case approvalsMsg:
 		m.handleApprovalsMsg(msg)
 		return m, nil
+	case localApprovalsMsg:
+		m.handleLocalApprovalsMsg(msg)
+		return m, nil
+	case localApprovalDecidedMsg:
+		m.handleLocalApprovalDecidedMsg(msg)
+		return m, fetchLocalApprovalsCmd()
+	case localApprovalModeMsg:
+		if msg.err != nil {
+			m.setNotice(i18n.T("授權模式更新失敗: ") + msg.err.Error())
+		} else {
+			m.localPending = msg.state.Pending
+			m.localGrants = msg.state.Grants
+			m.localPolicyStatus = msg.state.PolicyStatus
+			m.localProfile = msg.state.Profile
+			m.localLocked = msg.state.Locked
+			m.localPausedUntil = msg.state.PausedUntil
+			if msg.notice != "" {
+				m.setNotice(msg.notice)
+			}
+		}
+		m.refresh()
+		return m, nil
 	case approvalDecidedMsg:
 		m.deciding = false
 		if msg.err != nil {
@@ -921,7 +945,7 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *tuiModel) handleTickMsg() tea.Cmd {
-	cmds := []tea.Cmd{tickCmd(), auditCmd(), jobsCmd()}
+	cmds := []tea.Cmd{tickCmd(), auditCmd(), jobsCmd(), fetchLocalApprovalsCmd()}
 	if m.noticeTicks > 0 {
 		m.noticeTicks--
 		if m.noticeTicks == 0 {
@@ -1203,6 +1227,7 @@ func (m *tuiModel) handleApprovalsMsg(msg approvalsMsg) {
 	} else if changed && !m.deciding {
 		// New or changed request: (re)open and require fresh choice.
 		m.pickerOpen = true
+		m.pickerOpenedAt = time.Now()
 		m.resetScrollToBottom()
 		m.pickerIdx = 0
 		m.pickerDetail = false

@@ -165,13 +165,14 @@ func (s *tuiSyncState) resetSessionSync(now time.Time) {
 
 // tuiApprovalState owns the approval picker modal (approvals.go).
 type tuiApprovalState struct {
-	pending       []protocol.Approval
-	pickerOpen    bool
-	pickerIdx     int
-	pickerDetail  bool
-	deciding      bool
-	approvalErr   string
-	lastPollError bool
+	pending        []protocol.Approval
+	pickerOpen     bool
+	pickerIdx      int
+	pickerDetail   bool
+	pickerOpenedAt time.Time
+	deciding       bool
+	approvalErr    string
+	lastPollError  bool
 }
 
 func (s tuiApprovalState) approvalActive() bool {
@@ -266,6 +267,7 @@ type tuiModel struct {
 	tuiComposeState
 	tuiSyncState
 	tuiApprovalState
+	tuiLocalApprovalState
 	tuiOptionState
 	tuiActivityState
 	tuiOverlayState

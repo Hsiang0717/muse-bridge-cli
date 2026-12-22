@@ -34,6 +34,9 @@ func (m tuiModel) handleKeyMsg(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if handled, cmd := m.handleApprovalKey(msg); handled {
 		return m, cmd
 	}
+	if handled, cmd := m.handleLocalApprovalKey(msg); handled {
+		return m, cmd
+	}
 	if handled, cmd := m.handlePanelKey(msg); handled {
 		return m, cmd
 	}
@@ -238,6 +241,9 @@ func (m *tuiModel) handleApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		return true, nil
 	case "enter":
 		if m.deciding || len(a.Options) == 0 {
+			return true, nil
+		}
+		if time.Since(m.pickerOpenedAt) < approvalEnterDebounce {
 			return true, nil
 		}
 		opt := a.Options[m.pickerIdx]
@@ -534,11 +540,18 @@ func (m *tuiModel) handleComposerKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	case "f2":
 		if len(m.pending) > 0 {
 			m.pickerOpen = true
+			m.pickerOpenedAt = time.Now()
 			m.comp = completionState{}
 			m.layout()
 			m.refresh()
 		}
 		return true, nil
+	case "f3":
+		if len(m.localPending) > 0 || m.localPolicyStatus == "hash_mismatch" || m.localPolicyStatus == "corrupt" {
+			m.openLocalApprovalModal()
+			return true, fetchLocalApprovalsCmd()
+		}
+		return true, m.openApprovalsStatusPanel()
 	case "!":
 		// Bash mode: ! on an empty input switches the prompt glyph to !;
 		// the ! itself is not part of the command.

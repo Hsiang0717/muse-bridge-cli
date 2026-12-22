@@ -1055,7 +1055,7 @@ func HandleAdminJobs(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "GET only", http.StatusMethodNotAllowed)
 		return
 	}
-	if !requireBearerAuth(w, r) {
+	if !requireAdminAuth(w, r) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

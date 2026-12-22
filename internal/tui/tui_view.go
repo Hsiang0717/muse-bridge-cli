@@ -24,6 +24,8 @@ func (m *tuiModel) approvalBox() string {
 	a := m.pending[0]
 	inner := max(m.view.Width()-4, 20) // border 2 + padding 2
 	var lines []string
+	countBadge := i18n.Tf("待確認：官方 %d 件 / 本機 %d 件", len(m.pending), len(m.localPending))
+	lines = append(lines, wrapLine(warnStyle.Render(i18n.T("[官方雲端 · 付款／帳密／對外連線]"))+"  "+subtleStyle.Render(countBadge), inner)...)
 	lines = append(lines, wrapLine(warnStyle.Render(i18n.T("⚠ 核准請求: "))+accentStyle.Render(session.SanitizeDisplayText(a.Title)), inner)...)
 	if m.pickerDetail && a.Detail != "" {
 		for _, dl := range strings.Split(session.SanitizeDisplayText(a.Detail), "\n") {
@@ -203,6 +205,15 @@ func (m tuiModel) buildStatusText() string {
 		status = i18n.T("核准請求待決定（Esc 關閉、F2 重開）")
 	} else if len(m.pending) > 0 {
 		status = fmt.Sprintf(i18n.T("%d 個核准請求待處理，按 F2 開啟"), len(m.pending))
+	} else if m.localApprovalActive() {
+		status = i18n.T("本機授權待決定（Esc 暫收、F3 重開）")
+	} else if len(m.localPending) > 0 {
+		status = i18n.Tf("%d 個本機授權待處理，按 F3 開啟", len(m.localPending))
+	}
+	if m.localPausedUntil != "" {
+		status = warnStyle.Render(i18n.T("[授權暫停中]")) + " · " + status
+	} else if m.localLocked || m.localPolicyStatus == "corrupt" || m.localPolicyStatus == "hash_mismatch" {
+		status = warnStyle.Render(i18n.T("[授權已鎖定]")) + " · " + status
 	}
 	if agents := activeAgentsSummary(m.hc.Agents, os.Getenv("HC_TERMINAL_ID")); agents != "" {
 		status += " · " + agents
@@ -424,7 +435,7 @@ func (m tuiModel) View() tea.View {
 	v := tea.NewView(fitFrame(parts, m.width, m.height))
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
-	if m.composer.Focused() && !m.panel.Open && !m.showShortcuts && !m.approvalActive() {
+	if m.composer.Focused() && !m.panel.Open && !m.showShortcuts && !m.approvalActive() && !m.localApprovalActive() {
 		firstInputRow := m.height - 1 - len(cr.Rows)
 		offsetX := lipgloss.Width(m.promptGlyph())
 		if m.composerFramed() {

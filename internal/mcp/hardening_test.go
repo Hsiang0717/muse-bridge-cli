@@ -82,31 +82,55 @@ func TestBoundedBufferCapsOutput(t *testing.T) {
 }
 
 func TestHandleAdminRootAuthAndSwitch(t *testing.T) {
-	const tok = "test-secret-token-123456"
-	withServeToken(t, tok)
-	withServeRoot(t, GetServeRoot())
-
+	const admTok = "test-admin-secret-token-123456"
+	const museTok = "test-mcp-secret-token-123456"
 	newRoot := t.TempDir()
+	withTempConfig(t, newRoot)
+	withServeToken(t, museTok)
+	withAdminToken(t, admTok)
+	withServeRoot(t, GetServeRoot())
+	cfg.MutateForTest(func(c *cfg.Config) {
+		c.Projects = []cfg.Project{{Name: "registered", Path: newRoot}}
+	})
+
 	body := []byte(`{"root":"` + filepath.ToSlash(newRoot) + `"}`)
 
 	// Unauthorized request must fail.
-	req := httptest.NewRequest(http.MethodPost, "/admin/root", bytes.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/admin/root", bytes.NewReader(body))
 	w := httptest.NewRecorder()
 	HandleAdminRoot(w, req)
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401, got %d", w.Code)
 	}
 
-	// Authorized request updates root.
-	req = httptest.NewRequest(http.MethodPost, "/admin/root", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+tok)
+	// MCP bearer token must NOT work on admin endpoints.
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1/admin/root", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+museTok)
+	w = httptest.NewRecorder()
+	HandleAdminRoot(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for muse token on admin endpoint, got %d", w.Code)
+	}
+
+	// Unregistered directory must be rejected (403).
+	unreg := t.TempDir()
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1/admin/root", bytes.NewReader([]byte(`{"root":"`+filepath.ToSlash(unreg)+`"}`)))
+	req.Header.Set("Authorization", "Bearer "+admTok)
+	w = httptest.NewRecorder()
+	HandleAdminRoot(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for unregistered root, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// Authorized request with registered root updates serveRoot.
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1/admin/root", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+admTok)
 	w = httptest.NewRecorder()
 	HandleAdminRoot(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
 	}
-	absNew, _ := filepath.Abs(newRoot)
-	if GetServeRoot() != absNew {
-		t.Fatalf("expected root %s, got %s", absNew, GetServeRoot())
+	if !cfg.SamePath(GetServeRoot(), newRoot) {
+		t.Fatalf("expected root %s, got %s", newRoot, GetServeRoot())
 	}
 }

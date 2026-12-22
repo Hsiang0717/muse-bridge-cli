@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
 
 	cfg "muse/internal/config"
@@ -47,18 +46,43 @@ type DaemonProbe struct {
 // daemon (200 on /admin/status), a legacy muse binary (404 on
 // /admin/status), and nothing listening (connection refused).
 func ProbeFileMCPDetail(baseURL, token string) DaemonProbe {
+	explicitURL := baseURL != ""
 	if baseURL == "" {
-		baseURL = MCPDefaultURL
+		baseURL = ReadAdminAddr()
 	}
 	if token == "" {
-		token = ReadExistingToken()
+		token = ReadExistingAdminToken()
 	}
-	req, err := http.NewRequest(http.MethodGet, strings.TrimRight(baseURL, "/")+"/admin/status", nil)
+	if baseURL != "" {
+		client, targetBase := newAdminHTTPClient(baseURL, 500*time.Millisecond)
+		req, err := http.NewRequest(http.MethodGet, targetBase+"/admin/status", nil)
+		if err == nil {
+			if token != "" {
+				req.Header.Set("Authorization", "Bearer "+token)
+			}
+			if resp, doErr := client.Do(req); doErr == nil {
+				defer resp.Body.Close()
+				if resp.StatusCode == http.StatusOK {
+					var st DaemonStatus
+					if json.NewDecoder(resp.Body).Decode(&st) == nil && st.OK {
+						return DaemonProbe{Reachable: true, Status: st}
+					}
+				}
+				return DaemonProbe{Reachable: true, Legacy: true}
+			}
+		}
+	}
+	if explicitURL {
+		return DaemonProbe{}
+	}
+	// Fallback probe on legacy :8765 MCP port to detect an older binary that
+	// predates the separated admin listener.
+	req, err := http.NewRequest(http.MethodGet, MCPDefaultURL+"/admin/status", nil)
 	if err != nil {
 		return DaemonProbe{}
 	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+	if tok := ReadExistingToken(); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 	client := &http.Client{Timeout: 500 * time.Millisecond}
 	resp, err := client.Do(req)
@@ -69,11 +93,9 @@ func ProbeFileMCPDetail(baseURL, token string) DaemonProbe {
 	if resp.StatusCode == http.StatusOK {
 		var st DaemonStatus
 		if json.NewDecoder(resp.Body).Decode(&st) == nil && st.OK {
-			return DaemonProbe{Reachable: true, Status: st}
+			return DaemonProbe{Reachable: true, Legacy: true, Status: st}
 		}
 	}
-	// Any HTTP response on :8765 means something is listening (likely an
-	// older muse binary that predates /admin/status).
 	return DaemonProbe{Reachable: true, Legacy: true}
 }
 
@@ -81,20 +103,20 @@ func ProbeFileMCPDetail(baseURL, token string) DaemonProbe {
 // drain in-flight requests and exit via POST /admin/shutdown.
 func RequestDaemonShutdown(baseURL, token string) bool {
 	if baseURL == "" {
-		baseURL = MCPDefaultURL
+		baseURL = ReadAdminAddr()
 	}
 	if token == "" {
-		token = ReadExistingToken()
+		token = ReadExistingAdminToken()
 	}
-	if token == "" {
+	if baseURL == "" || token == "" {
 		return false
 	}
-	req, err := http.NewRequest(http.MethodPost, strings.TrimRight(baseURL, "/")+"/admin/shutdown", nil)
+	client, targetBase := newAdminHTTPClient(baseURL, 2*time.Second)
+	req, err := http.NewRequest(http.MethodPost, targetBase+"/admin/shutdown", nil)
 	if err != nil {
 		return false
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	client := &http.Client{Timeout: 2 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return false
@@ -152,11 +174,11 @@ func CurrentExePath() string {
 // synced to rootDir; when false (e.g. `muse terminal --project`), the
 // daemon's default root is left untouched.
 func EnsureFileMCPDaemon(rootDir string) (*FileMCPInfo, error) {
-	return EnsureFileMCPDaemonWith(rootDir, MCPDefaultURL, CurrentExePath(), SpawnFileMCPDaemon, 5*time.Second, true)
+	return EnsureFileMCPDaemonWith(rootDir, "", CurrentExePath(), SpawnFileMCPDaemon, 5*time.Second, true)
 }
 
 func EnsureFileMCPDaemonNoSync(rootDir string) (*FileMCPInfo, error) {
-	return EnsureFileMCPDaemonWith(rootDir, MCPDefaultURL, CurrentExePath(), SpawnFileMCPDaemon, 5*time.Second, false)
+	return EnsureFileMCPDaemonWith(rootDir, "", CurrentExePath(), SpawnFileMCPDaemon, 5*time.Second, false)
 }
 
 func EnsureFileMCPDaemonWith(rootDir, baseURL, exePath string, spawn DaemonSpawnFunc, timeout time.Duration, syncRoot bool) (*FileMCPInfo, error) {
@@ -164,16 +186,24 @@ func EnsureFileMCPDaemonWith(rootDir, baseURL, exePath string, spawn DaemonSpawn
 	if err != nil {
 		return nil, err
 	}
-	tokPath, tok, err := EnsureServeToken()
+	tokPath, _, err := EnsureServeToken()
+	if err != nil {
+		return nil, err
+	}
+	_, admTok, err := EnsureAdminToken()
 	if err != nil {
 		return nil, err
 	}
 	info := &FileMCPInfo{Root: abs, TokenPath: tokPath}
 
-	pr := ProbeFileMCPDetail(baseURL, tok)
-	if pr.Reachable {
+	pr := ProbeFileMCPDetail(baseURL, admTok)
+	if pr.Reachable && !pr.Legacy {
 		if syncRoot {
-			SyncServeRootTo(baseURL, tok, abs)
+			target := baseURL
+			if target == "" {
+				target = ReadAdminAddr()
+			}
+			SyncServeRootTo(target, admTok, abs)
 		}
 		info.ServeURL = pr.Status.URL
 		SetFileMCPState(FileMCPState{
@@ -193,8 +223,8 @@ func EnsureFileMCPDaemonWith(rootDir, baseURL, exePath string, spawn DaemonSpawn
 
 	deadline := time.Now().Add(timeout)
 	for {
-		pr = ProbeFileMCPDetail(baseURL, tok)
-		if pr.Reachable {
+		pr = ProbeFileMCPDetail(baseURL, admTok)
+		if pr.Reachable && !pr.Legacy {
 			info.ServeURL = pr.Status.URL
 			SetFileMCPState(FileMCPState{
 				Attempted: true, Running: true, Daemon: true,
@@ -215,7 +245,7 @@ func EnsureFileMCPDaemonWith(rootDir, baseURL, exePath string, spawn DaemonSpawn
 // daemon, starts a fresh one using exePath, and waits until it answers
 // /admin/status.
 func RestartFileMCPDaemon(exePath string, run HCRunner, timeout time.Duration) error {
-	return RestartFileMCPDaemonWith(MCPDefaultURL, ReadExistingToken(), exePath, run, nil, timeout)
+	return RestartFileMCPDaemonWith("", ReadExistingAdminToken(), exePath, run, nil, timeout)
 }
 
 func RestartFileMCPDaemonWith(baseURL, token, exePath string, run HCRunner, spawn DaemonSpawnFunc, timeout time.Duration) error {

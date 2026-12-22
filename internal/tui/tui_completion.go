@@ -38,6 +38,7 @@ var slashCommands = []slashCommand{
 	{"lang", "切換介面語言 / Switch UI language", "[zh-TW|en]", "ui"},
 	{"sidebar", "開關右側即時狀態欄（寬螢幕 >= 116 欄）", "", "ui"},
 	{"jobs", "背景長時間任務清單（Enter 看執行 log）", "[job-id]", "tools"},
+	{"approvals", "本機授權閘門狀態與控制（status/lock/unlock/pause/revoke）", "[status|lock|unlock|pause|revoke]", "tools"},
 	{"diff", "檢視近期檔案修改 diff（預設摺疊，expand/collapse 切換）", "[expand|collapse]", "tools"},
 	{"bell", "回覆完成鈴聲開關", "[on|off]", "ui"},
 	{"agents", "顯示 AGENTS.md 常駐指令（reload 重新注入）", "[reload]", "project"},

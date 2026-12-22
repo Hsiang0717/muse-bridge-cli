@@ -1,0 +1,1563 @@
+package mcp
+
+// Core Approval Gate engine (Phase 1 cross-platform Global MVP):
+//   - Single-source 5-layer policy evaluation (hard blacklist -> sensitive path /
+//     auto-exec config -> custom command rules -> per-tool override -> directory
+//     whitelist + category/risk defaults + profile + memory grants).
+//   - Canonical op_hash binding approval_id to exact semantic & control fields.
+//   - Triple TTL checked against BOTH monotonic elapsed time and wall-clock.
+//   - Opaque CSPRNG approval_id (128-bit) and nonce (256-bit); nonce is NEVER
+//     returned to the MCP caller — only delivered over the local admin channel.
+//   - Atomic approved_once -> consumed transition prevents concurrent double use.
+//   - All Phase 1 grants live strictly in memory and reset on daemon restart.
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	cfg "muse/internal/config"
+)
+
+const (
+	StatePending      = "pending"
+	StateApprovedOnce = "approved_once"
+	StateConsumed     = "consumed"
+	StateDenied       = "denied"
+	StateExpired      = "expired"
+
+	DecisionApproveOnce       = "approve_once"
+	DecisionApproveGrant      = "approve_grant"
+	DecisionApprovePersistent = "approve_persistent"
+	DecisionDenyOnce          = "deny_once"
+	DecisionDenyPersistent    = "deny_persistent"
+
+	tuiHeartbeatTTL = 15 * time.Second
+)
+
+// herdrReadOnlyAllowlist defines the only herdr.hc invocations permitted without
+// interactive confirmation (aligned with `hc --help`). No leading flags or stdin.
+var herdrReadOnlySingle = map[string]bool{
+	"ls":        true,
+	"get":       true,
+	"read":      true,
+	"templates": true,
+	"schema":    true,
+}
+
+func isHerdrReadOnly(argv []string, stdin string) bool {
+	if len(argv) == 0 || strings.TrimSpace(stdin) != "" {
+		return false
+	}
+	if strings.HasPrefix(argv[0], "-") {
+		return false
+	}
+	sub := strings.ToLower(argv[0])
+	if herdrReadOnlySingle[sub] {
+		return true
+	}
+	if len(argv) >= 2 && !strings.HasPrefix(argv[1], "-") {
+		sub2 := strings.ToLower(argv[1])
+		if (sub == "server" && sub2 == "status") || (sub == "machine" && sub2 == "ls") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasHerdrAttach(argv []string) bool {
+	for _, a := range argv {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		return strings.EqualFold(a, "attach")
+	}
+	return false
+}
+
+// ApprovalError is returned by CallTool / batch pre-flight for structured gate
+// denials and approval_required responses. JSON never contains nonce.
+type ApprovalError struct {
+	Code       string         `json:"code"` // approval_required | approval_denied | approval_unavailable | approval_expired | approval_invalid | approval_queue_full
+	ApprovalID string         `json:"approval_id,omitempty"`
+	Summary    string         `json:"summary,omitempty"`
+	Risk       string         `json:"risk,omitempty"`
+	RuleID     string         `json:"rule_id,omitempty"`
+	ExpiresAt  string         `json:"expires_at,omitempty"`
+	Guidance   string         `json:"guidance,omitempty"`
+	PolicyInfo map[string]any `json:"policy_summary,omitempty"`
+	DeniedOps  []BatchDenial  `json:"denied_ops,omitempty"`
+}
+
+func (e *ApprovalError) Error() string {
+	b, err := json.Marshal(e)
+	if err != nil {
+		return e.Code + ": " + e.Summary
+	}
+	return string(b)
+}
+
+type BatchDenial struct {
+	Index  int    `json:"index"`
+	Tool   string `json:"tool"`
+	RuleID string `json:"rule_id"`
+	Reason string `json:"reason"`
+}
+
+// PendingApproval represents an awaiting-user or approved_once request inside
+// the daemon. Nonce is serialized ONLY on local admin API responses.
+type PendingApproval struct {
+	ID              string             `json:"id"`
+	Nonce           string             `json:"nonce,omitempty"`
+	State           string             `json:"state"`
+	OpHash          string             `json:"op_hash"`
+	Tool            string             `json:"tool"`
+	Category        string             `json:"category"`
+	Risk            string             `json:"risk"`
+	RuleID          string             `json:"rule_id"`
+	Project         string             `json:"project"`
+	Summary         string             `json:"summary"`
+	TargetDir       string             `json:"target_dir,omitempty"`
+	CommandOrPath   string             `json:"command_or_path,omitempty"`
+	Questions       ThreeQuestions     `json:"questions"`
+	AgentNote       *ExecDeclaration   `json:"agent_note,omitempty"`
+	Contradiction   bool               `json:"contradiction,omitempty"`
+	ContradictCode  string             `json:"contradict_code,omitempty"`
+	BatchItems      []string           `json:"batch_items,omitempty"`
+	AllowGrant      bool               `json:"allow_grant"`
+	AllowPersistent bool               `json:"allow_persistent"`
+	MaxGrantTTL     time.Duration      `json:"max_grant_ttl_ns,omitempty"`
+	PendingTTL      time.Duration      `json:"pending_ttl_ns,omitempty"`
+	ExecTTL         time.Duration      `json:"exec_ttl_ns,omitempty"`
+	GrantKey        string             `json:"grant_key,omitempty"`
+	CreatedAt       time.Time          `json:"created_at"`
+	ExpiresAt       time.Time          `json:"expires_at"`
+	ExecExpiresAt   time.Time          `json:"exec_expires_at,omitempty"`
+	createdMono     time.Time
+	execApprovedAt  time.Time
+}
+
+// MemoryGrant is a Phase 1-3 strictly in-memory global grant (cleared on restart).
+type MemoryGrant struct {
+	ID         string        `json:"id"`
+	Action     string        `json:"action"` // allow | deny
+	Key        string        `json:"key"`
+	Tool       string        `json:"tool"`
+	Risk       string        `json:"risk"`
+	Summary    string        `json:"summary"`
+	Persistent bool          `json:"persistent,omitempty"`
+	CreatedAt  time.Time     `json:"created_at"`
+	ExpiresAt  time.Time     `json:"expires_at,omitempty"`
+	ttl        time.Duration
+	createdM   time.Time
+}
+
+func (g *MemoryGrant) isExpired(now time.Time) bool {
+	if g.Persistent {
+		return false
+	}
+	if !g.ExpiresAt.IsZero() && now.After(g.ExpiresAt) {
+		return true
+	}
+	if g.ttl > 0 && time.Since(g.createdM) > g.ttl {
+		return true
+	}
+	return false
+}
+
+func (p *PendingApproval) isPendingExpired(now time.Time) bool {
+	if !p.ExpiresAt.IsZero() && now.After(p.ExpiresAt) {
+		return true
+	}
+	if p.PendingTTL > 0 && time.Since(p.createdMono) > p.PendingTTL {
+		return true
+	}
+	return false
+}
+
+func (p *PendingApproval) isExecExpired(now time.Time) bool {
+	if !p.ExecExpiresAt.IsZero() && now.After(p.ExecExpiresAt) {
+		return true
+	}
+	if p.ExecTTL > 0 && !p.execApprovedAt.IsZero() && time.Since(p.execApprovedAt) > p.ExecTTL {
+		return true
+	}
+	return false
+}
+
+type DecideRequest struct {
+	ID                string `json:"id"`
+	Nonce             string `json:"nonce"`
+	Decision          string `json:"decision"`
+	TTL               string `json:"ttl,omitempty"`
+	ConfirmPersistent bool   `json:"confirm_persistent,omitempty"`
+	WhitelistAdd      bool   `json:"whitelist_add,omitempty"`
+}
+
+type DecideResult struct {
+	OK            bool   `json:"ok"`
+	Code          string `json:"code"` // decided | already_decided | expired | invalid
+	Decision      string `json:"decision,omitempty"`
+	Tool          string `json:"tool,omitempty"`
+	Risk          string `json:"risk,omitempty"`
+	Summary       string `json:"summary,omitempty"`
+	GrantID       string `json:"grant_id,omitempty"`
+	ExpiresInMin  int    `json:"expires_in_min,omitempty"`
+	Persistent    bool   `json:"persistent,omitempty"`
+	ExecExpiresAt string `json:"exec_expires_at,omitempty"`
+	Message       string `json:"message,omitempty"`
+}
+
+type EvalOutcome struct {
+	Mode            string // allow | ask | deny
+	Category        string
+	Risk            string
+	RuleID          string
+	Project         string
+	Summary         string
+	CommandOrPath   string
+	TargetDir       string
+	Questions       ThreeQuestions
+	AgentNote       *ExecDeclaration
+	Contradiction   bool
+	ContradictCode  string
+	AllowGrant      bool
+	AllowPersistent bool
+	PendingTTL      time.Duration
+	ExecTTL         time.Duration
+	MaxGrantTTL     time.Duration
+	GrantKey        string
+	Guidance        string
+	PolicyInfo      map[string]any
+}
+
+type ApprovalGate struct {
+	mu                sync.Mutex
+	initialized       bool
+	policy            ApprovalPolicy
+	pendingPolicy     *ApprovalPolicy
+	policyStatus      string // ok | hash_mismatch | corrupt
+	policyHash        string
+	baselineHash      string
+	policyDiff        []PolicyDiffItem
+	policyIssues      []PolicyIssue
+	locked            bool
+	pauseUntil        time.Time
+	pauseMono         time.Time
+	pauseDur          time.Duration
+	pending           map[string]*PendingApproval
+	grants            map[string]*MemoryGrant
+	lastTUIHeartbeat  time.Time
+	tuiOnlineOverride *bool
+}
+
+func NewApprovalGate() *ApprovalGate {
+	return &ApprovalGate{
+		policy:       DefaultApprovalPolicy(nil, ""),
+		policyStatus: "ok",
+		pending:      map[string]*PendingApproval{},
+		grants:       map[string]*MemoryGrant{},
+	}
+}
+
+var DefaultApprovalGate = NewApprovalGate()
+
+func randomHex(nBytes int) string {
+	b := make([]byte, nBytes)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("%x", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b)
+}
+
+func (g *ApprovalGate) InitFromDisk() {
+	dir := cfg.EnsureMuseHomeDir()
+	projects, current := cfg.FreshProjects()
+	loaded := LoadPolicyWithIntegrity(dir, projects, current)
+	g.mu.Lock()
+	g.policy = loaded.Policy
+	g.pendingPolicy = loaded.PendingPolicy
+	g.policyStatus = loaded.Status
+	g.policyHash = loaded.SHA256
+	g.baselineHash = loaded.BaselineHash
+	g.policyDiff = loaded.Diff
+	g.policyIssues = loaded.Issues
+	g.initialized = true
+	// Restart always clears pending/approved_once/grants (fail-closed).
+	g.pending = map[string]*PendingApproval{}
+	g.grants = map[string]*MemoryGrant{}
+	g.mu.Unlock()
+}
+
+func (g *ApprovalGate) ensureInitLocked() {
+	if g.initialized {
+		return
+	}
+	dir := cfg.EnsureMuseHomeDir()
+	projects, current := cfg.FreshProjects()
+	loaded := LoadPolicyWithIntegrity(dir, projects, current)
+	g.policy = loaded.Policy
+	g.pendingPolicy = loaded.PendingPolicy
+	g.policyStatus = loaded.Status
+	g.policyHash = loaded.SHA256
+	g.baselineHash = loaded.BaselineHash
+	g.policyDiff = loaded.Diff
+	g.policyIssues = loaded.Issues
+	g.initialized = true
+}
+
+func (g *ApprovalGate) SetPolicyForTest(p ApprovalPolicy) {
+	g.mu.Lock()
+	g.policy = p
+	g.policyStatus = "ok"
+	g.pendingPolicy = nil
+	g.policyDiff = nil
+	g.locked = false
+	g.pauseUntil = time.Time{}
+	g.pauseDur = 0
+	g.pending = map[string]*PendingApproval{}
+	g.grants = map[string]*MemoryGrant{}
+	g.initialized = true
+	g.mu.Unlock()
+}
+
+func (g *ApprovalGate) SetTUIOnlineForTest(online bool) {
+	g.mu.Lock()
+	v := online
+	g.tuiOnlineOverride = &v
+	g.mu.Unlock()
+}
+
+func (g *ApprovalGate) ClearTUIOnlineOverride() {
+	g.mu.Lock()
+	g.tuiOnlineOverride = nil
+	g.mu.Unlock()
+}
+
+func (g *ApprovalGate) TouchTUIHeartbeat() {
+	g.mu.Lock()
+	g.lastTUIHeartbeat = time.Now()
+	g.mu.Unlock()
+}
+
+func (g *ApprovalGate) isTUIOnlineLocked(now time.Time) bool {
+	if g.tuiOnlineOverride != nil {
+		return *g.tuiOnlineOverride
+	}
+	return !g.lastTUIHeartbeat.IsZero() && now.Sub(g.lastTUIHeartbeat) <= tuiHeartbeatTTL
+}
+
+func (g *ApprovalGate) isPausedLocked(now time.Time) bool {
+	if g.pauseUntil.IsZero() {
+		return false
+	}
+	if now.After(g.pauseUntil) || (g.pauseDur > 0 && time.Since(g.pauseMono) > g.pauseDur) {
+		g.pauseUntil = time.Time{}
+		g.pauseDur = 0
+		return false
+	}
+	return true
+}
+
+func (g *ApprovalGate) pruneLocked(now time.Time) {
+	for id, p := range g.pending {
+		switch p.State {
+		case StatePending:
+			if p.isPendingExpired(now) {
+				p.State = StateExpired
+				delete(g.pending, id)
+				RecordApprovalAudit(ApprovalAuditRecord{Event: "expired", Tool: p.Tool, ApprovalID: id, Risk: p.Risk, RuleID: p.RuleID, Project: p.Project})
+			}
+		case StateApprovedOnce:
+			if p.isExecExpired(now) {
+				p.State = StateExpired
+				// Keep record briefly? Delete and let callers get expired/unknown.
+			}
+		case StateConsumed, StateDenied, StateExpired:
+			if now.Sub(p.CreatedAt) > 2*time.Hour {
+				delete(g.pending, id)
+			}
+		}
+	}
+	for id, gr := range g.grants {
+		if gr.isExpired(now) {
+			delete(g.grants, id)
+		}
+	}
+}
+
+// IsToolExposed reports whether tool is exposed in tools/list and callable.
+func (g *ApprovalGate) IsToolExposed(name string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.ensureInitLocked()
+	if ov, ok := g.policy.Tools[name]; ok && ov.Exposure == ExposureHidden {
+		return false
+	}
+	return true
+}
+
+func parseDurOr(raw string, fallback time.Duration) time.Duration {
+	if d, err := time.ParseDuration(strings.TrimSpace(raw)); err == nil && d > 0 {
+		return d
+	}
+	return fallback
+}
+
+func toolCategory(tool string) string {
+	switch tool {
+	case "muse.read":
+		return "read"
+	case "muse.job_status", "muse.job_read", "muse.job_list":
+		return "job_read"
+	case "muse.write", "muse.edit":
+		return "write"
+	case "muse.exec", "muse.job_start":
+		return "exec"
+	case "muse.job_kill":
+		return "job"
+	case "herdr.hc":
+		return "herdr"
+	case "muse.batch":
+		return "batch"
+	default:
+		return "unknown"
+	}
+}
+
+func (g *ApprovalGate) lookupDirectoryPermsLocked(targetPath string) (DirectoryPerms, bool) {
+	if targetPath == "" {
+		return g.policy.UnlistedDirectoryDefaults, false
+	}
+	canon, err := cfg.CanonicalizePath(targetPath)
+	if err != nil {
+		return DirectoryPerms{Read: ModeAsk, Write: ModeDeny, ExecCwd: ModeDeny}, false
+	}
+	bestLen := -1
+	best := g.policy.UnlistedDirectoryDefaults
+	found := false
+	for _, d := range g.policy.Directories {
+		dCanon, derr := cfg.CanonicalizePath(d.Path)
+		if derr != nil {
+			dCanon = filepath.Clean(d.Path)
+		}
+		if cfg.IsWithinRoot(dCanon, canon) {
+			if len(dCanon) > bestLen {
+				bestLen = len(dCanon)
+				best = DirectoryPerms{Read: d.Read, Write: d.Write, ExecCwd: d.ExecCwd}
+				found = true
+			}
+		}
+	}
+	return best, found
+}
+
+func stricterMode(a, b string) string {
+	rank := map[string]int{ModeAllow: 0, ModeAsk: 1, ModeDeny: 2}
+	if rank[b] > rank[a] {
+		return b
+	}
+	return a
+}
+
+func canonicalizeValue(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		keys := make([]string, 0, len(t))
+		for k := range t {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		out := make(map[string]any, len(t))
+		for _, k := range keys {
+			out[k] = canonicalizeValue(t[k])
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i := range t {
+			out[i] = canonicalizeValue(t[i])
+		}
+		return out
+	default:
+		return t
+	}
+}
+
+func canonicalOpPayload(tool, canonicalRoot string, args map[string]any) map[string]any {
+	canonPath := func(raw string) string {
+		if raw == "" {
+			return ""
+		}
+		full := raw
+		if !filepath.IsAbs(full) && canonicalRoot != "" {
+			full = filepath.Join(canonicalRoot, full)
+		}
+		if c, err := cfg.CanonicalizePath(full); err == nil {
+			if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+				return strings.ToLower(c)
+			}
+			return c
+		}
+		return filepath.Clean(full)
+	}
+
+	rootKey := canonicalRoot
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		rootKey = strings.ToLower(rootKey)
+	}
+
+	p := map[string]any{
+		"tool":    tool,
+		"project": rootKey,
+	}
+	switch tool {
+	case "muse.read":
+		p["path"] = canonPath(strArg(args, "path"))
+		p["offset"] = args["offset"]
+		p["limit"] = args["limit"]
+	case "muse.write":
+		p["path"] = canonPath(strArg(args, "path"))
+		p["content"] = strArg(args, "content")
+		p["mode"] = strArg(args, "mode")
+	case "muse.edit":
+		p["path"] = canonPath(strArg(args, "path"))
+		p["old_text"] = strArg(args, "old_text")
+		p["new_text"] = strArg(args, "new_text")
+		p["if_match"] = strArg(args, "if_match")
+		p["replace_all"] = boolArg(args, "replace_all", false)
+		p["require_unique"] = boolArg(args, "require_unique", false)
+	case "muse.exec", "muse.job_start":
+		p["command"] = strArg(args, "command")
+		if argv, ok := strSliceArg(args, "argv"); ok {
+			p["argv"] = argv
+		}
+		p["shell"] = strings.ToLower(strings.TrimSpace(strArg(args, "shell")))
+		p["cwd"] = canonPath(strArg(args, "cwd"))
+		p["stdin"] = strArg(args, "stdin")
+		p["reason"] = strings.TrimSpace(strArg(args, "reason"))
+		p["scope"] = strings.TrimSpace(strArg(args, "scope"))
+		p["risk"] = strings.TrimSpace(strArg(args, "risk"))
+		p["expected"] = strings.TrimSpace(strArg(args, "expected"))
+		p["timeout_seconds"] = args["timeout_seconds"]
+		p["detach_after_seconds"] = args["detach_after_seconds"]
+		p["idle_timeout_seconds"] = args["idle_timeout_seconds"]
+		p["notify"] = boolArg(args, "notify", true)
+		p["notify_session"] = strings.TrimSpace(strArg(args, "notify_session"))
+	case "muse.job_kill", "muse.job_status", "muse.job_read":
+		p["job_id"] = strings.TrimSpace(strArg(args, "job_id"))
+		if tool == "muse.job_read" {
+			p["offset"] = args["offset"]
+			p["limit"] = args["limit"]
+			p["tail_lines"] = args["tail_lines"]
+		}
+	case "muse.job_list":
+		p["status"] = strings.TrimSpace(strArg(args, "status"))
+	case "herdr.hc":
+		if argv, ok := strSliceArg(args, "args"); ok {
+			p["args"] = argv
+		}
+		p["stdin"] = strArg(args, "stdin")
+	case "muse.batch":
+		parallel := boolArg(args, "parallel", false)
+		stopOnError := !parallel
+		if v, ok := args["stop_on_error"].(bool); ok {
+			stopOnError = v
+		}
+		p["parallel"] = parallel
+		p["stop_on_error"] = stopOnError
+		if rawOps, ok := args["ops"].([]any); ok {
+			items := make([]any, 0, len(rawOps))
+			for _, raw := range rawOps {
+				om, ok := raw.(map[string]any)
+				if !ok {
+					continue
+				}
+				tn := strArg(om, "tool")
+				subArgs := map[string]any{}
+				if ra, ok := om["args"].(map[string]any); ok {
+					for k, v := range ra {
+						subArgs[k] = v
+					}
+				}
+				subRoot := canonicalRoot
+				if sp := strArg(subArgs, "project"); sp != "" {
+					if r, err := cfg.ResolveProjectRoot(sp); err == nil {
+						subRoot = r
+					}
+				}
+				items = append(items, canonicalOpPayload(tn, subRoot, subArgs))
+			}
+			p["ops"] = items
+		}
+	}
+	return p
+}
+
+// ComputeOpHash computes the SHA-256 hex digest of the canonical semantic/control
+// payload for tool. Non-semantic display fields (label, format, approval_id) are excluded.
+func ComputeOpHash(tool, canonicalRoot string, args map[string]any) (string, error) {
+	payload := canonicalizeValue(canonicalOpPayload(tool, canonicalRoot, args))
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) EvalOutcome {
+	g.ensureInitLocked()
+	now := time.Now()
+	p := g.policy
+
+	pendingTTL := parseDurOr(p.Defaults.PendingTTL, 10*time.Minute)
+	execTTL := parseDurOr(p.Defaults.ExecTTL, 5*time.Minute)
+	maxGrantTTL := 4 * time.Hour
+	allowGrant := true
+	allowPersistent := false
+
+	if ov, ok := p.Tools[tool]; ok {
+		pendingTTL = parseDurOr(ov.PendingTTL, pendingTTL)
+		execTTL = parseDurOr(ov.ExecTTL, execTTL)
+		if ov.MaxGrantTTL != "" {
+			maxGrantTTL = parseDurOr(ov.MaxGrantTTL, maxGrantTTL)
+		}
+		if ov.AllowGrant != nil {
+			allowGrant = *ov.AllowGrant
+		}
+		if ov.AllowPersistent != nil {
+			allowPersistent = *ov.AllowPersistent
+		}
+	}
+
+	out := EvalOutcome{
+		Mode:            ModeAsk,
+		Category:        toolCategory(tool),
+		Risk:            RiskNormal,
+		RuleID:          "default.ask",
+		Project:         root,
+		Questions:       ThreeQuestions{ImpactScope: "in_project", NetworkEffect: "local_only", Reversibility: "reversible"},
+		AllowGrant:      allowGrant,
+		AllowPersistent: allowPersistent,
+		PendingTTL:      pendingTTL,
+		ExecTTL:         execTTL,
+		MaxGrantTTL:     maxGrantTTL,
+		GrantKey:        tool,
+	}
+
+	// Policy corrupt -> hard fail-closed (allow only safe read-only job_list/status).
+	corruptLocked := g.policyStatus == "corrupt" || g.policyStatus == "hash_mismatch" || g.locked
+
+	switch tool {
+	case "muse.read", "muse.write", "muse.edit":
+		rawPath := strArg(args, "path")
+		isWrite := tool == "muse.write" || tool == "muse.edit"
+		full := rawPath
+		if !filepath.IsAbs(full) && root != "" {
+			full = filepath.Join(root, rawPath)
+		}
+		resolved := full
+		if r, err := ResolveInRoot(root, rawPath); err != nil {
+			out.Mode = ModeDeny
+			out.Risk = RiskHighRisk
+			out.RuleID = "path.escapes_root"
+			out.Summary = err.Error()
+			out.AllowGrant = false
+			out.AllowPersistent = false
+			return out
+		} else {
+			resolved = r
+		}
+		out.CommandOrPath = rawPath
+		out.TargetDir = filepath.Dir(resolved)
+
+		// Layer 1: Hard blacklist (tokens, control files, audit logs, approval policy).
+		if cfg.IsHardBlockedControlOrTokenPath(rawPath) || cfg.IsHardBlockedControlOrTokenPath(resolved) {
+			out.Mode = ModeDeny
+			out.Risk = RiskHighRisk
+			out.RuleID = "hard_blacklist.control_or_token"
+			out.Summary = "access denied: protected control/token file: " + filepath.Base(rawPath)
+			out.AllowGrant = false
+			out.AllowPersistent = false
+			if cfg.IsPolicyControlPath(rawPath) || cfg.IsPolicyControlPath(resolved) {
+				out.Guidance = "To prevent AI from loosening its own permissions, Muse cannot modify or read raw approval policy files. Press F3 or run `/approvals` locally (or `muse approvals allow-dir <path>`)."
+				out.PolicyInfo = SanitizedPolicySummary(p, g.policyStatus)
+			} else {
+				out.Guidance = "Tokens, cookies, and audit logs are strictly protected and cannot be accessed via MCP."
+			}
+			return out
+		}
+		// Layer 2a: Sensitive path blacklist.
+		if cfg.IsSensitivePath(rawPath) || cfg.IsSensitivePath(resolved) {
+			out.Mode = ModeDeny
+			out.Risk = RiskHighRisk
+			out.RuleID = "blacklist.sensitive_path"
+			out.Summary = "access denied: sensitive path: " + rawPath
+			out.AllowGrant = false
+			out.AllowPersistent = false
+			out.Guidance = "Sensitive credential/secret files are blocked by policy."
+			return out
+		}
+		// Unix hardlink guard on existing sensitive/control files.
+		if nlink, err := cfg.CheckHardlinkCount(resolved); err == nil && nlink > 1 && isWrite {
+			out.Mode = ModeAsk
+			out.Risk = RiskHighRisk
+			out.RuleID = "unix.hardlink_write"
+			out.AllowGrant = false
+			out.AllowPersistent = false
+			out.Summary = "write to hardlinked file (" + rawPath + ")"
+			return out
+		}
+		// Layer 2b: Auto-exec config / hook files default to write=ask (single-use).
+		if isWrite && (cfg.IsAutoExecConfigPath(rawPath) || cfg.IsAutoExecConfigPath(resolved)) {
+			out.Mode = p.AutoExecConfigWriteMode
+			if out.Mode == "" {
+				out.Mode = ModeAsk
+			}
+			out.Risk = RiskHighRisk
+			out.RuleID = "auto_exec_config.write"
+			out.AllowGrant = false
+			out.AllowPersistent = false
+			out.Questions.Reversibility = "partially_reversible"
+			out.Summary = "modify auto-exec/hook config: " + rawPath
+			if ov, ok := p.Tools[tool]; ok && ov.Mode == ModeDeny {
+				out.Mode = ModeDeny
+			}
+			if corruptLocked && out.Mode == ModeAllow {
+				out.Mode = ModeAsk
+			}
+			return out
+		}
+		// Layer 4 + 5: Per-tool override + Directory whitelist + category mode.
+		perms, _ := g.lookupDirectoryPermsLocked(resolved)
+		if isWrite {
+			out.Mode = stricterMode(p.Categories.Write, perms.Write)
+			out.Risk = RiskRoutineChange
+			out.RuleID = "directory.write"
+			out.Questions.Reversibility = "partially_reversible"
+			out.Summary = tool + " " + rawPath
+		} else {
+			out.Mode = stricterMode(p.Categories.Read, perms.Read)
+			out.Risk = RiskSafe
+			out.RuleID = "directory.read"
+			out.Summary = "read " + rawPath
+		}
+		if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
+			if isWrite {
+				out.Mode = stricterMode(out.Mode, ov.Mode)
+			} else {
+				out.Mode = stricterMode(perms.Read, ov.Mode)
+			}
+		}
+		if p.Profile == ProfileCautious && isWrite && out.Mode == ModeAllow {
+			out.Mode = ModeAsk
+			out.RuleID = "profile.cautious"
+		}
+		if !isWrite && (g.policyStatus == "corrupt" || g.policyStatus == "hash_mismatch") {
+			// Retain read-only inside whitelisted dirs when policy is tampered/corrupt? Fail-closed to ask unless explicitly read=allow?
+			if g.policyStatus == "corrupt" {
+				out.Mode = ModeAsk
+			}
+		}
+
+	case "muse.job_status", "muse.job_read", "muse.job_list":
+		out.Mode = p.Categories.JobRead
+		out.Risk = RiskSafe
+		out.RuleID = "category.job_read"
+		out.Summary = tool
+		if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
+			out.Mode = ov.Mode
+		}
+
+	case "muse.job_kill":
+		out.Mode = p.Categories.Job
+		out.Risk = RiskHighRisk
+		out.RuleID = "category.job_kill"
+		out.AllowGrant = false
+		out.AllowPersistent = false
+		out.Questions.Reversibility = "irreversible"
+		out.CommandOrPath = strArg(args, "job_id")
+		out.Summary = "kill background job " + out.CommandOrPath
+		if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
+			out.Mode = ov.Mode
+		}
+
+	case "herdr.hc":
+		argv, _ := strSliceArg(args, "args")
+		stdin := strArg(args, "stdin")
+		out.CommandOrPath = "hc " + strings.Join(argv, " ")
+		if hasHerdrAttach(argv) {
+			out.Mode = ModeDeny
+			out.Risk = RiskHighRisk
+			out.RuleID = "herdr.attach_forbidden"
+			out.Summary = "interactive hc attach is forbidden"
+			out.AllowGrant = false
+			out.AllowPersistent = false
+			return out
+		}
+		if isHerdrReadOnly(argv, stdin) {
+			out.Mode = p.Categories.Herdr.ReadOnly
+			out.Risk = RiskSafe
+			out.RuleID = "herdr.readonly_allowlist"
+			out.Summary = "hc read-only: " + strings.Join(argv, " ")
+		} else {
+			out.Mode = p.Categories.Herdr.Default
+			out.Risk = RiskHighRisk
+			out.RuleID = "herdr.control"
+			out.AllowGrant = false
+			out.AllowPersistent = false
+			out.Questions.Reversibility = "partially_reversible"
+			out.Summary = "hc command: " + strings.Join(argv, " ")
+		}
+		if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
+			out.Mode = stricterMode(out.Mode, ov.Mode)
+		}
+
+	case "muse.exec", "muse.job_start":
+		spec, specErr := parseExecSpec(root, args, 60*time.Second)
+		if specErr != nil {
+			out.Mode = ModeDeny
+			out.Risk = RiskHighRisk
+			out.RuleID = "exec.invalid_spec"
+			out.Summary = specErr.Error()
+			return out
+		}
+		rawCmd := spec.Command
+		if len(spec.Argv) > 0 {
+			rawCmd = strings.Join(spec.Argv, " ")
+		}
+		out.CommandOrPath = rawCmd
+		out.TargetDir = spec.Dir
+		if decl, derr := ValidateExecDeclaration(args); derr == nil {
+			out.AgentNote = &decl
+		}
+		cls := ClassifyExec(spec, &p)
+		out.Risk = cls.Risk
+		out.RuleID = cls.RuleID
+		out.Questions = cls.Questions
+		out.GrantKey = tool + ":" + cls.Risk
+		out.Summary = rawCmd
+		if len([]rune(out.Summary)) > 120 {
+			out.Summary = string([]rune(out.Summary)[:120]) + "…"
+		}
+		if out.AgentNote != nil {
+			if contra, code := DetectDeclarationContradiction(*out.AgentNote, cls); contra {
+				out.Contradiction = true
+				out.ContradictCode = code
+			}
+		}
+
+		// Risk floors override AllowGrant / AllowPersistent on high_risk and destructive.
+		if cls.Risk == RiskHighRisk || cls.Risk == RiskDestructive {
+			out.AllowGrant = false
+			out.AllowPersistent = false
+		} else {
+			out.AllowGrant = allowGrant && cls.AllowGrant
+		}
+
+		// Layer 3: User command rules (deny > ask > allow).
+		matchedRule := ""
+		for _, cr := range p.CommandRules {
+			hit := false
+			switch cr.Match {
+			case "prefix":
+				hit = strings.HasPrefix(strings.ToLower(strings.TrimSpace(rawCmd)), strings.ToLower(strings.TrimSpace(cr.Pattern)))
+			case "regex":
+				// ValidatePolicy already confirmed compilation.
+				if matched, _ := matchRegexSafe(cr.Pattern, rawCmd); matched {
+					hit = true
+				}
+			}
+			if hit {
+				if matchedRule == "" {
+					matchedRule = cr.Action
+				} else {
+					matchedRule = stricterMode(matchedRule, cr.Action)
+				}
+			}
+		}
+
+		// Directory exec_cwd permission.
+		perms, _ := g.lookupDirectoryPermsLocked(spec.Dir)
+		var riskMode string
+		switch cls.Risk {
+		case RiskSafe:
+			riskMode = p.Categories.Exec.Safe
+		case RiskNormal:
+			riskMode = p.Categories.Exec.Normal
+		case RiskRoutineChange:
+			riskMode = p.Categories.Exec.RoutineChange
+		case RiskHighRisk:
+			riskMode = p.Categories.Exec.HighRisk
+		case RiskDestructive:
+			riskMode = p.Categories.Exec.Destructive
+		default:
+			riskMode = ModeAsk
+		}
+
+		mode := stricterMode(perms.ExecCwd, riskMode)
+		if matchedRule != "" {
+			if matchedRule == ModeDeny {
+				mode = ModeDeny
+				out.RuleID = "command_rule.deny"
+			} else if matchedRule == ModeAsk {
+				mode = stricterMode(mode, ModeAsk)
+				out.RuleID = "command_rule.ask"
+			} else if matchedRule == ModeAllow && cls.Risk != RiskHighRisk && cls.Risk != RiskDestructive && perms.ExecCwd != ModeDeny {
+				mode = ModeAllow
+				out.RuleID = "command_rule.allow"
+			}
+		}
+		if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
+			mode = stricterMode(mode, ov.Mode)
+		}
+		if p.Profile == ProfileCautious && (cls.Risk == RiskNormal || cls.Risk == RiskRoutineChange) && mode == ModeAllow {
+			mode = ModeAsk
+			out.RuleID = "profile.cautious"
+		}
+		out.Mode = mode
+	}
+
+	// Emergency lock or tamper/corrupt forces all non-deny decisions to ask.
+	if corruptLocked && out.Mode == ModeAllow {
+		if tool != "muse.read" || g.policyStatus == "corrupt" || g.locked {
+			out.Mode = ModeAsk
+			out.RuleID = "gate.locked"
+		}
+	}
+
+	// Smooth pause (time-boxed auto-resume): downgrades ask -> allow ONLY for non-hard-denied,
+	// non-destructive, non-high-risk, non-auto-exec-config calls.
+	if g.isPausedLocked(now) && out.Mode == ModeAsk && !corruptLocked &&
+		out.Risk != RiskHighRisk && out.Risk != RiskDestructive &&
+		out.RuleID != "auto_exec_config.write" && out.RuleID != "herdr.control" {
+		out.Mode = ModeAllow
+		out.RuleID = "gate.paused"
+	}
+
+	// Check active in-memory grants (never override deny/corrupt/lock/high-risk/destructive).
+	if out.Mode == ModeAsk && !corruptLocked {
+		for _, gr := range g.grants {
+			if gr.isExpired(now) {
+				continue
+			}
+			if gr.Key == out.GrantKey || gr.Key == tool {
+				if gr.Action == ModeDeny {
+					out.Mode = ModeDeny
+					out.RuleID = "grant.deny"
+					out.Guidance = "Denied by active session deny rule. Manage via `/approvals`."
+					return out
+				}
+				if gr.Action == ModeAllow && out.AllowGrant {
+					out.Mode = ModeAllow
+					out.RuleID = "grant.allow"
+					return out
+				}
+			}
+		}
+	}
+	return out
+}
+
+// EvaluateAndGate checks tool exposure, 4-field declarations, approval_id
+// consumption, policy rules, pending queue cap, and TUI online status.
+// Never returns nonce in errors.
+func (g *ApprovalGate) EvaluateAndGate(tool, root string, args map[string]any) error {
+	if !g.IsToolExposed(tool) {
+		return fmt.Errorf("unknown tool: %s", tool)
+	}
+	if tool == "muse.exec" || tool == "muse.job_start" {
+		if _, err := ValidateExecDeclaration(args); err != nil {
+			return err
+		}
+	}
+
+	opHash, err := ComputeOpHash(tool, root, args)
+	if err != nil {
+		return err
+	}
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := time.Now()
+	g.pruneLocked(now)
+
+	if aid := strings.TrimSpace(strArg(args, "approval_id")); aid != "" {
+		return g.consumeApprovalLocked(aid, opHash, now)
+	}
+
+	out := g.evaluateLocked(tool, root, args)
+	switch out.Mode {
+	case ModeAllow:
+		if g.policy.Defaults.AuditAllow {
+			RecordApprovalAudit(ApprovalAuditRecord{
+				Event: "allow", Tool: tool, Risk: out.Risk, RuleID: out.RuleID, Project: root, Summary: out.Summary,
+			})
+		}
+		return nil
+
+	case ModeDeny:
+		RecordApprovalAudit(ApprovalAuditRecord{
+			Event: "deny", Tool: tool, Risk: out.Risk, RuleID: out.RuleID, Project: root, Summary: out.Summary, Reason: out.Guidance,
+		})
+		return &ApprovalError{
+			Code:       "approval_denied",
+			Summary:    out.Summary,
+			Risk:       out.Risk,
+			RuleID:     out.RuleID,
+			Guidance:   out.Guidance,
+			PolicyInfo: out.PolicyInfo,
+		}
+
+	default:
+		return g.createPendingLocked(tool, root, opHash, out, nil, now)
+	}
+}
+
+func (g *ApprovalGate) consumeApprovalLocked(id, opHash string, now time.Time) error {
+	p, ok := g.pending[id]
+	if !ok {
+		return &ApprovalError{
+			Code:    "approval_invalid",
+			Summary: "approval_id not found or already expired; please request approval again",
+		}
+	}
+	switch p.State {
+	case StateConsumed:
+		return &ApprovalError{Code: "approval_invalid", Summary: "approval_id was already consumed; please request approval again"}
+	case StateDenied:
+		return &ApprovalError{Code: "approval_denied", Summary: "this request was denied by the user"}
+	case StateExpired:
+		return &ApprovalError{Code: "approval_expired", Summary: "approval expired before execution; please request confirmation again"}
+	case StatePending:
+		return &ApprovalError{Code: "approval_invalid", Summary: "approval is still waiting for user decision"}
+	case StateApprovedOnce:
+		if p.isExecExpired(now) {
+			p.State = StateExpired
+			RecordApprovalAudit(ApprovalAuditRecord{Event: "expired", Tool: p.Tool, ApprovalID: p.ID, Risk: p.Risk, RuleID: p.RuleID, Project: p.Project, Reason: "exec_window_expired"})
+			return &ApprovalError{
+				Code:    "approval_expired",
+				Summary: "More than the allowed execution window elapsed before re-calling; approval automatically expired. Please request confirmation again.",
+			}
+		}
+		if subtle.ConstantTimeCompare([]byte(p.OpHash), []byte(opHash)) != 1 {
+			return &ApprovalError{
+				Code:    "approval_invalid",
+				Summary: "approval_id parameters do not match the approved operation (op_hash mismatch); please request approval again",
+			}
+		}
+		p.State = StateConsumed
+		RecordApprovalAudit(ApprovalAuditRecord{Event: "consumed", Tool: p.Tool, ApprovalID: p.ID, Risk: p.Risk, RuleID: p.RuleID, Project: p.Project, Summary: p.Summary})
+		return nil
+	default:
+		return &ApprovalError{Code: "approval_invalid", Summary: "invalid approval state"}
+	}
+}
+
+func (g *ApprovalGate) createPendingLocked(tool, root, opHash string, out EvalOutcome, batchItems []string, now time.Time) error {
+	pendingCount := 0
+	for _, p := range g.pending {
+		if p.State == StatePending {
+			pendingCount++
+		}
+	}
+	limit := g.policy.Defaults.PendingLimit
+	if limit <= 0 {
+		limit = 20
+	}
+	if pendingCount >= limit {
+		return &ApprovalError{
+			Code:    "approval_queue_full",
+			Summary: fmt.Sprintf("too many pending local approvals (%d/%d); resolve existing prompts in TUI (F3) first", pendingCount, limit),
+		}
+	}
+	if !g.isTUIOnlineLocked(now) {
+		return &ApprovalError{
+			Code:     "approval_unavailable",
+			Summary:  "no local TUI is currently connected to approve this action",
+			Risk:     out.Risk,
+			RuleID:   out.RuleID,
+			Guidance: "Open the local Muse TUI or run `muse approvals status` to review and adjust policy.",
+		}
+	}
+	id := "apr-" + randomHex(16)
+	nonce := randomHex(32)
+	exp := now.Add(out.PendingTTL)
+	p := &PendingApproval{
+		ID:              id,
+		Nonce:           nonce,
+		State:           StatePending,
+		OpHash:          opHash,
+		Tool:            tool,
+		Category:        out.Category,
+		Risk:            out.Risk,
+		RuleID:          out.RuleID,
+		Project:         root,
+		Summary:         out.Summary,
+		TargetDir:       out.TargetDir,
+		CommandOrPath:   out.CommandOrPath,
+		Questions:       out.Questions,
+		AgentNote:       out.AgentNote,
+		Contradiction:   out.Contradiction,
+		ContradictCode:  out.ContradictCode,
+		BatchItems:      batchItems,
+		AllowGrant:      out.AllowGrant,
+		AllowPersistent: out.AllowPersistent,
+		MaxGrantTTL:     out.MaxGrantTTL,
+		PendingTTL:      out.PendingTTL,
+		ExecTTL:         out.ExecTTL,
+		GrantKey:        out.GrantKey,
+		CreatedAt:       now,
+		ExpiresAt:       exp,
+		createdMono:     time.Now(),
+	}
+	g.pending[id] = p
+	RecordApprovalAudit(ApprovalAuditRecord{
+		Event: "ask", Tool: tool, ApprovalID: id, Risk: out.Risk, RuleID: out.RuleID, Project: root, Summary: out.Summary,
+	})
+	// NEVER include nonce in the error/response returned to the MCP agent.
+	return &ApprovalError{
+		Code:       "approval_required",
+		ApprovalID: id,
+		Summary:    out.Summary,
+		Risk:       out.Risk,
+		RuleID:     out.RuleID,
+		ExpiresAt:  exp.UTC().Format(time.RFC3339),
+		Guidance:   "Waiting for local user approval in TUI (F3). Once approved, re-call with identical parameters plus approval_id.",
+	}
+}
+
+// PreFlightBatch evaluates all batch ops atomically BEFORE executing any op.
+// Rejects nested batches, child approval_ids, escalates mixed write+auto-exec
+// batches to ask, fails immediately on any deny, and creates a single pending
+// record when any op requires approval.
+func (g *ApprovalGate) PreFlightBatch(defaultRoot string, ops []batchOp, batchArgs map[string]any) error {
+	if !g.IsToolExposed("muse.batch") {
+		return errors.New("unknown tool: muse.batch")
+	}
+	for _, op := range ops {
+		if op.toolName == "muse.batch" {
+			return fmt.Errorf("nested muse.batch is not allowed (ops[%d])", op.index)
+		}
+		if _, hasAID := op.args["approval_id"]; hasAID && strings.TrimSpace(strArg(op.args, "approval_id")) != "" {
+			return fmt.Errorf("sub-op approval_id is forbidden in muse.batch (ops[%d]); pass a single approval_id on muse.batch itself", op.index)
+		}
+		if !g.IsToolExposed(op.toolName) {
+			return fmt.Errorf("unknown tool: %s (ops[%d])", op.toolName, op.index)
+		}
+		if op.toolName == "muse.exec" || op.toolName == "muse.job_start" {
+			if _, err := ValidateExecDeclaration(op.args); err != nil {
+				return fmt.Errorf("ops[%d]: %w", op.index, err)
+			}
+		}
+	}
+
+	opHash, err := ComputeOpHash("muse.batch", defaultRoot, batchArgs)
+	if err != nil {
+		return err
+	}
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := time.Now()
+	g.pruneLocked(now)
+
+	if aid := strings.TrimSpace(strArg(batchArgs, "approval_id")); aid != "" {
+		return g.consumeApprovalLocked(aid, opHash, now)
+	}
+
+	var denied []BatchDenial
+	var askItems []string
+	hasWrite := false
+	hasAutoExec := false
+	worstRisk := RiskSafe
+	worstOut := EvalOutcome{
+		Mode:            ModeAllow,
+		Category:        "batch",
+		Risk:            RiskSafe,
+		RuleID:          "batch.allow",
+		Questions:       ThreeQuestions{ImpactScope: "in_project", NetworkEffect: "local_only", Reversibility: "reversible"},
+		AllowGrant:      false,
+		AllowPersistent: false,
+		PendingTTL:      parseDurOr(g.policy.Defaults.PendingTTL, 10*time.Minute),
+		ExecTTL:         parseDurOr(g.policy.Defaults.ExecTTL, 5*time.Minute),
+	}
+
+	for _, op := range ops {
+		root := defaultRoot
+		if p := strArg(op.args, "project"); p != "" {
+			r, rerr := cfg.ResolveProjectRoot(p)
+			if rerr != nil {
+				denied = append(denied, BatchDenial{Index: op.index, Tool: op.toolName, RuleID: "project.invalid", Reason: rerr.Error()})
+				continue
+			}
+			root = r
+		}
+		out := g.evaluateLocked(op.toolName, root, op.args)
+		if op.toolName == "muse.write" || op.toolName == "muse.edit" {
+			hasWrite = true
+		}
+		if (op.toolName == "muse.exec" || op.toolName == "muse.job_start") && out.Mode == ModeAllow {
+			hasAutoExec = true
+		}
+		if out.Mode == ModeDeny {
+			denied = append(denied, BatchDenial{Index: op.index, Tool: op.toolName, RuleID: out.RuleID, Reason: out.Summary})
+			continue
+		}
+		if out.Mode == ModeAsk {
+			askItems = append(askItems, fmt.Sprintf("#%d %s: %s", op.index, op.toolName, out.Summary))
+			if riskRank(out.Risk) >= riskRank(worstRisk) {
+				worstRisk = out.Risk
+				worstOut.Risk = out.Risk
+				worstOut.RuleID = out.RuleID
+				worstOut.Questions = out.Questions
+				if out.Contradiction {
+					worstOut.Contradiction = true
+					worstOut.ContradictCode = out.ContradictCode
+				}
+			}
+		}
+	}
+
+	if len(denied) > 0 {
+		RecordApprovalAudit(ApprovalAuditRecord{Event: "deny", Tool: "muse.batch", Risk: RiskHighRisk, RuleID: "batch.denied_op", Project: defaultRoot, Summary: fmt.Sprintf("%d op(s) denied", len(denied))})
+		return &ApprovalError{
+			Code:      "approval_denied",
+			Summary:   fmt.Sprintf("batch rejected: %d operation(s) denied by policy", len(denied)),
+			Risk:      RiskHighRisk,
+			RuleID:    "batch.denied_op",
+			DeniedOps: denied,
+		}
+	}
+
+	// Mixed write/edit + auto-allowed exec/job_start forces whole batch to ask.
+	if hasWrite && hasAutoExec && len(askItems) == 0 {
+		worstOut.Risk = RiskRoutineChange
+		worstOut.RuleID = "batch.mixed_write_exec"
+		worstOut.Questions.Reversibility = "partially_reversible"
+		for _, op := range ops {
+			if op.toolName == "muse.write" || op.toolName == "muse.edit" || op.toolName == "muse.exec" || op.toolName == "muse.job_start" {
+				askItems = append(askItems, fmt.Sprintf("#%d %s", op.index, op.toolName))
+			}
+		}
+	}
+
+	if len(askItems) == 0 {
+		return nil
+	}
+	worstOut.Summary = fmt.Sprintf("batch (%d/%d ops require confirmation)", len(askItems), len(ops))
+	worstOut.AllowGrant = false
+	worstOut.AllowPersistent = false
+	return g.createPendingLocked("muse.batch", defaultRoot, opHash, worstOut, askItems, now)
+}
+
+// Decide applies a local admin decision (constant-time nonce check, first wins).
+func (g *ApprovalGate) Decide(req DecideRequest) DecideResult {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := time.Now()
+	g.pruneLocked(now)
+
+	p, ok := g.pending[req.ID]
+	if !ok {
+		return DecideResult{Code: "expired", Message: "approval request not found or expired"}
+	}
+	if subtle.ConstantTimeCompare([]byte(p.Nonce), []byte(req.Nonce)) != 1 {
+		return DecideResult{Code: "invalid", Message: "invalid approval nonce"}
+	}
+	if p.State != StatePending {
+		return DecideResult{Code: "already_decided", Message: "request was already decided (" + p.State + ")"}
+	}
+	if p.isPendingExpired(now) {
+		p.State = StateExpired
+		return DecideResult{Code: "expired", Message: "approval request expired"}
+	}
+
+	res := DecideResult{
+		OK:       true,
+		Code:     "decided",
+		Decision: req.Decision,
+		Tool:     p.Tool,
+		Risk:     p.Risk,
+		Summary:  p.Summary,
+	}
+
+	switch req.Decision {
+	case DecisionApproveOnce:
+		p.State = StateApprovedOnce
+		p.ExecExpiresAt = now.Add(p.ExecTTL)
+		p.execApprovedAt = time.Now()
+		res.ExecExpiresAt = p.ExecExpiresAt.UTC().Format(time.RFC3339)
+
+	case DecisionApproveGrant:
+		if !p.AllowGrant {
+			return DecideResult{Code: "invalid", Message: "timed grants are disabled for this high-risk/single-use operation"}
+		}
+		ttl := parseDurOr(req.TTL, parseDurOr(g.policy.Defaults.DefaultGrantTTL, time.Hour))
+		if p.MaxGrantTTL > 0 && ttl > p.MaxGrantTTL {
+			ttl = p.MaxGrantTTL
+		}
+		gid := "grt-" + randomHex(8)
+		g.grants[gid] = &MemoryGrant{
+			ID:        gid,
+			Action:    ModeAllow,
+			Key:       p.GrantKey,
+			Tool:      p.Tool,
+			Risk:      p.Risk,
+			Summary:   p.Summary,
+			CreatedAt: now,
+			ExpiresAt: now.Add(ttl),
+			ttl:       ttl,
+			createdM:  time.Now(),
+		}
+		p.State = StateApprovedOnce
+		p.ExecExpiresAt = now.Add(p.ExecTTL)
+		p.execApprovedAt = time.Now()
+		res.GrantID = gid
+		res.ExpiresInMin = int(ttl.Minutes())
+		res.ExecExpiresAt = p.ExecExpiresAt.UTC().Format(time.RFC3339)
+
+	case DecisionApprovePersistent:
+		if !p.AllowGrant || !p.AllowPersistent || !req.ConfirmPersistent {
+			return DecideResult{Code: "invalid", Message: "persistent grant is disabled or missing secondary confirmation"}
+		}
+		gid := "grt-" + randomHex(8)
+		g.grants[gid] = &MemoryGrant{
+			ID:         gid,
+			Action:     ModeAllow,
+			Key:        p.GrantKey,
+			Tool:       p.Tool,
+			Risk:       p.Risk,
+			Summary:    p.Summary,
+			Persistent: true,
+			CreatedAt:  now,
+			createdM:   time.Now(),
+		}
+		p.State = StateApprovedOnce
+		p.ExecExpiresAt = now.Add(p.ExecTTL)
+		p.execApprovedAt = time.Now()
+		res.GrantID = gid
+		res.Persistent = true
+		res.ExecExpiresAt = p.ExecExpiresAt.UTC().Format(time.RFC3339)
+
+	case DecisionDenyOnce:
+		p.State = StateDenied
+
+	case DecisionDenyPersistent:
+		gid := "grt-" + randomHex(8)
+		g.grants[gid] = &MemoryGrant{
+			ID:         gid,
+			Action:     ModeDeny,
+			Key:        p.GrantKey,
+			Tool:       p.Tool,
+			Risk:       p.Risk,
+			Summary:    p.Summary,
+			Persistent: true,
+			CreatedAt:  now,
+			createdM:   time.Now(),
+		}
+		p.State = StateDenied
+		res.GrantID = gid
+		res.Persistent = true
+
+	default:
+		return DecideResult{Code: "invalid", Message: "unknown decision: " + req.Decision}
+	}
+
+	RecordApprovalAudit(ApprovalAuditRecord{
+		Event: "decision", Tool: p.Tool, ApprovalID: p.ID, Decision: req.Decision, Risk: p.Risk, RuleID: p.RuleID, Project: p.Project, Summary: p.Summary,
+	})
+	return res
+}
+
+// ListPending returns copies of active pending approvals (INCLUDING nonces) for
+// the authenticated local admin channel only.
+func (g *ApprovalGate) ListPending() []PendingApproval {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.pruneLocked(time.Now())
+	var out []PendingApproval
+	for _, p := range g.pending {
+		if p.State == StatePending {
+			out = append(out, *p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out
+}
+
+func (g *ApprovalGate) ListGrants() []MemoryGrant {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.pruneLocked(time.Now())
+	out := make([]MemoryGrant, 0, len(g.grants))
+	for _, gr := range g.grants {
+		out = append(out, *gr)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out
+}
+
+func (g *ApprovalGate) RevokeGrant(id string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if id == "" {
+		n := len(g.grants)
+		g.grants = map[string]*MemoryGrant{}
+		if n > 0 {
+			RecordApprovalAudit(ApprovalAuditRecord{Event: "grant_revoke", Summary: fmt.Sprintf("revoked all %d grant(s)", n)})
+		}
+		return true
+	}
+	if _, ok := g.grants[id]; ok {
+		delete(g.grants, id)
+		RecordApprovalAudit(ApprovalAuditRecord{Event: "grant_revoke", Summary: "revoked grant " + id})
+		return true
+	}
+	return false
+}
+
+// SetMode updates profile, emergency lock, or time-boxed pause minutes.
+func (g *ApprovalGate) SetMode(profile string, pauseMinutes int, locked *bool) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.ensureInitLocked()
+	if profile != "" {
+		switch profile {
+		case ProfileCautious, ProfileBalanced, ProfileSmooth:
+			g.policy.Profile = profile
+		default:
+			return fmt.Errorf("invalid profile: %s", profile)
+		}
+	}
+	if locked != nil {
+		g.locked = *locked
+	}
+	if pauseMinutes > 0 {
+		if pauseMinutes > 240 {
+			pauseMinutes = 240
+		}
+		d := time.Duration(pauseMinutes) * time.Minute
+		g.pauseUntil = time.Now().Add(d)
+		g.pauseMono = time.Now()
+		g.pauseDur = d
+	} else if pauseMinutes < 0 {
+		g.pauseUntil = time.Time{}
+		g.pauseDur = 0
+	}
+	RecordApprovalAudit(ApprovalAuditRecord{
+		Event:   "mode_change",
+		Summary: fmt.Sprintf("profile=%s locked=%v pause_min=%d", g.policy.Profile, g.locked, pauseMinutes),
+	})
+	return nil
+}
+
+// AckPolicyReload validates the current policy file on disk, updates the
+// baseline SHA-256 hash, and activates it in memory.
+func (g *ApprovalGate) AckPolicyReload() error {
+	dir := cfg.EnsureMuseHomeDir()
+	raw, err := os.ReadFile(PolicyFilePath(dir))
+	if err != nil {
+		return err
+	}
+	val := ValidatePolicy(raw, ValidatePolicyOpts{CheckFilesystem: false})
+	if val.HasErrors() || val.Policy == nil {
+		return fmt.Errorf("policy validation failed: %s", val.Issues[0].Message)
+	}
+	if err := UpdatePolicyBaseline(dir, raw); err != nil {
+		return err
+	}
+	g.mu.Lock()
+	g.policy = *val.Policy
+	g.pendingPolicy = nil
+	g.policyStatus = "ok"
+	g.policyHash = PolicySHA256(raw)
+	g.baselineHash = g.policyHash
+	g.policyDiff = nil
+	g.policyIssues = val.Issues
+	g.initialized = true
+	g.mu.Unlock()
+	RecordApprovalAudit(ApprovalAuditRecord{Event: "policy_change", Summary: "ack-reload baseline updated"})
+	return nil
+}
+
+// ApplyPolicyBytes validates raw JSON, saves it + baseline atomically, and activates it.
+func (g *ApprovalGate) ApplyPolicyBytes(raw []byte) (PolicyValidationResult, error) {
+	val := ValidatePolicy(raw, ValidatePolicyOpts{CheckFilesystem: false})
+	if val.HasErrors() || val.Policy == nil {
+		return val, fmt.Errorf("policy validation failed")
+	}
+	dir := cfg.EnsureMuseHomeDir()
+	if err := SavePolicyAndBaseline(dir, raw); err != nil {
+		return val, err
+	}
+	g.mu.Lock()
+	g.policy = *val.Policy
+	g.pendingPolicy = nil
+	g.policyStatus = "ok"
+	g.policyHash = PolicySHA256(raw)
+	g.baselineHash = g.policyHash
+	g.policyDiff = nil
+	g.policyIssues = val.Issues
+	g.initialized = true
+	g.mu.Unlock()
+	RecordApprovalAudit(ApprovalAuditRecord{Event: "policy_change", Summary: "policy updated via local admin"})
+	return val, nil
+}
+
+type AdminApprovalsState struct {
+	OK           bool              `json:"ok"`
+	Pending      []PendingApproval `json:"pending"`
+	Grants       []MemoryGrant     `json:"grants"`
+	PolicyStatus string            `json:"policy_status"`
+	PolicyDiff   []PolicyDiffItem  `json:"policy_diff,omitempty"`
+	Profile      string            `json:"profile"`
+	Locked       bool              `json:"locked"`
+	PausedUntil  string            `json:"paused_until,omitempty"`
+}
+
+func (g *ApprovalGate) AdminState() AdminApprovalsState {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.ensureInitLocked()
+	now := time.Now()
+	g.pruneLocked(now)
+	var pend []PendingApproval
+	for _, p := range g.pending {
+		if p.State == StatePending {
+			pend = append(pend, *p)
+		}
+	}
+	sort.Slice(pend, func(i, j int) bool { return pend[i].CreatedAt.Before(pend[j].CreatedAt) })
+	grants := make([]MemoryGrant, 0, len(g.grants))
+	for _, gr := range g.grants {
+		grants = append(grants, *gr)
+	}
+	sort.Slice(grants, func(i, j int) bool { return grants[i].CreatedAt.Before(grants[j].CreatedAt) })
+	paused := ""
+	if g.isPausedLocked(now) {
+		paused = g.pauseUntil.UTC().Format(time.RFC3339)
+	}
+	return AdminApprovalsState{
+		OK:           true,
+		Pending:      pend,
+		Grants:       grants,
+		PolicyStatus: g.policyStatus,
+		PolicyDiff:   g.policyDiff,
+		Profile:      g.policy.Profile,
+		Locked:       g.locked,
+		PausedUntil:  paused,
+	}
+}

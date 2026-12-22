@@ -43,6 +43,9 @@ func ResolveProjectRootFrom(projectArg string, projects []Project, current, defa
 			if err != nil || !info.IsDir() {
 				return "", fmt.Errorf("project directory missing: %s", p.Path)
 			}
+			if realP, err := filepath.EvalSymlinks(p.Path); err == nil {
+				return filepath.Clean(realP), nil
+			}
 			return filepath.Clean(p.Path), nil
 		}
 	}

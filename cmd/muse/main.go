@@ -315,6 +315,7 @@ func usage() {
   muse update <新exe> [--restart-terminal]  安全換版（驗證、備份、失敗回滾；不動 cookies/config/token）
   muse restart-terminal [--name muse]  重啟 Herdr hc terminal 並等 READY
   muse autostart [on|off|status]  開機自啟 file MCP daemon（登入後自動上線）
+  muse approvals <status|lint|diff|unlock|reset|allow-dir>  管理本機授權閘門政策
   muse skills [list]  列出 Agent Skills（專案 .muse/skills、~/.muse/skills，相容 .claude/.agents）
 
 聊天介面裡 /project 列出專案，/project <路徑|名稱> 切換專案。`))
@@ -376,6 +377,8 @@ func main() {
 		os.Exit(mcp.CmdRestartTerminal(args[1:]))
 	case "autostart":
 		os.Exit(mcp.CmdAutostart(args[1:]))
+	case "approvals":
+		os.Exit(mcp.CmdApprovals(args[1:]))
 	case mcp.RestartHelperArg:
 		os.Exit(mcp.CmdRestartHelper(args[1:]))
 	case "skills":

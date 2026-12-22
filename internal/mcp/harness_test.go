@@ -50,18 +50,18 @@ func TestToolExecArgvStdinCwdAndStructuredJSON(t *testing.T) {
 	withServeRoot(t, dir)
 
 	// 1. Mutually exclusive command and argv.
-	if _, err := CallTool("muse.exec", map[string]any{
+	if _, err := CallTool("muse.exec", testExecDecl(map[string]any{
 		"command": "echo hi",
 		"argv":    []any{"echo", "hi"},
-	}); err == nil {
+	})); err == nil {
 		t.Fatal("expected error when both command and argv are provided")
 	}
 
 	// 2. cwd escape must be blocked.
-	if _, err := CallTool("muse.exec", map[string]any{
+	if _, err := CallTool("muse.exec", testExecDecl(map[string]any{
 		"command": "echo hi",
 		"cwd":     "..",
-	}); err == nil || !strings.Contains(err.Error(), "escapes root") {
+	})); err == nil || !strings.Contains(err.Error(), "escapes root") {
 		t.Fatalf("expected root escape error, got %v", err)
 	}
 
@@ -70,11 +70,18 @@ func TestToolExecArgvStdinCwdAndStructuredJSON(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		cmdStr = "echo out-line & echo err-line 1>&2 & exit /b 7"
 	}
-	raw, err := CallTool("muse.exec", map[string]any{
+	// Approve chained shell exec explicitly via balanced policy normal/safe override?
+	// Test ExecResult directly via approval flow by allowing routine/high_risk in this unit test.
+	pol := DefaultApprovalPolicy([]cfg.Project{{Name: filepath.Base(dir), Path: dir}}, dir)
+	pol.Categories.Exec.HighRisk = ModeAllow
+	pol.Categories.Exec.RoutineChange = ModeAllow
+	DefaultApprovalGate.SetPolicyForTest(pol)
+
+	raw, err := CallTool("muse.exec", testExecDecl(map[string]any{
 		"command": cmdStr,
 		"cwd":     "sub",
 		"format":  "json",
-	})
+	}))
 	if err != nil {
 		t.Fatalf("format=json should not fail on non-zero exit, got err: %v", err)
 	}
@@ -94,11 +101,11 @@ func TestToolExecArgvStdinCwdAndStructuredJSON(t *testing.T) {
 
 	// 4. Argv + stdin (Unix/Linux test runner uses `cat`).
 	if runtime.GOOS != "windows" {
-		rawArgv, err := CallTool("muse.exec", map[string]any{
+		rawArgv, err := CallTool("muse.exec", testExecDecl(map[string]any{
 			"argv":   []any{"cat"},
 			"stdin":  "hello-from-stdin\n",
 			"format": "json",
-		})
+		}))
 		if err != nil {
 			t.Fatalf("argv cat failed: %v", err)
 		}
@@ -385,8 +392,9 @@ func TestToolBatchAndAdminJobs(t *testing.T) {
 		t.Fatal("expected nested muse.batch to fail")
 	}
 
-	// 4. /admin/jobs enforces bearer auth and returns JSON.
-	req := httptest.NewRequest(http.MethodGet, "/admin/jobs", nil)
+	// 4. /admin/jobs enforces admin bearer auth and returns JSON.
+	withAdminToken(t, "test-secret-token-123456")
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/admin/jobs", nil)
 	rec := httptest.NewRecorder()
 	HandleAdminJobs(rec, req)
 	if rec.Code != http.StatusUnauthorized {
@@ -453,12 +461,16 @@ func TestWindowsNativePwshUTF8AndBatchGuard(t *testing.T) {
 	withTempConfig(t, dir)
 	withServeRoot(t, dir)
 
+	pol := DefaultApprovalPolicy([]cfg.Project{{Name: filepath.Base(dir), Path: dir}}, dir)
+	pol.Categories.Exec.HighRisk = ModeAllow
+	DefaultApprovalGate.SetPolicyForTest(pol)
+
 	// 1. Real pwsh -EncodedCommand with CJK UTF-8 output and separate stderr.
-	raw, err := CallTool("muse.exec", map[string]any{
+	raw, err := CallTool("muse.exec", testExecDecl(map[string]any{
 		"command": "Write-Output '測試UTF8-OK'; [Console]::Error.WriteLine('err-中文'); exit 3",
 		"shell":   "pwsh",
 		"format":  "json",
-	})
+	}))
 	if err != nil {
 		t.Fatalf("pwsh exec failed: %v", err)
 	}
@@ -481,9 +493,9 @@ func TestWindowsNativePwshUTF8AndBatchGuard(t *testing.T) {
 	if err := os.WriteFile(batPath, []byte("@echo %*\r\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CallTool("muse.exec", map[string]any{
+	if _, err := CallTool("muse.exec", testExecDecl(map[string]any{
 		"argv": []any{batPath, "bad\narg"},
-	}); err == nil || !strings.Contains(err.Error(), ".bat/.cmd") {
+	})); err == nil || !strings.Contains(err.Error(), ".bat/.cmd") {
 		t.Fatalf("expected .bat/.cmd safety rejection, got %v", err)
 	}
 

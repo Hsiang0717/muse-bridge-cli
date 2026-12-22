@@ -17,7 +17,8 @@
 ## 本機工具與長任務 Harness
 
 - **檔案操作**：優先用 `muse.read` / `muse.edit` / `muse.write`；多步讀寫可用 `muse.batch` 減少往返。重要修改可先用 `muse.read`（`format: "json"`）取得 `sha256`，再於 `muse.edit` 帶 `if_match` 防撞。
-- **指令執行**：優先用 `muse.exec`（支援 `argv`、`shell: "pwsh"`、`stdin`、`cwd`、`format: "json"`），避免多層引號轉譯。
+- **指令執行**：優先用 `muse.exec`（支援 `argv`、`shell: "pwsh"`、`stdin`、`cwd`、`format: "json"`），避免多層引號轉譯。**每次呼叫 `muse.exec` / `muse.job_start` 一律必填四欄聲明**：`reason`（目的）、`scope`（影響範圍）、`risk`（風險與回復方式）、`expected`（預期結果）。
+- **本機授權確認（Approval Gate）**：敏感操作會回傳 `approval_required` 與 `approval_id`；請等使用者於本機 TUI（`F3`）核准後，再以相同參數加上 `approval_id` 重呼叫。不可試圖修改 `approval-policy.json` / token / 稽核檔。
 - **長任務交給本機監控**：
   - `muse.exec` 執行超過預設門檻（20 秒）會自動轉交本機 Harness 背景接手，或可直接用 `muse.job_start` 啟動；結束、失敗、超時或卡住時本機會主動推送 `[MUSE-JOB-EVENT]` 喚醒。
   - **不要反覆輪詢 `muse.job_status`**；收到事件後再視需要用 `muse.job_read` 補看 log 或 `muse.job_kill` 中止。

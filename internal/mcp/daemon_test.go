@@ -4,15 +4,16 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	cfg "muse/internal/config"
 )
 
 func TestAdminStatusAndShutdown(t *testing.T) {
 	const tok = "daemon-test-token-123456"
-	withServeToken(t, tok)
+	withAdminToken(t, tok)
 	root := t.TempDir()
 	withServeRoot(t, root)
 	withFileMCPState(t, FileMCPState{Attempted: true, Running: true, Root: root, URL: "https://example.ts.net"})
@@ -66,11 +67,11 @@ func TestEnsureFileMCPDaemonReusesExisting(t *testing.T) {
 	withServeRoot(t, GetServeRoot())
 	withFileMCPState(t, GetFileMCPState())
 
-	_, tok, err := EnsureServeToken()
+	_, tok, err := EnsureAdminToken()
 	if err != nil {
 		t.Fatal(err)
 	}
-	withServeToken(t, tok)
+	withAdminToken(t, tok)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/admin/status", HandleAdminStatus)
@@ -79,6 +80,9 @@ func TestEnsureFileMCPDaemonReusesExisting(t *testing.T) {
 	defer srv.Close()
 
 	targetRoot := t.TempDir()
+	cfg.MutateForTest(func(c *cfg.Config) {
+		c.Projects = append(c.Projects, cfg.Project{Name: "target", Path: targetRoot})
+	})
 	spawned := false
 	info, err := EnsureFileMCPDaemonWith(targetRoot, srv.URL, "muse.exe", func(exe, root string) error {
 		spawned = true
@@ -90,9 +94,8 @@ func TestEnsureFileMCPDaemonReusesExisting(t *testing.T) {
 	if spawned {
 		t.Fatal("should reuse existing daemon, not spawn a new one")
 	}
-	absTarget, _ := filepath.Abs(targetRoot)
-	if info.Root != absTarget || GetServeRoot() != absTarget {
-		t.Fatalf("root not synced: info=%q serveRoot=%q want=%q", info.Root, GetServeRoot(), absTarget)
+	if !cfg.SamePath(info.Root, targetRoot) || !cfg.SamePath(GetServeRoot(), targetRoot) {
+		t.Fatalf("root not synced: info=%q serveRoot=%q want=%q", info.Root, GetServeRoot(), targetRoot)
 	}
 	st := GetFileMCPState()
 	if !st.Running || !st.Daemon {
@@ -106,11 +109,11 @@ func TestEnsureFileMCPDaemonSpawnsWhenDown(t *testing.T) {
 	withServeRoot(t, GetServeRoot())
 	withFileMCPState(t, GetFileMCPState())
 
-	_, tok, err := EnsureServeToken()
+	_, tok, err := EnsureAdminToken()
 	if err != nil {
 		t.Fatal(err)
 	}
-	withServeToken(t, tok)
+	withAdminToken(t, tok)
 
 	var online atomic.Bool
 	mux := http.NewServeMux()
@@ -154,7 +157,7 @@ func TestRestartFileMCPDaemonGracefulCycle(t *testing.T) {
 	dir := t.TempDir()
 	withTempConfig(t, dir)
 	const tok = "restart-test-token-123456"
-	withServeToken(t, tok)
+	withAdminToken(t, tok)
 
 	var online atomic.Bool
 	online.Store(true)

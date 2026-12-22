@@ -298,6 +298,7 @@ func shortcutLines() []string {
 		sectionHeadStyle.Render(i18n.T("▸ 核准與中斷")),
 		shortcutRow("Esc", i18n.T("清除選取 · 關閉選單/說明 · 中斷回覆 · 清除輸入")),
 		shortcutRow("F2", i18n.T("重開核准選單")),
+		shortcutRow("F3", i18n.T("重開本機授權選單")),
 		shortcutRow("←/→/↑/↓/Tab", i18n.T("核准選項移動，數字鍵直選（核准選單開啟時）")),
 		"",
 		sectionHeadStyle.Render(i18n.T("▸ 常用指令與進階功能")),

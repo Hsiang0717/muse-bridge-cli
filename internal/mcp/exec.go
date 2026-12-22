@@ -28,20 +28,26 @@ func Resolve(path string) (string, error) {
 }
 
 func ResolveInRoot(rootDir, path string) (string, error) {
-	root := filepath.Clean(rootDir)
-	full := path
-	if !filepath.IsAbs(full) {
-		full = filepath.Join(root, path)
+	root, err := cfg.NormalizePath(rootDir)
+	if err != nil {
+		root = filepath.Clean(rootDir)
 	}
-	full = filepath.Clean(full)
+	rawFull := path
+	if !filepath.IsAbs(rawFull) {
+		rawFull = filepath.Join(root, path)
+	}
+	full, err := cfg.NormalizePath(rawFull)
+	if err != nil {
+		return "", fmt.Errorf("path escapes root: %s (%w)", path, err)
+	}
 	if !cfg.IsWithinRoot(root, full) {
 		return "", fmt.Errorf("path escapes root: %s", path)
 	}
-	realRoot, err := filepath.EvalSymlinks(root)
+	realRoot, err := cfg.CanonicalizePath(root)
 	if err != nil {
 		realRoot = root
 	}
-	realFull, err := evalSymlinksOrAncestor(full)
+	realFull, err := cfg.CanonicalizePath(full)
 	if err != nil {
 		return "", fmt.Errorf("path escapes root: %s", path)
 	}
@@ -49,28 +55,6 @@ func ResolveInRoot(rootDir, path string) (string, error) {
 		return "", fmt.Errorf("path escapes root via symlink: %s", path)
 	}
 	return realFull, nil
-}
-
-// evalSymlinksOrAncestor resolves symlinks on path, or on its nearest
-// existing ancestor when creating new files/directories.
-func evalSymlinksOrAncestor(path string) (string, error) {
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		return resolved, nil
-	}
-	cur := path
-	var tail []string
-	for {
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return filepath.Clean(path), nil
-		}
-		tail = append([]string{filepath.Base(cur)}, tail...)
-		cur = parent
-		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
-			parts := append([]string{resolved}, tail...)
-			return filepath.Join(parts...), nil
-		}
-	}
 }
 
 func RunShell(command string, timeout time.Duration) (string, error) {
@@ -239,12 +223,93 @@ func validateArgvSafety(argv []string) error {
 	}
 	if isBatchFile(resolved) {
 		for _, a := range argv[1:] {
-			if strings.ContainsAny(a, "\r\n\x00") {
-				return fmt.Errorf("argv targeting .bat/.cmd (%s) cannot contain newline or NUL characters; use shell=\"pwsh\" instead", filepath.Base(resolved))
+			if strings.ContainsAny(a, "\r\n\x00&|<>^%!") {
+				return fmt.Errorf("argv targeting .bat/.cmd (%s) cannot contain shell metacharacters, newline, or NUL; use shell=\"pwsh\" instead", filepath.Base(resolved))
 			}
 		}
 	}
 	return nil
+}
+
+// resolveWindowsCmdExe binds cmd.exe to %SystemRoot%\System32\cmd.exe when present.
+func resolveWindowsCmdExe() string {
+	if sr := os.Getenv("SystemRoot"); sr != "" {
+		cand := filepath.Join(sr, "System32", "cmd.exe")
+		if _, err := os.Stat(cand); err == nil {
+			return cand
+		}
+	}
+	return "cmd"
+}
+
+// sanitizeExecEnv removes dangerous loader/shell env vars on Unix, drops empty
+// or "." PATH segments, and sets NoDefaultCurrentDirectoryInExePath=1 on Windows.
+func sanitizeExecEnv(base []string) []string {
+	out := make([]string, 0, len(base)+1)
+	if runtime.GOOS == "windows" {
+		hasNoDefault := false
+		for _, kv := range base {
+			k, _, _ := strings.Cut(kv, "=")
+			if strings.EqualFold(k, "NoDefaultCurrentDirectoryInExePath") {
+				hasNoDefault = true
+				out = append(out, "NoDefaultCurrentDirectoryInExePath=1")
+				continue
+			}
+			out = append(out, kv)
+		}
+		if !hasNoDefault {
+			out = append(out, "NoDefaultCurrentDirectoryInExePath=1")
+		}
+		return out
+	}
+	for _, kv := range base {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		if strings.HasPrefix(k, "DYLD_") {
+			continue
+		}
+		switch k {
+		case "LD_PRELOAD", "LD_LIBRARY_PATH", "IFS", "ENV", "BASH_ENV", "PROMPT_COMMAND", "CDPATH":
+			continue
+		case "PATH":
+			parts := strings.Split(v, string(os.PathListSeparator))
+			clean := make([]string, 0, len(parts))
+			for _, p := range parts {
+				pt := strings.TrimSpace(p)
+				if pt == "" || pt == "." {
+					continue
+				}
+				clean = append(clean, p)
+			}
+			out = append(out, "PATH="+strings.Join(clean, string(os.PathListSeparator)))
+		default:
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// CleanupStalePwshTempFiles removes leftover muse-pwsh-*.ps1 files in os.TempDir().
+func CleanupStalePwshTempFiles() {
+	entries, err := os.ReadDir(os.TempDir())
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-5 * time.Minute)
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if !strings.HasPrefix(name, "muse-pwsh-") || !strings.HasSuffix(name, ".ps1") {
+			continue
+		}
+		if info, serr := e.Info(); serr == nil && info.ModTime().Before(cutoff) {
+			_ = os.Remove(filepath.Join(os.TempDir(), name))
+		}
+	}
 }
 
 func resolvePowerShellBinary() (string, error) {
@@ -289,7 +354,7 @@ func buildExecCmd(spec ExecSpec) (*exec.Cmd, func(), error) {
 		switch shell {
 		case "":
 			if runtime.GOOS == "windows" {
-				cmd = exec.Command("cmd", "/C", spec.Command)
+				cmd = exec.Command(resolveWindowsCmdExe(), "/C", spec.Command)
 			} else {
 				cmd = exec.Command("sh", "-c", spec.Command)
 			}
@@ -300,7 +365,7 @@ func buildExecCmd(spec ExecSpec) (*exec.Cmd, func(), error) {
 			if runtime.GOOS != "windows" {
 				return nil, cleanup, fmt.Errorf("shell \"cmd\" is only supported on Windows")
 			}
-			cmd = exec.Command("cmd", "/C", spec.Command)
+			cmd = exec.Command(resolveWindowsCmdExe(), "/C", spec.Command)
 			if spec.Stdin != "" {
 				cmd.Stdin = strings.NewReader(spec.Stdin)
 			}
@@ -351,8 +416,11 @@ func buildExecCmd(spec ExecSpec) (*exec.Cmd, func(), error) {
 	if spec.Dir != "" {
 		cmd.Dir = spec.Dir
 	}
+	baseEnv := sanitizeExecEnv(os.Environ())
 	if len(spec.Env) > 0 {
-		cmd.Env = append(os.Environ(), spec.Env...)
+		cmd.Env = append(baseEnv, spec.Env...)
+	} else {
+		cmd.Env = baseEnv
 	}
 	prepareProcTree(cmd)
 	return cmd, cleanup, nil

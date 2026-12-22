@@ -93,10 +93,13 @@ func (m tuiModel) renderSidebar(height int) string {
 	}
 
 	// 3. PENDING / QUEUE (only when active)
-	if len(m.pending) > 0 || len(m.queue) > 0 || len(m.pendingAttachments) > 0 {
+	if len(m.pending) > 0 || len(m.localPending) > 0 || len(m.queue) > 0 || len(m.pendingAttachments) > 0 {
 		addHead(i18n.T("sidebar.pending"))
 		if len(m.pending) > 0 {
 			addRow(warnStyle.Render(i18n.Tf("sidebar.approvals", len(m.pending))))
+		}
+		if len(m.localPending) > 0 {
+			addRow(warnStyle.Render(i18n.Tf("⚠ 本機授權 %d（F3）", len(m.localPending))))
 		}
 		if len(m.queue) > 0 {
 			addRow(noticeStyle.Render(i18n.Tf("sidebar.queue", len(m.queue))))

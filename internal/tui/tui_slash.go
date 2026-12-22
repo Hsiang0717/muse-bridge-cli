@@ -131,6 +131,8 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 		m.toggleSidebar()
 	case "/jobs":
 		m.slashJobs(parts)
+	case "/approvals":
+		return m.slashApprovals(parts)
 	case "/diff":
 		m.slashDiff(parts)
 	case "/bell":

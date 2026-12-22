@@ -127,6 +127,10 @@ func TestResolveProjectRootWhitelistAndBackwardCompat(t *testing.T) {
 			{Name: "proj-b", Path: projB},
 		}
 	})
+	DefaultApprovalGate.SetPolicyForTest(DefaultApprovalPolicy([]cfg.Project{
+		{Name: "proj-a", Path: projA},
+		{Name: "proj-b", Path: projB},
+	}, projA))
 	prevRoot := GetServeRoot()
 	SetServeRoot(projA)
 	defer SetServeRoot(prevRoot)
@@ -215,6 +219,10 @@ func TestResolveProjectRootGitWorktreeMCPRead(t *testing.T) {
 	cfg.MutateForTest(func(c *cfg.Config) {
 		c.Projects = []cfg.Project{{Name: "repo", Path: mainRepo}}
 	})
+	DefaultApprovalGate.SetPolicyForTest(DefaultApprovalPolicy([]cfg.Project{
+		{Name: "repo", Path: mainRepo},
+		{Name: "repo-wt", Path: wtDir},
+	}, mainRepo))
 	prevRoot := GetServeRoot()
 	SetServeRoot(mainRepo)
 	defer SetServeRoot(prevRoot)

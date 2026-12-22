@@ -34,6 +34,7 @@ func WireConfigHooks() {
 	cfg.OnProjectChanged = SyncServeRoot
 	cfg.ServeRootFunc = GetServeRoot
 	cfg.ServeTokenFunc = GetServeToken
+	cfg.AdminTokenFunc = GetAdminToken
 }
 
 var (
@@ -44,6 +45,8 @@ var (
 	serveStateMu sync.RWMutex
 	serveState   FileMCPState
 	serveHTTP    *http.Server
+	adminHTTP    *http.Server
+	adminCleanup func()
 	serveStopCh  chan struct{}
 
 	auditMu sync.Mutex
@@ -140,7 +143,7 @@ func SyncServeRoot(path string) {
 	if st.Running && !st.Daemon {
 		return
 	}
-	SyncServeRootTo(MCPDefaultURL, ReadExistingToken(), path)
+	SyncServeRootTo(ReadAdminAddr(), ReadExistingAdminToken(), path)
 }
 
 func SyncServeRootTo(baseURL, tok, path string) {
@@ -148,19 +151,19 @@ func SyncServeRootTo(baseURL, tok, path string) {
 		return
 	}
 	if baseURL == "" {
-		baseURL = MCPDefaultURL
+		return
 	}
 	body, err := json.Marshal(map[string]string{"root": path})
 	if err != nil {
 		return
 	}
-	req, err := http.NewRequest(http.MethodPost, strings.TrimRight(baseURL, "/")+"/admin/root", bytes.NewReader(body))
+	client, targetBase := newAdminHTTPClient(baseURL, 500*time.Millisecond)
+	req, err := http.NewRequest(http.MethodPost, targetBase+"/admin/root", bytes.NewReader(body))
 	if err != nil {
 		return
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 500 * time.Millisecond}
 	resp, err := client.Do(req)
 	if err == nil {
 		resp.Body.Close()
@@ -180,6 +183,7 @@ func EnsureServeToken() (tokPath, tok string, err error) {
 	dir := cfg.EnsureMuseHomeDir()
 	tokPath = filepath.Join(dir, "muse-token.txt")
 	if b, readErr := os.ReadFile(tokPath); readErr == nil && len(strings.TrimSpace(string(b))) >= 16 {
+		_ = cfg.ProtectControlFile(tokPath)
 		return tokPath, strings.TrimSpace(string(b)), nil
 	}
 	buf := make([]byte, 24)
@@ -187,9 +191,10 @@ func EnsureServeToken() (tokPath, tok string, err error) {
 		return "", "", randErr
 	}
 	tok = hex.EncodeToString(buf)
-	if writeErr := os.WriteFile(tokPath, []byte(tok+"\n"), 0o600); writeErr != nil {
+	if writeErr := cfg.WriteFileAtomic(tokPath, []byte(tok+"\n"), 0o600); writeErr != nil {
 		return "", "", writeErr
 	}
+	_ = cfg.ProtectControlFile(tokPath)
 	return tokPath, tok, nil
 }
 
@@ -204,6 +209,10 @@ func StopFileMCP() {
 	serveStateMu.Lock()
 	srv := serveHTTP
 	serveHTTP = nil
+	adm := adminHTTP
+	adminHTTP = nil
+	cleanup := adminCleanup
+	adminCleanup = nil
 	ch := serveStopCh
 	serveStopCh = nil
 	serveState.Running = false
@@ -213,6 +222,15 @@ func StopFileMCP() {
 		_ = srv.Shutdown(ctx)
 		cancel()
 	}
+	if adm != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = adm.Shutdown(ctx)
+		cancel()
+	}
+	if cleanup != nil {
+		cleanup()
+	}
+	RemoveAdminAddr()
 	if ch != nil {
 		close(ch)
 	}
@@ -254,14 +272,15 @@ func requireBearerAuth(w http.ResponseWriter, r *http.Request) bool {
 type FileMCPInfo struct {
 	Root      string
 	TokenPath string
+	AdminAddr string
 	ServeURL  string // tailscale serve https URL, "" if unavailable
 	ServeErr  string
 }
 
-// StartFileMCP starts the server in the background and best-effort
-// runs `tailscale serve --bg 8765`. Token file lives next to the exe
-// (muse-token.txt; legacy muse-agent-token.txt is reused if present
-// so an already-registered connector keeps working).
+// StartFileMCP starts the MCP server on 127.0.0.1:8765 (only /mcp), starts
+// the physically separated local Admin listener (Windows loopback HTTP port or
+// Unix domain socket with peer UID verification), and best-effort runs
+// `tailscale serve --bg 8765`.
 func StartFileMCP(rootDir string) (*FileMCPInfo, error) {
 	abs, err := filepath.Abs(rootDir)
 	if err != nil {
@@ -277,24 +296,52 @@ func StartFileMCP(rootDir string) (*FileMCPInfo, error) {
 	info.TokenPath = tokPath
 	SetServeToken(tok)
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("/mcp", HandleMCP)
-	mux.HandleFunc("/admin/root", HandleAdminRoot)
-	mux.HandleFunc("/admin/status", HandleAdminStatus)
-	mux.HandleFunc("/admin/jobs", HandleAdminJobs)
-	mux.HandleFunc("/admin/shutdown", HandleAdminShutdown)
+	_, admTok, err := EnsureAdminToken()
+	if err != nil {
+		return nil, err
+	}
+	SetAdminToken(admTok)
+
+	CleanupStalePwshTempFiles()
+	DefaultApprovalGate.InitFromDisk()
+
+	// Public (Tailscale-proxied) MCP listener: ONLY /mcp is mounted.
+	mcpMux := http.NewServeMux()
+	mcpMux.HandleFunc("/mcp", HandleMCP)
 	ln, err := net.Listen("tcp", "127.0.0.1:8765")
 	if err != nil {
 		wrapped := fmt.Errorf("file MCP port 8765: %w (another muse already running?)", err)
 		SetFileMCPState(FileMCPState{Attempted: true, Root: abs, Err: wrapped.Error()})
 		return info, wrapped
 	}
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+
+	// Physically separated local-only Admin listener.
+	admLn, admAddr, admCleanup, err := listenAdmin()
+	if err != nil {
+		_ = ln.Close()
+		wrapped := fmt.Errorf("local admin listener: %w", err)
+		SetFileMCPState(FileMCPState{Attempted: true, Root: abs, Err: wrapped.Error()})
+		return info, wrapped
+	}
+	if err := WriteAdminAddr(admAddr); err != nil {
+		admCleanup()
+		_ = ln.Close()
+		wrapped := fmt.Errorf("write admin.addr: %w", err)
+		SetFileMCPState(FileMCPState{Attempted: true, Root: abs, Err: wrapped.Error()})
+		return info, wrapped
+	}
+	info.AdminAddr = admAddr
+
+	srv := &http.Server{Handler: mcpMux, ReadHeaderTimeout: 10 * time.Second}
+	admSrv := &http.Server{Handler: NewAdminMux(), ReadHeaderTimeout: 10 * time.Second}
 	serveStateMu.Lock()
 	serveHTTP = srv
+	adminHTTP = admSrv
+	adminCleanup = admCleanup
 	serveStopCh = make(chan struct{})
 	serveStateMu.Unlock()
 	go srv.Serve(ln)
+	go admSrv.Serve(admLn)
 	DefaultJobManager.Init(filepath.Join(cfg.EnsureMuseHomeDir(), "jobs"))
 	DefaultJobManager.ResumeNotifications()
 	SetFileMCPState(FileMCPState{Attempted: true, Running: true, Root: abs})
@@ -396,7 +443,7 @@ func HandleAdminRoot(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
 		return
 	}
-	if !requireBearerAuth(w, r) {
+	if !requireAdminAuth(w, r) {
 		return
 	}
 	var req struct {
@@ -406,19 +453,19 @@ func HandleAdminRoot(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	abs, err := filepath.Abs(req.Root)
+	resolved, err := cfg.ResolveProjectRoot(req.Root)
 	if err != nil {
-		http.Error(w, "bad path", http.StatusBadRequest)
+		http.Error(w, "forbidden: "+err.Error(), http.StatusForbidden)
 		return
 	}
-	info, err := os.Stat(abs)
+	info, err := os.Stat(resolved)
 	if err != nil || !info.IsDir() {
 		http.Error(w, "root is not a directory", http.StatusBadRequest)
 		return
 	}
-	SetServeRoot(abs)
+	SetServeRoot(resolved)
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "root": abs})
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "root": resolved})
 }
 
 func HandleAdminStatus(w http.ResponseWriter, r *http.Request) {
@@ -426,7 +473,7 @@ func HandleAdminStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "GET only", http.StatusMethodNotAllowed)
 		return
 	}
-	if !requireBearerAuth(w, r) {
+	if !requireAdminAuth(w, r) {
 		return
 	}
 	st := GetFileMCPState()
@@ -445,7 +492,7 @@ func HandleAdminShutdown(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
 		return
 	}
-	if !requireBearerAuth(w, r) {
+	if !requireAdminAuth(w, r) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -496,15 +543,16 @@ func AuditTarget(args map[string]any) string {
 func Audit(tool string, err error) {
 	auditMu.Lock()
 	defer auditMu.Unlock()
-	f, e := os.OpenFile(filepath.Join(cfg.EnsureMuseHomeDir(), "muse-audit.log"),
-		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	p := filepath.Join(cfg.EnsureMuseHomeDir(), "muse-audit.log")
+	f, e := cfg.OpenFileNoFollow(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if e != nil {
 		return
 	}
 	defer f.Close()
 	status := "ok"
 	if err != nil {
-		status = "error: " + err.Error()
+		status = "error: " + cfg.RedactSensitiveOutput(err.Error())
 	}
-	fmt.Fprintf(f, "%s %s %s\n", time.Now().Format(time.RFC3339), tool, status)
+	cleanTool := cfg.RedactSensitiveOutput(tool)
+	fmt.Fprintf(f, "%s %s %s\n", time.Now().Format(time.RFC3339), cleanTool, status)
 }

@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	cfg "muse/internal/config"
 	"muse/internal/i18n"
 )
 
@@ -143,6 +144,14 @@ func toolBatch(defaultProject string, args map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	defaultRoot, rerr := cfg.ResolveProjectRoot(defaultProject)
+	if rerr != nil {
+		return "", rerr
+	}
+	// Atomic pre-flight approval check across all ops BEFORE running anything.
+	if err := DefaultApprovalGate.PreFlightBatch(defaultRoot, ops, args); err != nil {
+		return "", err
+	}
 
 	stopOnError := !parallel
 	if v, ok := args["stop_on_error"].(bool); ok {
@@ -180,7 +189,14 @@ func toolBatch(defaultProject string, args map[string]any) (string, error) {
 					return
 				}
 				start := time.Now()
-				text, callErr := CallTool(op.toolName, op.args)
+				opRoot, rootErr := cfg.ResolveProjectRoot(strArg(op.args, "project"))
+				var text string
+				var callErr error
+				if rootErr != nil {
+					callErr = rootErr
+				} else {
+					text, callErr = callToolDirect(op.toolName, opRoot, op.args)
+				}
 				durMs := time.Since(start).Milliseconds()
 				Audit(fmt.Sprintf("batch[%d] %s %s", op.index, op.toolName, AuditTarget(op.args)), callErr)
 				if callErr != nil {
@@ -210,7 +226,14 @@ func toolBatch(defaultProject string, args map[string]any) (string, error) {
 				break
 			}
 			start := time.Now()
-			text, callErr := CallTool(op.toolName, op.args)
+			opRoot, rootErr := cfg.ResolveProjectRoot(strArg(op.args, "project"))
+			var text string
+			var callErr error
+			if rootErr != nil {
+				callErr = rootErr
+			} else {
+				text, callErr = callToolDirect(op.toolName, opRoot, op.args)
+			}
 			durMs := time.Since(start).Milliseconds()
 			Audit(fmt.Sprintf("batch[%d] %s %s", op.index, op.toolName, AuditTarget(op.args)), callErr)
 
