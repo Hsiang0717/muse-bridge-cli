@@ -49,6 +49,7 @@ type approvalsMsg struct {
 }
 
 type approvalDecidedMsg struct {
+	id    string
 	label string
 	err   error
 }
@@ -165,14 +166,49 @@ func (s *tuiSyncState) resetSessionSync(now time.Time) {
 
 // tuiApprovalState owns the approval picker modal (approvals.go).
 type tuiApprovalState struct {
-	pending        []protocol.Approval
-	pickerOpen     bool
-	pickerIdx      int
-	pickerDetail   bool
-	pickerOpenedAt time.Time
-	deciding       bool
-	approvalErr    string
-	lastPollError  bool
+	pending          []protocol.Approval
+	pickerOpen       bool
+	pickerIdx        int
+	pickerDetail     bool
+	pickerOpenedAt   time.Time
+	pickerSelectedID string
+	deciding         bool
+	approvalErr      string
+	lastPollError    bool
+}
+
+func (s tuiApprovalState) selectedOfficialPendingIndex() int {
+	if len(s.pending) == 0 {
+		return -1
+	}
+	if s.pickerSelectedID != "" {
+		for i, a := range s.pending {
+			if a.ID == s.pickerSelectedID {
+				return i
+			}
+		}
+	}
+	return 0
+}
+
+func (m *tuiModel) resetApprovalPickerChoice() {
+	m.pickerIdx = 0
+	m.pickerDetail = false
+	m.pickerOpenedAt = time.Now()
+}
+
+func (m *tuiModel) selectApprovalByOffset(delta int) bool {
+	if len(m.pending) <= 1 {
+		return false
+	}
+	cur := m.selectedOfficialPendingIndex()
+	next := (cur + delta + len(m.pending)) % len(m.pending)
+	if next == cur {
+		return false
+	}
+	m.pickerSelectedID = m.pending[next].ID
+	m.resetApprovalPickerChoice()
+	return true
 }
 
 func (s tuiApprovalState) approvalActive() bool {

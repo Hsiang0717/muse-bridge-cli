@@ -466,9 +466,19 @@ func (m *tuiModel) handleLocalApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		m.localPickerIdx = (m.localPickerIdx + 1) % len(opts)
 		m.refresh()
 		return true, nil
-	case "1", "2", "3", "4", "5", "6", "7":
+	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
 		if i := int(key[0] - '1'); i < len(opts) {
 			m.localPickerIdx = i
+		}
+		m.refresh()
+		return true, nil
+	case "home":
+		m.localPickerIdx = 0
+		m.refresh()
+		return true, nil
+	case "end":
+		if len(opts) > 0 {
+			m.localPickerIdx = len(opts) - 1
 		}
 		m.refresh()
 		return true, nil
@@ -625,9 +635,9 @@ func (m *tuiModel) localApprovalBox() string {
 	if row != "" {
 		lines = append(lines, wrapLine(row, inner)...)
 	}
-	footer := i18n.T("←/→/Tab 選 · 數字鍵直選 · Enter 送出 · M 更多選項 · Esc 暫收 · F3 重開")
+	footer := i18n.T("←/→/↑/↓/Tab/Home/End 選 · 1-9 直選 · Enter 送出 · M 更多選項 · Esc 返回/暫收 · F3 重開")
 	if len(m.localPending) > 1 {
-		footer = i18n.T("[/] 或 PgUp/PgDn 切筆（重設選項） · ←/→/Tab 選 · 數字鍵直選 · Enter 送出 · M 更多 · Esc 暫收 · F3 重開")
+		footer = i18n.T("[/] 或 PgUp/PgDn 切筆（重設選項） · ←/→/Tab/Home/End 選 · 1-9 直選 · Enter 送出 · M 更多 · Esc 返回/暫收 · F3 重開")
 	}
 	lines = append(lines, wrapLine(subtleStyle.Render(footer), inner)...)
 	return boxStyle.Width(inner).Render(strings.Join(lines, "\n"))

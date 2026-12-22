@@ -92,7 +92,7 @@ func (m tuiModel) panelView() string {
 	if len(items) > 0 {
 		pos = fmt.Sprintf(i18n.T("（%d/%d）"), min(m.panel.Idx+1, len(items)), len(items))
 	}
-	hint := i18n.T("↑↓ 捲動 · PgUp/PgDn 跳頁 · Home/End 首尾 · Esc 關閉")
+	hint := i18n.T("↑↓/j/k 捲動 · PgUp/PgDn/Space 跳頁 · g/G/Home/End 首尾 · Esc/q 關閉")
 	if len(m.panel.Items) > 0 {
 		hint = i18n.T("↑↓/Ctrl+P/Ctrl+N 選擇 · Enter 確認 · 打字篩選 · PgUp/PgDn 跳頁 · Esc 取消")
 	}
@@ -254,6 +254,9 @@ func (m *tuiModel) handlePanelKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 			return true, nil
 		case "end", "G":
 			m.panel.Offset = maxOff
+			return true, nil
+		case "q", "Q":
+			m.closePanel()
 			return true, nil
 		}
 	}

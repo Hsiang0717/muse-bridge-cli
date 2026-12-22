@@ -472,6 +472,53 @@ func (b *composerBuffer) MoveRight() bool {
 	return true
 }
 
+func (b *composerBuffer) MoveWordLeft() bool {
+	b.hasDesired = false
+	if b.pos == 0 {
+		return false
+	}
+	i := b.pos
+	if b.cells[i-1].pasteID > 0 {
+		b.pos--
+		return true
+	}
+	for i > 0 && b.cells[i-1].pasteID == 0 && unicode.IsSpace(b.cells[i-1].r) {
+		i--
+	}
+	for i > 0 && b.cells[i-1].pasteID == 0 && !unicode.IsSpace(b.cells[i-1].r) {
+		i--
+	}
+	if i == b.pos {
+		i--
+	}
+	b.pos = i
+	return true
+}
+
+func (b *composerBuffer) MoveWordRight() bool {
+	b.hasDesired = false
+	n := len(b.cells)
+	if b.pos >= n {
+		return false
+	}
+	i := b.pos
+	if b.cells[i].pasteID > 0 {
+		b.pos++
+		return true
+	}
+	for i < n && b.cells[i].pasteID == 0 && !unicode.IsSpace(b.cells[i].r) {
+		i++
+	}
+	for i < n && b.cells[i].pasteID == 0 && unicode.IsSpace(b.cells[i].r) {
+		i++
+	}
+	if i == b.pos {
+		i++
+	}
+	b.pos = i
+	return true
+}
+
 func (b *composerBuffer) MoveLineHome() {
 	start, _ := b.lineBounds(b.pos)
 	b.pos = start

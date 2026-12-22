@@ -21,11 +21,45 @@ import (
 // Inner width is capped to the viewport so the border never
 // overflows; long titles/details/options wrap inside the box.
 func (m *tuiModel) approvalBox() string {
-	a := m.pending[0]
+	selIdx := m.selectedOfficialPendingIndex()
+	a := m.pending[selIdx]
 	inner := max(m.view.Width()-4, 20) // border 2 + padding 2
 	var lines []string
 	countBadge := i18n.Tf("待確認：官方 %d 件 / 本機 %d 件", len(m.pending), len(m.localPending))
 	lines = append(lines, wrapLine(warnStyle.Render(i18n.T("[官方雲端 · 付款／帳密／對外連線]"))+"  "+subtleStyle.Render(countBadge), inner)...)
+	if len(m.pending) > 1 {
+		posBadge := i18n.Tf("第 %d / %d 筆", selIdx+1, len(m.pending))
+		lines = append(lines, wrapLine(accentStyle.Render(posBadge), inner)...)
+		const maxListRows = 5
+		start := 0
+		if len(m.pending) > maxListRows {
+			start = selIdx - maxListRows/2
+			if start < 0 {
+				start = 0
+			}
+			if start+maxListRows > len(m.pending) {
+				start = len(m.pending) - maxListRows
+			}
+		}
+		end := min(len(m.pending), start+maxListRows)
+		summaryCap := max(inner-12, 16)
+		for i := start; i < end; i++ {
+			item := m.pending[i]
+			title := strings.Join(strings.Fields(session.SanitizeDisplayText(item.Title)), " ")
+			if r := []rune(title); len(r) > summaryCap {
+				title = string(r[:summaryCap-1]) + "…"
+			}
+			rowText := fmt.Sprintf("%d. %s", i+1, title)
+			if i == selIdx {
+				lines = append(lines, wrapLine(selectedRowStyle.Render(" › "+rowText+" "), inner)...)
+			} else {
+				lines = append(lines, wrapLine(subtleStyle.Render("   "+rowText), inner)...)
+			}
+		}
+		if start > 0 || end < len(m.pending) {
+			lines = append(lines, wrapLine(subtleStyle.Render(i18n.Tf("   （另有 %d 筆未展開，用 [ / ] 或 PgUp/PgDn 切換）", len(m.pending)-(end-start))), inner)...)
+		}
+	}
 	lines = append(lines, wrapLine(warnStyle.Render(i18n.T("⚠ 核准請求: "))+accentStyle.Render(session.SanitizeDisplayText(a.Title)), inner)...)
 	if m.pickerDetail && a.Detail != "" {
 		for _, dl := range strings.Split(session.SanitizeDisplayText(a.Detail), "\n") {
@@ -54,14 +88,12 @@ func (m *tuiModel) approvalBox() string {
 	if row != "" {
 		lines = append(lines, wrapLine(row, inner)...)
 	}
-	lines = append(lines, wrapLine(subtleStyle.Render(
-		i18n.T("←/→/↑/↓/Tab 選 · 數字鍵直選 · Enter 送出 · PgUp/PgDn 細節 · Esc 返回/關閉（不決定）· F2 重開")), inner)...)
-	var b strings.Builder
-	b.WriteString(strings.Join(lines, "\n"))
+	footer := i18n.T("←/→/↑/↓/Tab/Home/End 選 · 1-9 直選 · i/d 細節 · Enter 送出 · Esc 返回/暫收 · F2 重開")
 	if len(m.pending) > 1 {
-		b.WriteString("\n" + statusStyle.Render(fmt.Sprintf(i18n.T("還有 %d 個待核准"), len(m.pending)-1)))
+		footer = i18n.T("[/] 或 PgUp/PgDn 切筆（重設選項） · ←/→/Tab/Home/End 選 · 1-9 直選 · i/d 細節 · Enter 送出 · Esc 返回/暫收 · F2 重開")
 	}
-	return boxStyle.Width(inner).Render(b.String())
+	lines = append(lines, wrapLine(subtleStyle.Render(footer), inner)...)
+	return boxStyle.Width(inner).Render(strings.Join(lines, "\n"))
 }
 
 // completionMenu renders the floating rounded slash/@/submenu card

@@ -92,7 +92,7 @@ func TestTUILayoutFitsTerminal(t *testing.T) {
 		m4.refresh()
 		assertLayout(t, "shortcuts", m4, w, h)
 		// Overlay scrolls to the end instead of cutting lines off.
-		for i := 0; i < 40; i++ {
+		for i := 0; i < len(shortcutLines()); i++ {
 			mm, _ := m4.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 			m4 = mm.(tuiModel)
 		}

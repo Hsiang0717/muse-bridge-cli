@@ -893,6 +893,31 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.lines = append(m.lines, toolStyle.Render(i18n.T("核准送出失敗: ")+msg.err.Error()))
 		} else {
+			if msg.id != "" {
+				removedIdx := -1
+				for i, a := range m.pending {
+					if a.ID == msg.id {
+						removedIdx = i
+						m.pending = append(m.pending[:i], m.pending[i+1:]...)
+						break
+					}
+				}
+				if removedIdx >= 0 && m.pickerSelectedID == msg.id {
+					if len(m.pending) == 0 {
+						m.pickerSelectedID = ""
+						m.pickerOpen = false
+						m.resetApprovalPickerChoice()
+					} else {
+						nextIdx := removedIdx
+						if nextIdx >= len(m.pending) {
+							nextIdx = len(m.pending) - 1
+						}
+						m.pickerSelectedID = m.pending[nextIdx].ID
+						m.resetApprovalPickerChoice()
+						m.pickerOpen = true
+					}
+				}
+			}
 			m.lines = append(m.lines, toolStyle.Render(i18n.T("已送出核准決定: ")+msg.label))
 		}
 		m.refresh()
@@ -1239,20 +1264,48 @@ func (m *tuiModel) handleApprovalsMsg(msg approvalsMsg) {
 		return
 	}
 	m.lastPollError = false
-	changed := len(msg.pending) != len(m.pending) ||
-		(len(msg.pending) > 0 && len(m.pending) > 0 && msg.pending[0].ID != m.pending[0].ID)
+	prevCount := len(msg.pending)
+	oldCount := len(m.pending)
+	prevID := m.pickerSelectedID
+	prevIdx := m.selectedOfficialPendingIndex()
 	m.pending = msg.pending
 	if len(m.pending) == 0 {
 		m.pickerOpen = false
-	} else if changed && !m.deciding {
-		// New or changed request: (re)open and require fresh choice.
-		m.pickerOpen = true
-		m.pickerOpenedAt = time.Now()
-		m.resetScrollToBottom()
-		m.pickerIdx = 0
-		m.pickerDetail = false
-		m.comp = completionState{}
-		m.layout()
+		m.pickerSelectedID = ""
+		m.resetApprovalPickerChoice()
+	} else {
+		found := false
+		if prevID != "" {
+			for _, a := range m.pending {
+				if a.ID == prevID {
+					found = true
+					break
+				}
+			}
+		}
+		if !found {
+			nextIdx := prevIdx
+			if nextIdx < 0 {
+				nextIdx = 0
+			}
+			if nextIdx >= len(m.pending) {
+				nextIdx = len(m.pending) - 1
+			}
+			m.pickerSelectedID = m.pending[nextIdx].ID
+			if !m.deciding {
+				m.pickerOpen = true
+				m.resetScrollToBottom()
+				m.resetApprovalPickerChoice()
+				m.comp = completionState{}
+				m.layout()
+			}
+		} else if prevCount != oldCount && !m.pickerOpen && !m.deciding {
+			m.pickerOpen = true
+			m.pickerOpenedAt = time.Now()
+			m.resetScrollToBottom()
+			m.comp = completionState{}
+			m.layout()
+		}
 	}
 	m.updatePlaceholder()
 	m.refresh()

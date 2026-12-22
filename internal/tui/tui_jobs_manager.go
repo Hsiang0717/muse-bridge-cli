@@ -392,6 +392,9 @@ func (m *tuiModel) handleJobManagerKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		}
 		m.closeJobManager()
 		return true, nil
+	case "q", "Q", "f4":
+		m.closeJobManager()
+		return true, nil
 	case "left", "h":
 		if !m.jobMgr.zoomed && m.jobMgr.focus == jobPaneLog {
 			m.jobMgr.focus = jobPaneList
@@ -507,6 +510,14 @@ func (m *tuiModel) handleJobManagerKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		if m.jobMgr.focus == jobPaneList {
 			m.selectJobAt(m.jobMgr.listIdx + max(page/2, 1))
 		} else {
+			maxOff := max(len(m.jobMgr.logLines)-page, 0)
+			m.jobMgr.logOffset = min(m.jobMgr.logOffset+page, maxOff)
+			if m.jobMgr.logOffset >= maxOff {
+				m.jobMgr.follow = true
+			}
+		}
+	case " ", "space":
+		if m.jobMgr.focus == jobPaneLog {
 			maxOff := max(len(m.jobMgr.logLines)-page, 0)
 			m.jobMgr.logOffset = min(m.jobMgr.logOffset+page, maxOff)
 			if m.jobMgr.logOffset >= maxOff {
@@ -785,15 +796,15 @@ func (m tuiModel) jobManagerView() string {
 		hint = noticeStyle.Render(m.jobMgr.statusMsg)
 	case m.jobMgr.focus == jobPaneList:
 		if w < 72 {
-			hint = subtleStyle.Render(i18n.T("↑↓ 選 · Enter/→ 看 log · f 篩選 · x 停 · Esc 關"))
+			hint = subtleStyle.Render(i18n.T("↑↓/j/k 選 · Enter/→/Tab log · f 篩選 · x/K 停 · q/Esc 關"))
 		} else {
-			hint = subtleStyle.Render(i18n.T("↑↓ 選 · Enter/→/Tab log · i 詳情 · f 篩選 · z 放大 · x 停止 · r 刷新 · Esc 關閉"))
+			hint = subtleStyle.Render(i18n.T("↑↓/j/k/g/G 選 · Enter/→/Tab log · i 詳情 · f 篩選 · z 放大 · x/K 停止 · r 刷新 · q/F4/Esc 關閉"))
 		}
 	default:
 		if w < 72 {
-			hint = subtleStyle.Render(i18n.T("↑↓ 捲 · ←/Tab 清單 · i 詳情 · / 搜 · x 停 · Esc 關"))
+			hint = subtleStyle.Render(i18n.T("↑↓/Space 捲 · ←/Tab 清單 · i 詳情 · / 搜 · x/K 停 · q/Esc 關"))
 		} else {
-			hint = subtleStyle.Render(i18n.T("↑↓/PgUp/PgDn 捲 · ←/Tab 清單 · f 追尾 · i 詳情 · z 放大 · / 搜尋 · x 停止 · Esc 關閉"))
+			hint = subtleStyle.Render(i18n.T("↑↓/j/k/PgUp/PgDn/Space/g/G 捲 · ←/Tab 清單 · f 追尾 · i 詳情 · z 放大 · / 搜 · n/N 跳 · x/K 停 · q/F4/Esc 關閉"))
 		}
 	}
 

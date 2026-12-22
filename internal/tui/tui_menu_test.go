@@ -287,18 +287,113 @@ func TestApprovalPickerKeyboard(t *testing.T) {
 	if m.pickerIdx != 2 {
 		t.Fatalf("end %d", m.pickerIdx)
 	}
-	// PgDn opens detail; Esc closes detail first, picker second.
-	m = pressKey(m, tea.KeyPgDown)
+	// i / d toggles detail; Esc closes detail first, picker second.
+	m = typeText(m, "i")
 	if !m.pickerDetail {
-		t.Fatal("pgdown detail")
+		t.Fatal("i detail")
 	}
 	m = pressKey(m, tea.KeyEsc)
 	if m.pickerDetail || !m.pickerOpen {
 		t.Fatal("esc should close detail only")
 	}
+	m = typeText(m, "d")
+	if !m.pickerDetail {
+		t.Fatal("d detail")
+	}
+	m = pressKey(m, tea.KeyEsc)
+	if m.pickerDetail || !m.pickerOpen {
+		t.Fatal("second esc should close detail only")
+	}
 	m = pressKey(m, tea.KeyEsc)
 	if m.pickerOpen {
-		t.Fatal("second esc should close picker")
+		t.Fatal("third esc should close picker")
+	}
+}
+
+func TestUnifiedKeymapWordNavF1F4QAndOfficialSwitcher(t *testing.T) {
+	m := testModel(t)
+
+	// Alt+B / Alt+F / Ctrl+Left / Ctrl+Right word movement in composer.
+	m.composer.SetValue("alpha beta gamma")
+	m.composer.CursorEnd()
+	m = pressKey(m, tea.KeyLeft) // inside "gamma"
+	mm, _ := m.handleKeyMsg(tea.KeyPressMsg{Code: 'b', Mod: tea.ModAlt})
+	m = mm.(tuiModel)
+	if got := m.composer.Cursor(); got != 11 {
+		t.Fatalf("Alt+B expected cursor 11, got %d", got)
+	}
+	mm, _ = m.handleKeyMsg(tea.KeyPressMsg{Code: tea.KeyLeft, Mod: tea.ModCtrl})
+	m = mm.(tuiModel)
+	if got := m.composer.Cursor(); got != 6 {
+		t.Fatalf("Ctrl+Left expected cursor 6, got %d", got)
+	}
+	mm, _ = m.handleKeyMsg(tea.KeyPressMsg{Code: 'f', Mod: tea.ModAlt})
+	m = mm.(tuiModel)
+	if got := m.composer.Cursor(); got != 11 {
+		t.Fatalf("Alt+F expected cursor 11, got %d", got)
+	}
+	mm, _ = m.handleKeyMsg(tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModCtrl})
+	m = mm.(tuiModel)
+	if got := m.composer.Cursor(); got != len("alpha beta gamma") {
+		t.Fatalf("Ctrl+Right expected end, got %d", got)
+	}
+
+	// F1 opens shortcuts overlay; q closes it.
+	m.composer.Reset()
+	m = pressKey(m, tea.KeyF1)
+	if !m.showShortcuts {
+		t.Fatal("F1 should open shortcuts overlay")
+	}
+	m = typeText(m, "q")
+	if m.showShortcuts {
+		t.Fatal("q should close shortcuts overlay")
+	}
+
+	// Info-only panel closes on 'q'.
+	m.openPanel("info", []string{"line 1", "line 2"}, nil, 0)
+	m = typeText(m, "q")
+	if m.panel.Open {
+		t.Fatal("q should close info-only panel")
+	}
+
+	// F4 opens /jobs manager; q closes it.
+	m = pressKey(m, tea.KeyF4)
+	if !m.jobMgr.open {
+		t.Fatal("F4 should open /jobs manager")
+	}
+	m = typeText(m, "q")
+	if m.jobMgr.open {
+		t.Fatal("q should close /jobs manager")
+	}
+
+	// Official F2 multi-pending switcher: [/] and PgUp/PgDn switch items and pin ID.
+	p1 := protocol.Approval{ID: "off-1", Title: "Pay 1", Options: []protocol.ApprovalOption{{Label: "Allow"}, {Label: "Deny"}}}
+	p2 := protocol.Approval{ID: "off-2", Title: "Pay 2", Options: []protocol.ApprovalOption{{Label: "Allow"}, {Label: "Deny"}}}
+	m.handleApprovalsMsg(approvalsMsg{pending: []protocol.Approval{p1, p2}})
+	if !strings.Contains(m.approvalBox(), "第 1 / 2 筆") {
+		t.Fatalf("expected F2 position badge, got:\n%s", m.approvalBox())
+	}
+	m.pickerDetail = true
+	m.pickerIdx = 1
+	m = typeText(m, "]")
+	if m.pickerSelectedID != "off-2" || m.pickerDetail || m.pickerIdx != 0 {
+		t.Fatalf("']' should switch to off-2 and reset state, got id=%q detail=%v idx=%d", m.pickerSelectedID, m.pickerDetail, m.pickerIdx)
+	}
+	m = pressKey(m, tea.KeyPgUp)
+	if m.pickerSelectedID != "off-1" {
+		t.Fatalf("PgUp should switch back to off-1, got %q", m.pickerSelectedID)
+	}
+	// Arrival ahead of off-1 must keep off-1 pinned.
+	p0 := protocol.Approval{ID: "off-0", Title: "Pay 0", Options: []protocol.ApprovalOption{{Label: "Allow"}}}
+	m.handleApprovalsMsg(approvalsMsg{pending: []protocol.Approval{p0, p1, p2}})
+	if m.pickerSelectedID != "off-1" {
+		t.Fatalf("expected off-1 pinned after arrival, got %q", m.pickerSelectedID)
+	}
+	// Deciding off-1 advances to off-2 and keeps modal open.
+	mm, _ = m.Update(approvalDecidedMsg{id: "off-1", label: "Allow"})
+	m = mm.(tuiModel)
+	if !m.pickerOpen || m.pickerSelectedID != "off-2" {
+		t.Fatalf("expected auto-advance to off-2, got open=%v id=%q", m.pickerOpen, m.pickerSelectedID)
 	}
 }
 

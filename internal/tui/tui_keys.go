@@ -203,8 +203,27 @@ func (m *tuiModel) handleApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	if !m.approvalActive() {
 		return false, nil
 	}
-	a := m.pending[0]
-	switch msg.String() {
+	selIdx := m.selectedOfficialPendingIndex()
+	if selIdx < 0 {
+		return true, nil
+	}
+	key := msg.String()
+	// Multi-pending switcher (harmonized with F3 local approval modal).
+	if len(m.pending) > 1 {
+		switch key {
+		case "[", "pgup":
+			m.selectApprovalByOffset(-1)
+			m.refresh()
+			return true, nil
+		case "]", "pgdown":
+			m.selectApprovalByOffset(1)
+			m.refresh()
+			return true, nil
+		}
+	}
+	a := m.pending[selIdx]
+	m.pickerSelectedID = a.ID
+	switch key {
 	case "left", "up", "h", "k", "shift+tab":
 		if n := len(a.Options); n > 0 {
 			m.pickerIdx = (m.pickerIdx - 1 + n) % n
@@ -228,12 +247,12 @@ func (m *tuiModel) handleApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		m.refresh()
 		return true, nil
 	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
-		if i := int(msg.String()[0] - '1'); i < len(a.Options) {
+		if i := int(key[0] - '1'); i < len(a.Options) {
 			m.pickerIdx = i
 		}
 		m.refresh()
 		return true, nil
-	case "pgup", "pgdown":
+	case "i", "I", "d", "D":
 		m.pickerDetail = !m.pickerDetail
 		m.refresh()
 		return true, nil
@@ -254,11 +273,12 @@ func (m *tuiModel) handleApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		}
 		opt := a.Options[m.pickerIdx]
 		m.deciding = true
-		m.pickerOpen = false
+		m.pickerOpen = len(m.pending) > 1
+		m.pickerDetail = false
 		sender := m.sender
 		return true, func() tea.Msg {
 			err := sender.Decide(a, opt)
-			return approvalDecidedMsg{label: opt.Label, err: err}
+			return approvalDecidedMsg{id: a.ID, label: opt.Label, err: err}
 		}
 	case "ctrl+c":
 		return true, tea.Quit
@@ -272,7 +292,7 @@ func (m *tuiModel) handleShortcutsKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	}
 	maxOff := max(len(shortcutLines())-max(m.view.Height(), 1), 0)
 	switch msg.String() {
-	case "esc", "?", "q":
+	case "esc", "?", "q", "f1":
 		m.showShortcuts = false
 		m.shortcutsOffset = 0
 		m.layout()
@@ -543,8 +563,16 @@ func (m *tuiModel) handleComposerKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	case "shift+up", "shift+down", "shift+left", "shift+right":
 		m.extendSelectionKeyboard(msg.String())
 		return true, nil
+	case "f1":
+		m.showShortcuts = true
+		m.comp = completionState{}
+		m.layout()
+		return true, nil
 	case "f2":
 		if len(m.pending) > 0 {
+			if idx := m.selectedOfficialPendingIndex(); idx >= 0 {
+				m.pickerSelectedID = m.pending[idx].ID
+			}
 			m.pickerOpen = true
 			m.pickerOpenedAt = time.Now()
 			m.comp = completionState{}
@@ -558,6 +586,9 @@ func (m *tuiModel) handleComposerKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 			return true, fetchLocalApprovalsCmd()
 		}
 		return true, m.openApprovalsStatusPanel()
+	case "f4":
+		m.openJobManager()
+		return true, jobsCmd()
 	case "!":
 		// Bash mode: ! on an empty input switches the prompt glyph to !;
 		// the ! itself is not part of the command.
@@ -584,6 +615,12 @@ func (m *tuiModel) handleComposerKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		return true, m.refreshCompletion()
 	case "right":
 		m.composer.MoveRight()
+		return true, m.refreshCompletion()
+	case "alt+b", "ctrl+left":
+		m.composer.MoveWordLeft()
+		return true, m.refreshCompletion()
+	case "alt+f", "ctrl+right":
+		m.composer.MoveWordRight()
 		return true, m.refreshCompletion()
 	case "ctrl+a":
 		m.composer.MoveLineHome()
