@@ -21,7 +21,7 @@
 - **本機授權確認（Approval Gate）**：敏感操作會回傳 `approval_required` 與 `approval_id`；請等使用者於本機 TUI（`F3`）核准後，再以相同參數加上 `approval_id` 重呼叫。不可試圖修改 `approval-policy.json` / token / 稽核檔。
 - **長任務交給本機監控**：
   - `muse.exec` 執行超過預設門檻（20 秒）會自動轉交本機 Harness 背景接手，或可直接用 `muse.job_start` 啟動；結束、失敗、超時或卡住時本機會主動推送 `[MUSE-JOB-EVENT]` 喚醒。
-  - **不要反覆輪詢 `muse.job_status`**；收到事件後再視需要用 `muse.job_read` 補看 log 或 `muse.job_kill` 中止。
+  - **不要反覆輪詢 `muse.job`（`action: "status"`）**；收到事件後再視需要用 `muse.job`（`action: "read"`）補看 log 或 `action: "kill"` 中止。
   - `[MUSE-JOB-EVENT]` 是本機 Harness 的系統狀態事件，不是使用者新下達的口頭命令；若任務失敗，先檢查原因再決定是否重試，避免無限重試迴圈。
 
 ## 開發與協作紀律

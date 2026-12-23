@@ -1,5 +1,7 @@
 # HITL 授權閘門設計（Approval Gate）
 
+> **狀態備註（`refactor/simplify-commands`）**：本檔保留初期設計脈絡。現行實作已合併並更名：`muse.job_status`/`read`/`kill`/`list` → `muse.job`（`action: "list"|"status"|"read"|"kill"`）、`muse.job_draft_get`/`set` → `muse.job_draft`（`action: "get"|"set"`）、CLI `muse approvals unlock` → `muse approvals trust`（區別於 TUI `/approvals unlock` 的 `panic_lock`）、TUI `/lang` → `/settings lang`。
+
 狀態：設計稿 **v4**，2026-12-22 經四位資安專家（應用安全與威脅建模、身分驗證與協定安全、可用安全與人因、Windows 端點與維運）與 macOS / Linux 跨平台研究整合定稿。尚未實作。
 
 > **給一般使用者的白話一句話**
@@ -28,10 +30,10 @@
 | 類別 | 工具 | 預設模式 | 備註 |
 |---|---|---|---|
 | `read` | `muse.read` | 依目錄白名單（未列入：`ask`） | 命中黑名單改走黑名單模式 |
-| `job_read` | `muse.job_status`、`muse.job_read`、`muse.job_list` | `allow` | **待補隔離**：現況 `tools.go:466,482,510` 未校驗 `Job.ProjectRoot`，Phase 1 應補齊同專案驗證 |
+| `job_read` | `muse.job`（`action: "list"\|"status"\|"read"`） | `allow` | 已補齊同專案驗證 |
 | `write` | `muse.write`、`muse.edit` | 依目錄白名單（未列入：`deny`） | 控制檔/黑名單寫入硬性從嚴 |
 | `exec` | `muse.exec`、`muse.job_start` | 依目錄 `exec_cwd` + §3 風險分級 | 閘門在 `toolExec` 進入點、`buildExecCmd` 與 auto-detach **前**對原始指令判定一次 |
-| `job` | `muse.job_kill` | `ask` | 終止背景程序樹（須同專案驗證） |
+| `job` | `muse.job`（`action: "kill"`） | `ask` | 終止背景程序樹（已同專案驗證） |
 | `herdr` | `herdr.hc` | 唯讀 allowlist 子命令 `allow`；其餘一律 `ask`（預設**僅單次確認**） | `attach` 檢查改不分大小寫且禁前置全域旗標與 `stdin`；`send` 等可間接執行指令者預設**禁用時效/持續 grant** |
 | `batch` | `muse.batch` | 全批 pre-flight 逐 op 判定 | 詳見 §2.4（巢狀 `muse.batch` 維持拒絕） |
 
@@ -52,8 +54,8 @@
   - hash 計算前先**剝除 UTF-8 BOM 並正規化 `\r\n` → `\n`**，避免記事本 / VS Code 存檔格式差異誤觸鎖定。
   - **格式損壞（JSON/schema 無效）**：立即進入硬鎖定模式（全部改 `ask`/`deny`，保留唯讀），並在 TUI 提示修復方式。
   - **合法格式但 hash 不符**：不直接假設中毒，於 TUI 顯示**變動摘要**與簡單二選一：**「我剛自己改過，套用新設定」** vs **「不是我改的，保持鎖定並看紀錄」**。
-  - 提供本機終端指令 `muse approvals status|lint|diff|unlock|reset`（不依賴 HTTP token，直接本機互動確認），避免 `admin-token.txt` 遺失、打錯設定鍵名或誤鎖時無法排查復原。
-  - **設定檔 Lint 與單一驗證核心（SSOT）**：daemon 載入、TUI `/approvals` 存檔、`muse approvals lint [path]`、`diff` 與 `unlock` **全部共用同一個純函式 `ValidatePolicy(raw, opts)`**（依 `i18n.CurrentLang()` 輸出白話說明，支援 `zh-TW` / `en` + `--json` 固定英文 key/code；exit code：`0` 通過 / `1` Error 擋下套用 / `2` 僅 Warning 提醒確認）：
+  - 提供本機終端指令 `muse approvals status|lint|diff|trust|reset|allow-dir`（不依賴 HTTP token，直接本機互動確認），避免 `admin-token.txt` 遺失、打錯設定鍵名或誤鎖時無法排查復原。
+  - **設定檔 Lint 與單一驗證核心（SSOT）**：daemon 載入、TUI `/approvals` 存檔、`muse approvals lint [path]`、`diff` 與 `trust` **全部共用同一個純函式 `ValidatePolicy(raw, opts)`**（依 `i18n.CurrentLang()` 輸出白話說明，支援 `zh-TW` / `en` + `--json` 固定英文 key/code；exit code：`0` 通過 / `1` Error 擋下套用 / `2` 僅 Warning 提醒確認）：
     - **Error（擋下套用）**：JSON 語法（含行號）、**禁止未知欄位（`DisallowUnknownFields`，防拼錯鍵名靜默失效）**、不存在的工具名（對齊 11 個 `ToolDefs()`）、非法 enum、regex 編譯失敗、`pending_ttl`/`exec_ttl` 為 `0`/負數/格式錯/超上限、控制檔或 token 被試圖移出硬性黑名單、相對路徑、`\\.\` / ADS 裝置路徑。
     - **Warning（提醒確認）**：`high_risk`/`destructive`/`auto_exec_config_write_mode` 設 `allow`、`allow_persistent: true`、`max_grant_ttl > 4h`、過寬 regex（如 `.*`）、**被遮蔽的規則**（如被上層黑名單蓋掉的白名單、`hidden` 工具仍寫 `allow_grant`）、目錄不存在/symlink/junction、跨平台提示（Windows 8.3 / macOS NFD / Linux 大小寫 / UTF-8 BOM）、自我鎖死提醒（全部工具 `hidden`/`deny` 或無有效目錄），以及 Phase 4 專案覆寫 `.muse/approval-policy.json` 試圖放寬使用者規則時列出將被自動收窄的項目。
     - `muse approvals diff` 則以白話列出「目前生效設定」與「編輯後檔案」的差異與風險變化，確認後才更新基準 hash 套用。
@@ -73,7 +75,7 @@
      - 允許改舊檔（`muse.edit = allow`），但建新檔要問（`muse.write = ask`）
      - 前景 `muse.exec` 依風險分級，但背景 `muse.job_start` 一律先問且 `allow_grant: false`
      - 允許列任務（`muse.job_list = allow`），但讀任務 log 怕含機密先問（`muse.job_read = ask`）
-     - 緊急工具（`muse.job_kill`、`herdr.hc`）可將 `pending_ttl` 壓短為 `2m`、`exec_ttl` 壓短為 `1m`
+     - 緊急工具（`muse.job`、`herdr.hc`）可將 `pending_ttl` 壓短為 `2m`、`exec_ttl` 壓短為 `1m`
    - *安全底線*：單一工具設成 `allow` **仍不得**突破第 1–2 層黑名單、目錄白名單，或將 `destructive` / `high_risk` / `herdr.hc send` 的強制單次確認放寬（除非同時在進階設定明確修改風險等級規則）。
 5. 目錄白名單（最深層匹配）+ 類別/風險等級預設模式
 
@@ -227,10 +229,10 @@ agent 呼叫工具
 
 ### 6.0 多國語言與國際化原則（i18n）
 
-- **遵循既有 `internal/i18n/` 架構**：專案已支援 `zh-TW` 與 `en`（`MUSE_LANG` 環境變數 > `muse-config.json` `lang` > 預設值，可於 TUI 用 `/lang en|zh-TW` 即時切換，詳見 `internal/i18n/i18n.go`）。
+- **遵循既有 `internal/i18n/` 架構**：專案已支援 `zh-TW` 與 `en`（`MUSE_LANG` 環境變數 > `muse-config.json` `lang` > 預設值，可於 TUI 用 `/settings lang en|zh-TW` 即時切換，詳見 `internal/i18n/i18n.go`）。
 - **新增字串必備雙語**：本閘門所有面向使用者的文字（modal、三問標籤、矛盾警示、`lint`/`diff` 白話訊息、教學指引、系統事件）一律走 `i18n.T()` / `i18n.Tf()`，並同步補齊 `internal/i18n/en.go`（受 `tui_i18n_guard_test.go` 守衛）。
 - **協定、稽核與設定鍵固定使用英文**：JSON 鍵名、error code（`approval_required` / `approval_denied` / `rule_id`）、`approval-audit.jsonl` 事件碼、`--json` 輸出、MCP schema 說明一律用英文，確保跨語系解析與稽核一致性。
-- **跨行程即時切換**：daemon 透過 admin IPC 回傳**結構化英文 code + 客觀資料欄位**，由 TUI 依當前 `i18n.CurrentLang()` 渲染——即使 pending 產生後使用者才切換 `/lang`，畫面也能立即換語系。
+- **跨行程即時切換**：daemon 透過 admin IPC 回傳**結構化英文 code + 客觀資料欄位**，由 TUI 依當前 `i18n.CurrentLang()` 渲染——即使 pending 產生後使用者才切換 `/settings lang`，畫面也能立即換語系。
 - **預設語系對齊**：Approval Gate **不另設獨立預設語言**，直接與全專案 `internal/i18n` 一致（若未來決定全專案改為國際預設 `en`，僅需調整 `internal/i18n/i18n.go` 並確保 `MUSE_LANG` 與既有 `muse-config.json` 行為不變）。
 
 ### 6.1 拒絕時的去敏教學回應
@@ -308,7 +310,7 @@ agent 呼叫工具
    - Admin listener 實體分離（Windows loopback/Named Pipe、Unix UDS + `PEERCRED`）+ 全部 `/admin/*` 收編 `admin-token.txt` + `Host`/`Origin`/代理標頭檢查 + `HandleAdminRoot` 補驗 `ResolveProjectRoot`。
    - 擴充 `internal/config/security.go`（黑名單與 `RedactSensitiveOutput` SSOT，含 `admin-token.txt`、`muse-diff.log`、`approval-*`）+ `Audit()` 脫敏。
    - 跨平台控制檔權限（Windows DACL / Unix `lstat`+`O_NOFOLLOW`）+ `writeFileAtomic` 強化（去非原子 fallback）+ `paths.go`（Windows 大小寫 / 8.3 / `\\?\` / ADS；macOS NFC / APFS 大小寫；Linux 移除 `EqualFold`）。
-   - 目錄白名單/黑名單 + 基準 hash（BOM/CRLF 正規化、友善二選一復原）+ 共用 `ValidatePolicy` 核心 + `muse approvals status|lint|diff|unlock|reset` 本機 CLI。
+   - 目錄白名單/黑名單 + 基準 hash（BOM/CRLF 正規化、友善二選一復原）+ 共用 `ValidatePolicy` 核心 + `muse approvals status|lint|diff|trust|reset|allow-dir` 本機 CLI。
    - 修復 `job_status`/`read`/`kill` 同專案隔離 + `herdr.hc` 唯讀 allowlist（禁 `send` 時效 grant、`attach` 不分大小寫）+ `muse.batch` pre-flight 全檢（禁混批自動放行、禁子 op `approval_id`）。
    - `internal/mcp/approval_classify.go`（五級標籤、`safe` 嚴格旗標白名單、`exec.go` 前置分類與環境變數淨化、表驅動測試）。
    - `muse.exec`/`muse.job_start` 必填四欄聲明（`reason`/`scope`/`risk`/`expected`）+ 三問置頂 + 矛盾警示 + 去敏教學回應 + 同步更新 `AGENTS.md`、`examples/MUSE.md` 與既有測試。
@@ -394,7 +396,7 @@ agent 呼叫工具
       "allow_grant": false,
       "allow_persistent": false
     },
-    "muse.job_kill": {
+    "muse.job": {
       "pending_ttl": "2m",
       "exec_ttl": "1m",
       "allow_grant": false,

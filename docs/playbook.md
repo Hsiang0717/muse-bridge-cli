@@ -3,9 +3,9 @@
 本手冊隨 `muse.exe` 一併內嵌並發佈，無需原始碼即可查閱：
 
 - CLI：`muse playbook`（完整版）、`muse playbook --agent`（Agent 精簡版）、`muse playbook --path`（檢視隨附檔案位置）
-- TUI：`/playbook`、`/playbook agent`、或 `/help`
+- TUI：`/help playbook`、`/help playbook agent`、或 `/help`
 
-> 預設設定與憑證位置：`~/.muse/`（或 `MUSE_HOME`）。包含 `config.json`、`approval-policy.json`、`approval-policy.sha256`、`approval-audit.jsonl`、`jobs/jobs.json` 與 `jobs/job-*.log`。請勿將 token、cookies 或政策檔貼進聊天視窗。
+> 預設設定與憑證位置：`~/.muse/`（或 `MUSE_HOME`）。包含 `config.json`、`admin-token.txt`、`admin.addr`、`approval-policy.json`、`approval-policy.sha256`、`approval-audit.jsonl`、`jobs/jobs.json` 與 `jobs/job-*.log`。請勿將 token、cookies 或政策檔貼進聊天視窗。
 
 ---
 
@@ -20,8 +20,9 @@
 | Herdr 終端機協作 | `muse terminal [--session <名稱\|main>] [--project <路徑\|名稱>]` | 啟動 `hc` 協作迴圈 |
 | 單次發訊息 | `muse send "訊息" [--session <名稱\|main>] [--attach <檔案>]` | 送出並印出回覆 |
 | 安全換版 | `muse update <新exe> [--restart-terminal]` | 驗證、備份舊版至 `_archive/`、失敗自動回滾；不動 cookies/config/token |
-| 重啟終端協作 | `muse restart-terminal [--name muse]` | 重啟 Herdr `hc terminal` 並等 READY |
-| 優雅關閉全部 | `muse shutdown`（別名 `muse stop`）或 TUI `/shutdown` | 停止 file MCP daemon、hc terminal 與背景任務；**保留 `autostart` 設定** |
+| 重啟終端協作 | `muse terminal restart [--name muse]` | 重啟 Herdr `hc terminal` 並等 READY |
+| 優雅關閉全部 | `muse shutdown` 或 TUI `/shutdown` | 停止 file MCP daemon、hc terminal 與背景任務（無 `stop` 別名）；**保留 `autostart` 設定** |
+| 上游協定診斷 | `muse debug <subscribe\|history> [flags]` | 唯讀探測上游訂閱與歷史事件結構 |
 | 開機自啟設定 | `muse autostart [on\|off\|status]` | 控制登入後是否自動啟動 file MCP daemon |
 | Agent Skills 清單 | `muse skills [list]` | 檢視專案 `.muse/skills` 與 `~/.muse/skills` |
 
@@ -39,7 +40,7 @@
 | | `F2` | 重開官方雲端核准選單（付款／帳密／對外連線） |
 | | `F3` | 重開本機授權選單；無待辦時開啟狀態面板 |
 | | `F4` | 開關 `/jobs` 背景任務管理面板 |
-| | `Ctrl+B` | 開關右側即時狀態欄（寬螢幕 `>= 116` 欄，或 `/sidebar`） |
+| | `Ctrl+B` | 開關右側即時狀態欄（寬螢幕 `>= 116` 欄，或 `/settings sidebar`） |
 | | `Ctrl+P` | 指令面板（開啟全部 slash 指令） |
 | | `q` | 關閉唯讀浮層（`?`、資訊面板、`/jobs`；不會搶打字區） |
 | | `Esc` | 逐層返回（確認 → 細節/更多 → 浮層/選單 → 中斷回覆 → 退出 `!` → 收回佇列 → 清草稿） |
@@ -57,7 +58,7 @@
 | **捲動與選單** | `↑` / `↓` | 多行游標移動或歷史切換（選單開啟時改為導航） |
 | | `PgUp` / `PgDn` | 對話半頁捲動 |
 | | `Home` / `End` | 回到頂部 / 底端（`Ctrl+Home`/`End` 強制捲動） |
-| | `/`、`@` | 指令 / 附加檔案補完（`↑↓`/`Ctrl+P/N`、`→` 進子選單、`Tab` 填入、`Enter` 確認、`←`/`Esc` 返回；`j`/`k`/`q` 不會搶篩選輸入） |
+| | `/`、`@` | 指令（16 個內建，含 `/settings` 兩層子選單、`/help playbook`、`/export [路徑\|copy]`） / 附加檔案補完（`↑↓`/`Ctrl+P/N`、`→` 進子選單、`Tab` 填入、`Enter` 確認、`←`/`Esc` 返回；`j`/`k`/`q` 不會搶篩選輸入） |
 | **F2 官方與 F3 本機核准** | `[` / `]` 或 `PgUp` / `PgDn` | 多筆核准切換（依 ID 釘選，切換時自動重設選項與 400ms Enter 防誤按鎖） |
 | | `←`/`→`/`↑`/`↓`/`hjkl`/`Tab`/`Shift+Tab` | 移動核准選項 |
 | | `Home` / `End`、`1–9` | 跳到首尾 / 數字鍵直選選項 |
@@ -98,7 +99,9 @@ Muse 區分兩種互不混淆的核准：
 
 ### Auto-Execute on Approval（核准即自動執行）
 - **`muse.exec`、`muse.job_start`、`muse.job_run`**：核准後 daemon 會原子轉為 `consumed`，重新驗證硬邊界（政策 `status=ok`、未鎖定、`closed_jobs` 規則、`verify_script_sha256`），直接交由 `JobManager` 以背景任務啟動，並送出 `[MUSE-APPROVAL-EVENT] ... state=executing job_id=...`；完成後由 `[MUSE-JOB-EVENT]` 通知。**請勿再帶 `approval_id` 重呼**。若邊界檢查或啟動失敗，會送出 `state=exec_failed`（錯誤已脫敏）且不會啟動程序；剛發出的 grant 也會自動撤銷。
-- **`muse.read`、`muse.write`、`muse.edit`、`muse.batch`、`herdr.hc`**：維持 re-call 流程，核准後收到 `state=approved_once`，再以相同參數加 `approval_id` 重呼。
+- **`muse.read`、`muse.write`、`muse.edit`、`muse.job`（`action=kill`）、`muse.batch`、`herdr.hc`**：維持 re-call 流程，核准後收到 `state=approved_once`，再以相同參數加 `approval_id` 重呼。
+
+> **工具暴露閘控**：`herdr.hc` 在 `exposure` 未設定時會依 `PATH` 是否有 `hc` 自動隱藏或暴露（明確 `"exposed"` 強制顯示，`"hidden"` 一律隱藏）。`muse.job_templates` 與 `muse.job_run` 僅於 `closed_jobs.enabled` 為 true 或狀態為 `sealed` 時暴露；`muse.job_draft`（`action: "get" | "set"`）除非明確設為 `"hidden"` 否則保持暴露；`closed_jobs.deny_raw_exec` 生效時會隱藏 `muse.exec` 與 `muse.job_start`。
 
 ### 多筆核准切換
 待核准超過 1 筆時，`F2` 與 `F3` 都會顯示 `第 X / Y 筆` 與精簡摘要清單，用 `[` / `]` 或 `PgUp` / `PgDn` 切換；切換與自動跳下一筆時會重設選項狀態並重新啟動 400ms 防誤按鎖。
@@ -110,14 +113,14 @@ Muse 區分兩種互不混淆的核准：
 - **TUI**：
   - `/approvals`（有待辦開選單，無待辦開狀態面板）
   - `/approvals status` / `/approvals edit`（開啟互動編輯器）
-  - `/approvals lock` / `/approvals unlock`（緊急全問鎖定）
+  - `/approvals lock` / `/approvals unlock`（緊急全問鎖定與解除執行期 `panic_lock`）
   - `/approvals pause 30`（限時暫停非高風險檢查，上限 240 分鐘，會自動恢復）
   - `/approvals revoke`（撤銷所有記憶體內臨時許可）
 - **CLI**：
   - `muse approvals status`：檢視政策狀態與雜湊
   - `muse approvals lint`：驗證 `approval-policy.json` 語法與安全規則
   - `muse approvals diff`：比對目前檔案與基準雜湊差異
-  - `muse approvals unlock`：解除鎖定並更新基準雜湊（`approval-policy.sha256`）
+  - `muse approvals trust [--yes --emergency-unlock]`：人工確認後更新政策基準雜湊（`approval-policy.sha256`）；**不同於 TUI `/approvals unlock`（僅解除執行期 `panic_lock`）**
   - `muse approvals reset`：重設政策為預設範本
   - `muse approvals allow-dir <路徑>`：新增目錄至白名單
 
@@ -125,7 +128,7 @@ Muse 區分兩種互不混淆的核准：
 
 ## 5. Closed Jobs 模式（受限命名任務）
 
-啟用後，agent **只能呼叫 `muse.job_templates` 與 `muse.job_run`**，禁止原始 `muse.exec` / `muse.job_start`（直接隱藏並硬拒絕）。執行只接受 `argv` 陣列，禁止 shell（`sh`/`bash`/`pwsh`/`cmd`/`.bat`/`.cmd`）。
+啟用（或狀態為 `sealed`）後，系統暴露 `muse.job_templates` 與 `muse.job_run`，禁止原始 `muse.exec` / `muse.job_start`（當 `deny_raw_exec` 生效時直接隱藏並硬拒絕）；協作草稿工具 `muse.job_draft`（`action: "get" | "set"`）則維持暴露除非明確設為 `"hidden"`。執行只接受 `argv` 陣列，禁止 shell（`sh`/`bash`/`pwsh`/`cmd`/`.bat`/`.cmd`）。
 
 ### 完整合法 JSON 範例
 ```json
@@ -213,7 +216,7 @@ Muse 區分兩種互不混淆的核准：
 2. 設定暫時環境變數執行驗證：
    - PowerShell：`$env:MUSE_HOME = "<暫存路徑>"; muse approvals lint; Remove-Item Env:MUSE_HOME`
    - Linux/macOS：`MUSE_HOME="<暫存路徑>" muse approvals lint`
-3. 確認無 `[ERROR]` 後再套用至正式環境，並執行 `muse approvals lint` 與 `muse approvals unlock`（如手動編輯過檔案）更新基準雜湊。
+3. 確認無 `[ERROR]` 後再套用至正式環境，並執行 `muse approvals lint` 與 `muse approvals trust`（如手動編輯過檔案；非互動模式需 `--yes --emergency-unlock`）更新基準雜湊。
 
 ---
 
@@ -222,7 +225,7 @@ Muse 區分兩種互不混淆的核准：
 | 症狀 / 錯誤碼 | 原因與處理 |
 | :--- | :--- |
 | `approval_unavailable` | 本機 TUI 未連線（或心跳逾時 15 秒）。請開啟 `muse` TUI，或用 `muse approvals status` 檢查狀態。 |
-| `hash_mismatch` / 政策被鎖定 | `approval-policy.json` 與 `approval-policy.sha256` 不符。先執行 `muse approvals diff` 確認內容；確認是本人修改後再於 TUI 按 `F3` 套用或執行 `muse approvals unlock`。 |
+| `hash_mismatch` / 政策被鎖定 | `approval-policy.json` 與 `approval-policy.sha256` 不符。先執行 `muse approvals diff` 確認內容；確認是本人修改後再於 TUI 按 `F3` 套用或執行 `muse approvals trust`（不同於 TUI `/approvals unlock` 解除執行期 `panic_lock`）。 |
 | `corrupt` | 政策檔 JSON 格式損壞，系統進入硬鎖定。執行 `muse approvals lint` 找出錯誤行號修復，或 `muse approvals reset`。 |
 | `policy_conflict` | 儲存 `/approvals` 時政策檔已被其他地方修改。在 Tools 分頁或衝突提示按 `r` 重新載入最新內容。 |
 | `approval_queue_full` | 待核准數量已達 `pending_limit`（預設 20）。按 `F3` 處理或拒絕既有請求。 |

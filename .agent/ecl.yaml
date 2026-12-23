@@ -174,7 +174,7 @@ clusters:
         effect: Authorizes cross-worktree file MCP tool calls only after two-way .git <-> .git/worktrees/<name>/gitdir verification against whitelisted roots.
       - node: internal/i18n/i18n.go#L65-74
         symbol: InitFromConfig
-        effect: Loads persisted config.Lang at TUI startup while preserving explicit MUSE_LANG env override; /lang persists via config.SaveLangConfig and calls m.refresh().
+        effect: Loads persisted config.Lang at TUI startup while preserving explicit MUSE_LANG env override; /settings lang persists via config.SaveLangConfig and calls m.refresh().
       - node: internal/tui/tui_theme.go#L276-344
         symbol: applyThemeStyles
         effect: Atomically mutates package-level lipgloss.Style globals and glamourStyle (consumed by internal/tui/tui.go:renderMarkdown) when applyTheme runs.

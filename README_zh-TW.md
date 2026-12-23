@@ -117,11 +117,19 @@ xychart-beta
 | `muse.write` | 原子覆寫或附加寫入，自動建立父目錄 |
 | `muse.exec` | 支援 `argv` 陣列（無 shell + `.bat/.cmd` 防呆）、`shell: "pwsh"`（UTF-16LE `-EncodedCommand` + 長腳本回退）、`stdin`、`cwd` 沙箱、`format: "json"` 與 **20 秒自動轉交** |
 | `muse.job_start` | 原生背景長任務，OS 事件阻塞等待、`timeout_seconds`、`idle_timeout_seconds`（無輸出 `stalled` 警告）與終態 `[MUSE-JOB-EVENT]` 主動喚醒 |
-| `muse.job_status` / `read` / `kill` / `list` | 查詢狀態、依位元組 `offset`/`limit` 或 `tail_lines` 分段讀 log、中止整棵行程樹 |
-| `muse.batch` | 單次往返順序執行最多 32 個 MCP 操作（共享 `project`、`stop_on_error`、2 MiB 輸出上限、逐筆 audit） |
-| `herdr.hc` | 選用 Herdr（`hc`）整合介面（非核心依賴） |
+| `muse.job` | 管理背景任務（依專案範圍），必填 `action`：`"list"` / `"status"` / `"read"` / `"kill"`。`list`/`status`/`read` 為唯讀（支援 `offset`/`limit` 或 `tail_lines` 分段讀 log，可用於 `muse.batch` `parallel: true`）；`kill` 中止整棵行程樹（`high_risk`、不可逆，需單次核准） |
+| `muse.job_templates` | 列出使用者定義的 Closed Jobs 範本與參數結構（唯讀；僅於 `closed_jobs.enabled` 為 true 或狀態為 `sealed` 時暴露） |
+| `muse.job_draft` | 讀取或更新協作編輯中的 Closed Jobs 草稿，必填 `action`：`"get"` / `"set"`（須由人類封存後才可執行範本；除非明確設為 `hidden` 否則保持暴露） |
+| `muse.job_run` | 依名稱與驗證參數執行已封存的 Closed Jobs 範本（純 `argv` 無 shell；僅於 `closed_jobs.enabled` 為 true 或狀態為 `sealed` 時暴露；異動型需單次核准並自動執行） |
+| `muse.batch` | 單次往返執行最多 32 個 MCP 操作（共享 `project`、`stop_on_error`、2 MiB 輸出上限、原子 pre-flight 核准檢查；純唯讀操作可設 `parallel: true`：`muse.read`、`muse.job` 的 `action: list\|status\|read`） |
+| `herdr.hc` | 選用 Herdr（`hc`）整合介面（未設 `exposure` 時依 `PATH` 是否有 `hc` 自動開關；明確設 `"exposed"` / `"hidden"` 可覆寫） |
 
-本機觀測與管理端點（Bearer 認證）：`/admin/status`、`/admin/jobs`、`/admin/root`、`/admin/shutdown`。
+**工具暴露閘控（Exposure Gating）：** `closed_jobs.deny_raw_exec` 生效時會隱藏 `muse.exec` 與 `muse.job_start`。`herdr.hc` 在 `exposure` 未設定時會依 `PATH` 是否有 `hc` 自動隱藏或暴露（明確 `"exposed"` 強制顯示，`"hidden"` 一律隱藏）。`muse.job_templates` 與 `muse.job_run` 僅在 `closed_jobs.enabled` 為 true 或狀態為 `sealed` 時暴露；`muse.job_draft` 除非明確設為 `"hidden"` 否則保持暴露。
+
+**本機 Admin 控制通道（永不掛載於 `:8765`）：** 獨立實體隔離的 listener — Windows 預設 `127.0.0.1:8766`（動態 fallback 並寫入 `MUSE_HOME/admin.addr`），macOS/Linux 使用 `0o600` Unix domain socket 並驗證 peer UID（`SO_PEERCRED` / `LOCAL_PEERCRED`）。統一以獨立 `admin-token.txt` Bearer Token 驗證，拒絕瀏覽器 `Origin`、`Forwarded` / `Tailscale-*` / `X-Forwarded-*` 標頭與非 loopback `Host`。
+- 核心與任務：`/admin/root`、`/admin/status`、`/admin/jobs`、`/admin/jobs/audit`、`/admin/jobs/<id>/kill`、`/admin/shutdown`
+- Closed Jobs 與 Outbox：`/admin/closed-jobs`、`/admin/closed-jobs/draft`、`/admin/closed-jobs/seal`、`/admin/closed-jobs/unseal`、`/admin/closed-jobs/run`、`/admin/outbox`、`/admin/outbox/<id>/<ack|retry>`
+- 核准管理：`/admin/approvals/pending`、`/admin/approvals/decide`、`/admin/approvals/grants`、`/admin/approvals/grants/<id>`、`/admin/approvals/policy`、`/admin/approvals/policy/ack-reload`、`/admin/approvals/mode`、`/admin/approvals/heartbeat`
 
 ---
 
@@ -131,29 +139,27 @@ xychart-beta
 
 | 指令 | 說明 |
 |---|---|
+| `/help [playbook\|playbook agent]` | 顯示指令、快捷鍵與內嵌使用者／Agent Playbook（CLI 為 `muse playbook [--agent\|--path]`） |
 | `/project [路徑\|名稱]` | 列出或切換專案（File MCP 根目錄與專案 Session 即時跟隨） |
 | `/session [list\|new <名稱>\|<名稱>\|default\|main]` | 管理 Agent 實例：列出、切換檢視、開隔離 sub-agent、回專案預設或主對話 |
 | `/status` | 查看目前專案、Session、File MCP daemon 與選用 `hc` 狀態 |
-| `/diff [expand\|collapse]` | 檢視近期本機 `muse.edit` / `muse.write` 修改 diff（預設摺疊） |
-| `/jobs` | 開啟雙欄 `/jobs` 管理介面（進行中與 Closed Jobs 分頁、中止任務與 log 檢視） |
-| `/approvals` | 管理 Approval Gate 策略（CAS 編輯器分頁）與檢視待審核狀態 |
-| `/playbook` | 檢視內嵌使用者與 Agent Playbook（CLI 為 `muse playbook`） |
-| `/shutdown` | 優雅關閉 daemon 與 TUI（CLI 為 `muse shutdown` / `muse stop`） |
+| `/settings [theme\|lang\|bell\|sidebar\|diff]` | 偏好設定（兩層子選單）：`theme <名稱>`、`lang <代碼>`（會持久化；`MUSE_LANG` 優先）、`bell <on\|off>`、`sidebar`、`diff <expand\|collapse>` |
+| `/jobs [job-id]` | 開啟雙欄 `/jobs` 管理介面（`F4`；進行中與 Closed Jobs 分頁、中止任務與 log 檢視） |
+| `/approvals [status\|edit\|lock\|unlock\|pause\|revoke]` | 管理 Approval Gate 策略（CAS 編輯器分頁 4：`Closed Jobs`）與執行期狀態（TUI `/approvals unlock` 解除執行期 `panic_lock`，不同於 CLI `muse approvals trust` 更新政策基準 hash） |
+| `/diff` | 檢視近期本機 `muse.edit` / `muse.write` 修改 diff（預設展開/摺疊改由 `/settings diff` 控制） |
+| `/search <關鍵字>` | 搜尋目前畫面內容 |
+| `/export [路徑\|copy]` | 匯出對話為 Markdown 檔，或 `copy` 複製上一則回覆到剪貼簿 |
 | `/agents [reload]` | 查看已載入的 `MUSE.md` / `AGENTS.md` / `CLAUDE.md` 清單，或強制下一則重新注入 |
-| `/skills [名稱]` · `/skill <名稱> [參數]` | 列出或呼叫 Agent Skills（`SKILL.md`，亦可直接用 `/<skill名稱>` 呼叫） |
-| `/attach <路徑>` | 附加檔案路徑隨訊息送出（亦可直接打 `@` 開模糊檔案選單） |
-| `/search <關鍵字>` · `/history` | 搜尋目前畫面內容或查看輸入歷史 |
-| `/export [路徑]` · `/copy` | 匯出對話為 Markdown 檔，或複製上一則回覆到剪貼簿 |
-| `/theme [dark\|light]` · `/bell [on\|off]` | 切換深色 / 淺色主題，或開關回覆完成鈴聲 |
-| `/clear` · `/restart` · `/help` · `/quit` | 清除畫面、就地重啟 TUI（更新後保留草稿與 Session 套用新版）、開啟說明或離開 |
+| `/skills [名稱] [參數]` | 列出或呼叫 Agent Skills（`SKILL.md`，亦可直接用 `/<skill名稱>` 呼叫） |
+| `/clear` · `/restart` · `/shutdown` · `/quit` | 清除畫面、就地重啟 TUI（更新後保留草稿與 Session 套用新版）、優雅關閉 daemon 與 TUI（CLI 為 `muse shutdown`，無 `stop` 別名）或離開 |
 
 亦可於 `<專案>/.muse/commands/<名稱>.md` 或 `~/.muse/commands/<名稱>.md` 新增自訂指令模板（`$ARGUMENTS` 會自動代入參數）。
 
 ### 常用快捷鍵
 
-- **選單與補完**：`/` 或 `Ctrl+P`（指令面板，支援 `→`/`←` 進出子選單）、`@`（專案檔案模糊搜尋）
+- **選單與補完**：`/` 或 `Ctrl+P`（指令面板，支援 `→`/`←` 進出兩層子選單；`Esc`/`←` 逐層退回）、`@`（專案檔案模糊搜尋）
 - **多行與佇列**：Bubble Tea v2 可編輯多行 Composer，支援原生 `Shift+Enter`、`Ctrl+J` / `Alt+Enter`（換行）、貼上 chip（`Ctrl+O` 展開）、`Enter`（送出，回覆中自動排隊；空輸入框按 `Esc` 收回最新排隊訊息）
-- **進階模式**：空輸入框按 `!`（本機 shell 模式直接執行指令）、`Ctrl+R`（反向歷史搜尋）、`Ctrl+G`（開啟外部編輯器 `$EDITOR`）、`F2`（重開遠端待核准視窗）、`F3`（開啟本機 Approval Gate 核准視窗，支援多筆切換）、`?`（快捷鍵總覽）
+- **進階模式**：空輸入框按 `!`（本機 shell 模式直接執行指令）、`Ctrl+B`（開關側欄，或 `/settings sidebar`）、`Ctrl+R`（反向歷史搜尋）、`Ctrl+G`（開啟外部編輯器 `$EDITOR`）、`F1`/`?`（快捷鍵總覽）、`F2`（重開遠端待核准視窗）、`F3`（開啟本機 Approval Gate 核准視窗，支援多筆切換）、`F4`（開關 `/jobs`）
 - **捲動與複製**：滑鼠滾輪 / 右側卷軸 / `PgUp`/`PgDn` 捲動；拖曳反白放開自動複製（系統剪貼簿 + OSC 52，`Ctrl+Shift+C` 一律複製）
 
 ---
@@ -198,6 +204,12 @@ sh scripts/release.sh
 
 # 送出訊息（--wait 0 為 fire-and-forget 立即返回）
 ./muse send "建置已完成" --session my-project --wait 0
+
+# 其他常用 CLI 指令
+./muse approvals <status|lint|diff|trust|reset|allow-dir>   # trust 更新政策基準 hash（不同於 TUI /approvals unlock）
+./muse terminal restart [--name muse]                       # 重啟 Herdr hc terminal
+./muse debug <subscribe|history> [flags]                    # 唯讀上游訂閱與歷史事件探針
+./muse shutdown                                             # 優雅關閉（保留 autostart，無 stop 別名）
 ```
 
 ### 3. 設定與資料目錄（`~/.muse/`）

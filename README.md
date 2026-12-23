@@ -117,11 +117,19 @@ Exposed on `127.0.0.1:8765/mcp` (Bearer-authenticated; pair with `tailscale serv
 | `muse.write` | Atomic overwrite or append with automatic parent directory creation |
 | `muse.exec` | Direct `argv` (no shell, `.bat/.cmd` guard), `shell: "pwsh"` (UTF-16LE `-EncodedCommand` + long-script fallback), `stdin`, `cwd` confinement, `format: "json"` (`exit_code`/`stdout`/`stderr`/`duration_ms`), and **20s Auto-Detach** |
 | `muse.job_start` | Native background job with OS event wait, `timeout_seconds`, `idle_timeout_seconds` (`stalled` alert), and automatic `[MUSE-JOB-EVENT]` push |
-| `muse.job_status` / `read` / `kill` / `list` | Inspect status, read logs by byte `offset`/`limit` or `tail_lines`, kill entire process tree |
-| `muse.batch` | Execute up to 32 sequential MCP ops in 1 round trip with shared `project`, `stop_on_error`, 2 MiB output cap, and per-op audit |
-| `herdr.hc` | Optional Herdr (`hc`) bridge when running inside a Herdr workspace |
+| `muse.job` | Manage background jobs (scoped to project) via `action`: `"list"` / `"status"` / `"read"` / `"kill"`. `list`/`status`/`read` are read-only (log paging via `offset`/`limit` or `tail_lines`, allowed in `muse.batch` `parallel: true`); `kill` terminates the job and its process tree (`high_risk`, irreversible, requires single-use approval when gated) |
+| `muse.job_templates` | List user-defined Closed Jobs templates and parameter schemas (read-only; exposed only when `closed_jobs.enabled` is true or state is `sealed`) |
+| `muse.job_draft` | Read or update the co-editable Closed Jobs draft via `action`: `"get"` / `"set"` (human must seal before templates execute; exposed unless explicitly `hidden`) |
+| `muse.job_run` | Run a sealed Closed Jobs template by name with validated parameters (`argv`-only, no shell; exposed only when `closed_jobs.enabled` is true or state is `sealed`; mutating jobs require single-use approval and auto-execute) |
+| `muse.batch` | Execute up to 32 MCP ops in 1 round trip with shared `project`, `stop_on_error`, 2 MiB output cap, atomic pre-flight approval check, and opt-in `parallel: true` for pure read-only ops (`muse.read`, `muse.job` with `action: list\|status\|read`) |
+| `herdr.hc` | Optional Herdr (`hc`) bridge (auto-gated on `hc` in `PATH` unless overridden with `exposure: "exposed"` / `"hidden"`) |
 
-Local observability endpoints (Bearer-authenticated): `/admin/status`, `/admin/jobs`, `/admin/root`, `/admin/shutdown`.
+**Tool exposure gating:** `muse.exec` and `muse.job_start` are hidden when `closed_jobs.deny_raw_exec` is effective. `herdr.hc` is auto-gated on `hc` in `PATH` when `exposure` is unset (explicit `"exposed"` forces visible, `"hidden"` always hides). `muse.job_templates` and `muse.job_run` are hidden unless `closed_jobs.enabled` is true or closed-jobs state is `sealed`; `muse.job_draft` remains exposed unless explicitly set to `"hidden"`.
+
+**Local Admin Control Plane (never mounted on `:8765`):** runs on a physically separated listener — `127.0.0.1:8766` (default, dynamic fallback persisted to `MUSE_HOME/admin.addr`) on Windows, or a `0o600` Unix domain socket with peer UID verification (`SO_PEERCRED` / `LOCAL_PEERCRED`) on macOS/Linux. Protected by a separate `admin-token.txt` Bearer token; rejects browser `Origin`, proxy/`Tailscale-*`/`X-Forwarded-*` headers, and non-loopback `Host`.
+- Core & jobs: `/admin/root`, `/admin/status`, `/admin/jobs`, `/admin/jobs/audit`, `/admin/jobs/<id>/kill`, `/admin/shutdown`
+- Closed Jobs & outbox: `/admin/closed-jobs`, `/admin/closed-jobs/draft`, `/admin/closed-jobs/seal`, `/admin/closed-jobs/unseal`, `/admin/closed-jobs/run`, `/admin/outbox`, `/admin/outbox/<id>/<ack|retry>`
+- Approvals: `/admin/approvals/pending`, `/admin/approvals/decide`, `/admin/approvals/grants`, `/admin/approvals/grants/<id>`, `/admin/approvals/policy`, `/admin/approvals/policy/ack-reload`, `/admin/approvals/mode`, `/admin/approvals/heartbeat`
 
 ---
 
@@ -131,29 +139,27 @@ Local observability endpoints (Bearer-authenticated): `/admin/status`, `/admin/j
 
 | Command | Description |
 |---|---|
+| `/help [playbook\|playbook agent]` | Show commands, shortcuts, or the bundled user / agent playbooks (`muse playbook [--agent\|--path]` in CLI) |
 | `/project [path\|name]` | List or switch active project (File MCP root & project session follow immediately) |
 | `/session [list\|new <name>\|<name>\|default\|main]` | Manage agent instances: switch views, spawn isolated sub-agents, or return to project default / main chat |
 | `/status` | Inspect current project, session, File MCP daemon, and optional Herdr `hc` status |
-| `/diff [expand\|collapse]` | View recent local `muse.edit` / `muse.write` unified diffs (collapsed by default) |
-| `/jobs` | Open the split-pane `/jobs` manager (active & Closed Jobs tab, kill API, log inspection) |
-| `/approvals` | Manage Approval Gate policies (CAS save, editor tab) and inspect pending/status |
-| `/playbook` | View the bundled user and agent playbooks (`muse playbook` in CLI) |
-| `/shutdown` | Gracefully shut down the daemon and TUI (`muse shutdown` / `muse stop` in CLI) |
+| `/settings [theme\|lang\|bell\|sidebar\|diff]` | Preferences with 2-level submenus: `theme <name>`, `lang <code>` (persisted; `MUSE_LANG` takes precedence), `bell <on\|off>`, `sidebar`, `diff <expand\|collapse>` |
+| `/jobs [job-id]` | Open the split-pane `/jobs` manager (`F4`; active & Closed Jobs tab, kill API, log inspection) |
+| `/approvals [status\|edit\|lock\|unlock\|pause\|revoke]` | Manage Approval Gate policies (CAS save, editor Tab 4 `Closed Jobs`) and runtime state (TUI `/approvals unlock` clears runtime `panic_lock`; CLI `muse approvals trust` updates policy baseline hash) |
+| `/diff` | View recent local `muse.edit` / `muse.write` unified diffs (expand/collapse default via `/settings diff`) |
+| `/search <keyword>` | Search the current viewport |
+| `/export [path\|copy]` | Export conversation to Markdown, or `copy` the last reply to clipboard |
 | `/agents [reload]` | Inspect loaded `MUSE.md` / `AGENTS.md` / `CLAUDE.md` files or force re-injection |
-| `/skills [name]` · `/skill <name> [args]` | List or invoke Agent Skills (`SKILL.md`, also callable directly via `/<skill-name>`) |
-| `/attach <path>` | Attach a project file path to the next message (or type `@` for fuzzy file picker) |
-| `/search <keyword>` · `/history` | Search the current viewport or inspect input history |
-| `/export [path]` · `/copy` | Export conversation to Markdown or copy the last reply to clipboard |
-| `/theme [dark\|light]` · `/bell [on\|off]` | Switch TUI color theme or toggle reply completion bell |
-| `/clear` · `/restart` · `/help` · `/quit` | Clear screen, hot-restart TUI (preserving draft & session after `muse update`), show help, or quit |
+| `/skills [name] [args]` | List or invoke Agent Skills (`SKILL.md`, also callable directly via `/<skill-name>`) |
+| `/clear` · `/restart` · `/shutdown` · `/quit` | Clear screen, hot-restart TUI (preserving draft & session after `muse update`), gracefully shut down daemon + TUI (`muse shutdown` in CLI, no `stop` alias), or quit |
 
 Custom slash commands can also be added as Markdown templates under `<project>/.muse/commands/<name>.md` or `~/.muse/commands/<name>.md` (`$ARGUMENTS` expands inline).
 
 ### Key Shortcuts
 
-- **Command & File Menus**: `/` or `Ctrl+P` (command palette + submenus with `→`/`←`), `@` (fuzzy file picker)
+- **Command & File Menus**: `/` or `Ctrl+P` (command palette + 2-level submenus with `→`/`←`; `Esc`/`←` steps back one level), `@` (fuzzy file picker)
 - **Multiline & Queue**: Bubble Tea v2 editable multi-line composer with native `Shift+Enter`, `Ctrl+J` / `Alt+Enter` (newline), paste chips (`Ctrl+O` expand), `Enter` (send, or queue while agent is busy; `Esc` pops queued message)
-- **Power Tools**: `!` on empty input (run local shell command inline), `Ctrl+R` (reverse history search), `Ctrl+G` (open `$EDITOR`), `F2` (reopen pending approval picker), `F3` (open local Approval Gate modal with multi-pending switching), `?` (shortcut overlay)
+- **Power Tools**: `!` on empty input (run local shell command inline), `Ctrl+B` (toggle sidebar, or `/settings sidebar`), `Ctrl+R` (reverse history search), `Ctrl+G` (open `$EDITOR`), `F1`/`?` (shortcut overlay), `F2` (reopen pending cloud approval picker), `F3` (open local Approval Gate modal with multi-pending switching), `F4` (toggle `/jobs`)
 - **Navigation & Copy**: Mouse wheel / scrollbar / `PgUp`/`PgDn` to scroll; drag-select auto-copies via system clipboard + OSC 52 (`Ctrl+Shift+C` always copies)
 
 ---
@@ -198,6 +204,12 @@ sh scripts/release.sh
 
 # Fire-and-forget notification into a session
 ./muse send "Build finished" --session my-project --wait 0
+
+# Other CLI utilities
+./muse approvals <status|lint|diff|trust|reset|allow-dir>   # trust updates policy baseline hash (distinct from TUI /approvals unlock)
+./muse terminal restart [--name muse]                       # restart Herdr hc terminal
+./muse debug <subscribe|history> [flags]                    # read-only upstream wire diagnostics
+./muse shutdown                                             # graceful shutdown (preserves autostart; no stop alias)
 ```
 
 ### 3. Configuration Layout (`~/.muse/`)

@@ -22,9 +22,10 @@
 ## 背景 job notify 路由
 
 - 經 file MCP 派背景 job（`muse.job_start` 或可能 auto-detach 的 `muse.exec`）時，必須帶 `notify_session` 為自己 session 的 id（常駐指令注入的身分區塊會宣告；主對話用 `"main"`）。MCP 請求不帶呼叫者身分，不帶的話完成事件送專案預設 session，不一定是派 job 的 session。
+- 背景任務管理統一使用 `muse.job`（`action: "list" | "status" | "read" | "kill"`），Closed Jobs 草稿統一使用 `muse.job_draft`（`action: "get" | "set"`）；`herdr.hc` 未設 `exposure` 時依 `PATH` 是否有 `hc` 自動開關，`muse.job_templates`/`muse.job_run` 僅於 `closed_jobs.enabled` 為 true 或 `sealed` 時暴露。
 
 ## 本機授權閘門（Approval Gate）
 
 - 所有 `muse.exec` / `muse.job_start` 呼叫一律必填四個短句聲明欄位：`reason`（為何需要）、`scope`（影響範圍）、`risk`（風險與回復方式）、`expected`（預期結果），每欄至少 3 字元，缺欄直接拒收。
-- 若工具回傳 `approval_required`（含 `approval_id`，不含 `nonce`），請等待使用者在本機 TUI 按 `F3` 確認；使用者核准後再以**完全相同參數**加上 `approval_id` 重呼叫。
-- 政策與名單檔（`approval-policy.json`、`approval-grants.json`、token、稽核檔）對 MCP 硬性禁止寫入與原始讀取；需要調整請引導使用者在本機 TUI `/approvals` 或執行 `muse approvals allow-dir <path>`。
+- 若工具回傳 `approval_required`（含 `approval_id`，不含 `nonce`），請等待使用者在本機 TUI 按 `F3` 確認；`muse.exec`/`muse.job_start`/`muse.job_run` 核准後會自動執行（切勿重呼），re-call 工具（`muse.read`/`muse.write`/`muse.edit`/`muse.job` `action=kill`/`muse.batch`/`herdr.hc`）核准後再以**完全相同參數**加上 `approval_id` 重呼叫。
+- 政策與名單檔（`approval-policy.json`、`approval-grants.json`、token、`admin-token.txt`、稽核檔）對 MCP 硬性禁止寫入與原始讀取；需要調整請引導使用者在本機 TUI `/approvals` 或執行 `muse approvals <status|lint|diff|trust|reset|allow-dir>`（`trust` 更新政策基準 hash，不同於 TUI `/approvals unlock` 解除執行期 `panic_lock`）。
