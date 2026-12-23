@@ -1,7 +1,7 @@
 package tui
 
-// TUI slash-command dispatch (/help, /project, /session, /diff, /skills,
-// /agents, /theme, /bell, /restart, custom commands, and Agent Skills).
+// TUI slash-command dispatch (/help, /project, /session, /settings, /diff,
+// /export, /skills, /agents, /restart, custom commands, and Agent Skills).
 
 import (
 	"fmt"
@@ -23,9 +23,11 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 	parts := strings.Fields(text)
 	switch parts[0] {
 	case "/help":
-		m.slashHelp()
-	case "/playbook":
-		m.slashPlaybook(parts)
+		if len(parts) >= 2 && strings.EqualFold(parts[1], "playbook") {
+			m.slashPlaybook(parts[2:])
+		} else {
+			m.slashHelp()
+		}
 	case "/project":
 		if len(parts) < 2 {
 			// Switching is a menu, not chat text.
@@ -56,122 +58,38 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 			"Herdr/" + m.hc.Text(true),
 			fmt.Sprintf(i18n.T("待核准: %d · 其他 agent: hc send muse \"...\""), len(m.pending)),
 		}, nil, 0)
-	case "/attach":
-		arg := strings.TrimSpace(strings.TrimPrefix(text, "/attach"))
-		if arg == "" {
-			return m.openArgMenu("/attach ", i18n.T("專案裡沒有可附加的檔案"))
-		}
-		if strings.EqualFold(arg, "clear") {
-			m.pendingAttachments = nil
-			m.setNotice(i18n.T("已清除待上傳附件"))
-			break
-		}
-		resolved, _, err := session.ValidateAttachmentPath(arg, config.CurrentProject())
-		if err != nil {
-			m.setNotice(i18n.T("無法附加: ") + err.Error())
-			break
-		}
-		dup := false
-		for _, existing := range m.pendingAttachments {
-			if strings.EqualFold(existing, resolved) {
-				dup = true
-				break
-			}
-		}
-		if !dup {
-			m.pendingAttachments = append(m.pendingAttachments, resolved)
-		}
-		m.setNotice(attachInfo(resolved) + i18n.T("（將於下一則訊息上傳；/attach clear 清除）"))
-	case "/history":
-		if len(m.history) == 0 {
-			m.setNotice(i18n.T("還沒有輸入歷史"))
-			break
-		}
-		items := make([]panelItem, len(m.history))
-		for i, h := range m.history {
-			items[i] = panelItem{Label: session.FirstLine(h), Insert: h}
-		}
-		m.openPanel(i18n.T("/history 輸入歷史（Enter 填入）"), nil, items, len(items)-1)
 	case "/search":
 		m.slashSearch(parts)
 	case "/export":
 		arg := strings.TrimSpace(strings.TrimPrefix(text, "/export"))
+		if strings.EqualFold(arg, "copy") {
+			if m.lastReply == "" {
+				m.setNotice(i18n.T("還沒有可複製的回覆"))
+			} else if err := clipboardWrite(session.SanitizeDisplayText(m.lastReply)); err != nil {
+				m.setNotice(i18n.T("複製失敗: ") + err.Error())
+			} else {
+				m.setNotice(i18n.T("已複製上一則回覆到剪貼簿"))
+			}
+			break
+		}
 		path, err := exportTranscript(m.lines, config.CurrentProject(), m.sess.Label(), arg)
 		if err != nil {
 			m.setNotice(i18n.T("匯出失敗: ") + err.Error())
 		} else {
 			m.setNotice(i18n.T("已匯出對話: ") + path)
 		}
-	case "/copy":
-		if m.lastReply == "" {
-			m.setNotice(i18n.T("還沒有可複製的回覆"))
-		} else if err := clipboardWrite(session.SanitizeDisplayText(m.lastReply)); err != nil {
-			m.setNotice(i18n.T("複製失敗: ") + err.Error())
-		} else {
-			m.setNotice(i18n.T("已複製上一則回覆到剪貼簿"))
-		}
-	case "/theme":
-		if len(parts) < 2 {
-			return m.openArgMenu("/theme ", i18n.T("主題選單無法開啟"))
-		}
-		if applyTheme(parts[1]) {
-			m.setNotice(i18n.T("主題: ") + parts[1] + i18n.T("（已套用）"))
-		} else {
-			m.setNotice(themeUsageText())
-		}
-	case "/lang":
-		if len(parts) < 2 {
-			return m.openArgMenu("/lang ", i18n.UsageText())
-		}
-		if i18n.ApplyLang(parts[1]) {
-			config.SaveLangConfig(i18n.CurrentLang())
-			m.setNotice(i18n.Tf("lang.applied", i18n.CurrentLang()))
-			m.refresh()
-		} else {
-			m.setNotice(i18n.UsageText())
-		}
-	case "/sidebar":
-		m.toggleSidebar()
+	case "/settings":
+		return m.slashSettings(parts)
 	case "/jobs":
 		m.slashJobs(parts)
 	case "/approvals":
 		return m.slashApprovals(parts)
 	case "/diff":
-		m.slashDiff(parts)
-	case "/bell":
-		if len(parts) < 2 {
-			return m.openArgMenu("/bell ", i18n.T("鈴聲選單無法開啟"))
-		}
-		switch parts[1] {
-		case "on":
-			m.bellOnReply = true
-		case "off":
-			m.bellOnReply = false
-		default:
-			m.setNotice(i18n.T("用法: /bell [on|off]"))
-			m.refresh()
-			return nil
-		}
-		state := i18n.T("關")
-		if m.bellOnReply {
-			state = i18n.T("開")
-		}
-		m.setNotice(i18n.T("回覆完成鈴聲: ") + state)
+		m.slashDiff()
 	case "/agents":
 		return m.slashAgents(parts)
 	case "/skills":
 		return m.slashSkills(parts)
-	case "/skill":
-		m.reloadSkills()
-		if len(parts) < 2 {
-			return m.openArgMenu("/skill ", i18n.T("沒有找到 Agent Skills"))
-		}
-		sk, ok := session.FindSkill(m.skills, parts[1])
-		if !ok {
-			m.setNotice(i18n.T("找不到 skill: ") + parts[1] + i18n.T("（/skills 看清單）"))
-			break
-		}
-		return m.invokeSkill(sk, strings.Join(parts[2:], " "))
 	case "/restart":
 		parts := strings.Split(m.expandedDraft(), "\n")
 		st := config.RestartState{
@@ -188,7 +106,7 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 	case "/shutdown":
 		m.shutdownRequested = true
 		return tea.Quit
-	case "/quit", "/exit":
+	case "/quit":
 		return tea.Quit
 	default:
 		if cmd, handled := m.slashDynamic(text, parts); handled {
@@ -203,7 +121,7 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 func (m *tuiModel) slashHelp() {
 	lines := []string{
 		i18n.T("指令（輸入 / 開選單，↑↓ 選擇，Tab 填入，Enter 確認）:"),
-		subtleStyle.Render(i18n.T("完整操作手冊：/playbook（精簡版 /playbook agent） · CLI：muse playbook [--agent|--path]")),
+		subtleStyle.Render(i18n.T("完整操作手冊：/help playbook（精簡版 /help playbook agent） · CLI：muse playbook [--agent|--path]")),
 		"",
 	}
 	for _, c := range allSlashCommands(m.skills) {
@@ -218,12 +136,12 @@ func (m *tuiModel) slashHelp() {
 	m.openPanel(i18n.T("/help 指令與快捷鍵"), lines, nil, 0)
 }
 
-func (m *tuiModel) slashPlaybook(parts []string) {
-	isAgent := len(parts) >= 2 && strings.EqualFold(parts[1], "agent")
-	title := i18n.T("/playbook 操作手冊（內嵌，CLI: muse playbook）")
+func (m *tuiModel) slashPlaybook(args []string) {
+	isAgent := len(args) >= 1 && strings.EqualFold(args[0], "agent")
+	title := i18n.T("/help playbook 操作手冊（內嵌，CLI: muse playbook）")
 	content := docs.PlaybookMD
 	if isAgent {
-		title = i18n.T("/playbook Agent 精簡參考（CLI: muse playbook --agent）")
+		title = i18n.T("/help playbook agent 精簡參考（CLI: muse playbook --agent）")
 		content = docs.PlaybookAgentMD
 	}
 	exeDir := filepath.Dir(mcp.CurrentExePath())
@@ -264,26 +182,79 @@ func (m *tuiModel) slashSearch(parts []string) {
 	}
 }
 
-func (m *tuiModel) slashDiff(parts []string) {
-	arg := ""
-	if len(parts) >= 2 {
-		arg = strings.ToLower(parts[1])
+func (m *tuiModel) slashSettings(parts []string) tea.Cmd {
+	if len(parts) < 2 {
+		return m.openArgMenu("/settings ", i18n.T("設定選單無法開啟"))
 	}
-	switch arg {
-	case "expand", "on":
-		m.diffExpanded = true
-		m.setNotice(i18n.T("Diff 顯示: 自動展開（新修改生效）"))
-	case "collapse", "off":
-		m.diffExpanded = false
-		m.setNotice(i18n.T("Diff 顯示: 預設摺疊（用 /diff 檢視細節）"))
-	case "":
-		if len(m.recentDiffs) == 0 {
-			m.setNotice(i18n.T("還沒有檔案修改紀錄"))
+	sub := strings.ToLower(parts[1])
+	switch sub {
+	case "theme":
+		if len(parts) < 3 {
+			return m.openArgMenu("/settings theme ", i18n.T("主題選單無法開啟"))
+		}
+		if applyTheme(parts[2]) {
+			m.setNotice(i18n.T("主題: ") + parts[2] + i18n.T("（已套用）"))
 		} else {
-			m.openPanel(i18n.T("/diff 近期修改"), m.diffPanelLines(), nil, 0)
+			m.setNotice(themeUsageText())
+		}
+	case "lang":
+		if len(parts) < 3 {
+			return m.openArgMenu("/settings lang ", i18n.UsageText())
+		}
+		if i18n.ApplyLang(parts[2]) {
+			config.SaveLangConfig(i18n.CurrentLang())
+			m.setNotice(i18n.Tf("lang.applied", i18n.CurrentLang()))
+		} else {
+			m.setNotice(i18n.UsageText())
+		}
+	case "bell":
+		if len(parts) < 3 {
+			return m.openArgMenu("/settings bell ", i18n.T("鈴聲選單無法開啟"))
+		}
+		switch strings.ToLower(parts[2]) {
+		case "on":
+			m.bellOnReply = true
+		case "off":
+			m.bellOnReply = false
+		default:
+			m.setNotice(i18n.T("用法: /settings bell [on|off]"))
+			m.refresh()
+			return nil
+		}
+		state := i18n.T("關")
+		if m.bellOnReply {
+			state = i18n.T("開")
+		}
+		m.setNotice(i18n.T("回覆完成鈴聲: ") + state)
+	case "sidebar":
+		m.toggleSidebar()
+		return nil
+	case "diff":
+		if len(parts) < 3 {
+			return m.openArgMenu("/settings diff ", i18n.T("Diff 設定選單無法開啟"))
+		}
+		switch strings.ToLower(parts[2]) {
+		case "expand", "on":
+			m.diffExpanded = true
+			m.setNotice(i18n.T("Diff 顯示: 自動展開（新修改生效）"))
+		case "collapse", "off":
+			m.diffExpanded = false
+			m.setNotice(i18n.T("Diff 顯示: 預設摺疊（用 /diff 檢視細節）"))
+		default:
+			m.setNotice(i18n.T("用法: /settings diff [expand|collapse]"))
 		}
 	default:
-		m.setNotice(i18n.T("用法: /diff [expand|collapse]"))
+		m.setNotice(i18n.T("用法: /settings [theme <名稱>|lang <代碼>|bell <on|off>|sidebar|diff <expand|collapse>]"))
+	}
+	m.refresh()
+	return nil
+}
+
+func (m *tuiModel) slashDiff() {
+	if len(m.recentDiffs) == 0 {
+		m.setNotice(i18n.T("還沒有檔案修改紀錄"))
+	} else {
+		m.openPanel(i18n.T("/diff 近期修改"), m.diffPanelLines(), nil, 0)
 	}
 }
 

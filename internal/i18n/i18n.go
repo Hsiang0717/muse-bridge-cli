@@ -2,7 +2,7 @@ package i18n
 
 // Internationalization (i18n) catalog for Muse TUI and CLI.
 // Default locale is "zh-TW" (backward compatible); users can switch
-// live via `/lang en` or `/lang zh-TW` (persisted in muse-config.json)
+// live via `/settings lang en` or `/settings lang zh-TW` (persisted in muse-config.json)
 // or override via MUSE_LANG.
 
 import (
@@ -220,7 +220,7 @@ var Locales = map[string]Locale{
 			"sidebar.closed":      "側欄已收合",
 
 			// Lang command
-			"lang.usage":   "用法: /lang %s",
+			"lang.usage":   "用法: /settings lang %s",
 			"lang.applied": "語言: %s（已套用）",
 			"lang.current": "（目前）",
 		},
@@ -322,7 +322,7 @@ var Locales = map[string]Locale{
 			"sidebar.closed":      "Sidebar hidden",
 
 			// Lang command
-			"lang.usage":   "Usage: /lang %s",
+			"lang.usage":   "Usage: /settings lang %s",
 			"lang.applied": "Language: %s (applied)",
 			"lang.current": " (current)",
 		},

@@ -246,6 +246,8 @@ func (m *tuiModel) editorRowCount() int {
 		return len(m.editor.draftPolicy.Directories)
 	case editorTabTools:
 		return len(mcp.AllMCPTools)
+	case editorTabClosedJobs:
+		return 7
 	default:
 		return 0
 	}
@@ -418,6 +420,9 @@ func (m *tuiModel) handleApprovalEditorKey(msg tea.KeyPressMsg) (bool, tea.Cmd) 
 		m.editor.rowIdx, m.editor.colIdx, m.editor.offset = 0, 0, 0
 	case "3":
 		m.editor.tab = editorTabTools
+		m.editor.rowIdx, m.editor.colIdx, m.editor.offset = 0, 0, 0
+	case "4":
+		m.editor.tab = editorTabClosedJobs
 		m.editor.rowIdx, m.editor.colIdx, m.editor.offset = 0, 0, 0
 	case "up", "k":
 		if m.editor.rowIdx > 0 {
@@ -618,6 +623,7 @@ func (m tuiModel) approvalEditorView() string {
 		i18n.T("1: 分類與風險"),
 		i18n.T("2: 目錄白名單"),
 		fmt.Sprintf(i18n.T("3: 工具 (%d)"), len(mcp.AllMCPTools)),
+		i18n.T("4: Closed Jobs"),
 	}
 	var tabParts []string
 	for i, t := range tabs {
@@ -768,15 +774,7 @@ func (m tuiModel) approvalEditorView() string {
 			list = append(list, truncateLine(line, w))
 		}
 		list = append(list, "")
-		list = append(list, truncateLine(subtleStyle.Render("  "+i18n.T("舊版內嵌範本（唯讀，請改至 /jobs 的 Templates 分頁進行草稿共編與 seal）:")), w))
-		tpls := mcp.ListClosedJobTemplates(m.editor.draftPolicy)
-		if len(tpls) == 0 {
-			list = append(list, truncateLine(subtleStyle.Render("  "+i18n.T("（尚未啟用或未定義任何範本）")), w))
-		} else {
-			for _, tp := range tpls {
-				list = append(list, truncateLine(fmt.Sprintf("  • %s  [%s · %s]  %s", tp.Name, tp.Effect, tp.Approval, tp.Description), w))
-			}
-		}
+		list = append(list, truncateLine(subtleStyle.Render("  "+i18n.T("範本草稿共編與 seal 請使用 /jobs 的 Templates 分頁。")), w))
 	}
 
 	start := 0

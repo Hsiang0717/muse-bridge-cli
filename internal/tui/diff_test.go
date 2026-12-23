@@ -46,9 +46,9 @@ func TestDiffShownOnceInTUI(t *testing.T) {
 		t.Fatalf("/diff should open panel with recent diffs: open=%v lines=%d", m.panel.Open, len(m.panel.Lines))
 	}
 
-	// /diff expand switches future diffs to inline expanded lines.
+	// /settings diff expand switches future diffs to inline expanded lines.
 	m.closePanel()
-	m.slash("/diff expand")
+	m.slash("/settings diff expand")
 	beforeExpand := len(m.lines)
 	d3 := mcp.DiffEntry{At: at.Add(2 * time.Second), Path: "scratch/z.txt", Lines: []string{"- old", "+ new"}}
 	next, _ = m.update(auditMsg{diffs: []mcp.DiffEntry{d, d2, d3}})

@@ -105,10 +105,10 @@ type tuiComposeState struct {
 	histQuery          string
 	histMatch          int
 	histSaved          string // draft saved when search started
-	lastReply          string // for /copy
+	lastReply          string // for /export copy
 	bellOnReply        bool
 	shellMode          bool      // bash mode: prompt !, input is a local command
-	pendingAttachments []string  // staged files for next message (/attach)
+	pendingAttachments []string  // staged files for next message (@file)
 	enterPending       bool      // waiting briefly to confirm Enter is not a paste newline
 	enterSeq           int       // generation counter for enterConfirmMsg
 	pasteBurstUntil    time.Time // active paste-burst window (treats Enter as newline)

@@ -270,7 +270,7 @@ func init() {
 }
 
 func themeUsageText() string {
-	return i18n.T("用法: /theme ") + strings.Join(tuiThemeOrder, "|")
+	return i18n.T("用法: /settings theme ") + strings.Join(tuiThemeOrder, "|")
 }
 
 // applyThemeStyles applies a curated palette to every TUI style.

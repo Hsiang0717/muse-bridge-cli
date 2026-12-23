@@ -3,7 +3,7 @@ package tui
 // TUI features modeled on mature OSS code-agent CLIs (OpenCode,
 // Codex, Gemini CLI, Crush, Aider): multiline compose, Ctrl+R
 // history search, message queue while busy, external editor,
-// transcript export, !shell passthrough, /copy last reply, theme
+// transcript export, !shell passthrough, /export copy last reply, theme
 // toggle, completion bell, Ctrl+P command palette. See
 // docs/tui-feature-gap.md for the comparison and what is pending.
 

@@ -2,8 +2,8 @@ package tui
 
 // Unified keyboard navigation for every TUI menu and submenu:
 // the / command menu, @ file menu, Ctrl+P palette (same menu),
-// second-level argument submenus (/project, /session, /theme, /lang,
-// /approvals, /diff, /jobs, /skills, /skill, /agents, /bell, /attach),
+// second-level argument submenus (/project, /session, /settings,
+// /help, /export, /approvals, /jobs, /skills, /agents),
 // Ctrl+R history search, the ? shortcut overlay, and the approval picker.
 //
 // One convention everywhere, so muscle memory transfers:
@@ -78,10 +78,10 @@ type menuContext struct {
 // selecting one (Enter/Tab/→) opens its argument list instead of
 // leaving the user to type the argument from memory.
 var submenuCommands = map[string]bool{
-	"project": true, "session": true, "theme": true, "lang": true,
-	"approvals": true, "diff": true, "jobs": true,
-	"skills": true, "skill": true, "agents": true,
-	"bell": true, "attach": true,
+	"project": true, "session": true, "settings": true,
+	"help": true, "export": true,
+	"approvals": true, "jobs": true,
+	"skills": true, "agents": true,
 }
 
 func hasSubmenu(cmd string) bool { return submenuCommands[cmd] }
@@ -107,12 +107,14 @@ func detectArgMenu(input string, cursor int, files []projectFile, skills []sessi
 	if !hasSubmenu(cmd) {
 		return completionState{}
 	}
-	query := strings.TrimSpace(string(runes[end:]))
+	rawArg := strings.TrimLeft(string(runes[end:]), " \t")
+	query := strings.TrimSpace(rawArg)
 	// Commands whose argument is a single token close the menu
 	// once a second token starts (skill args, etc.). Project
-	// paths, session titles, and attach paths may contain spaces.
+	// paths and session titles may contain spaces; /help allows
+	// "playbook agent" and /settings has its own 2nd-level menus.
 	switch cmd {
-	case "theme", "lang", "agents", "bell", "skills", "skill", "diff", "jobs":
+	case "agents", "skills", "jobs", "export":
 		if strings.Contains(query, " ") {
 			return completionState{}
 		}
@@ -125,6 +127,8 @@ func detectArgMenu(input string, cursor int, files []projectFile, skills []sessi
 
 	var items []completionItem
 	preselect := 0
+	menuTitle := "/" + cmd
+	menuParent := cmd
 	switch cmd {
 	case "project":
 		projects := ctx.projects
@@ -179,44 +183,115 @@ func detectArgMenu(input string, cursor int, files []projectFile, skills []sessi
 				Action: "/session " + s.ID,
 			})
 		}
-	case "theme":
-		for i, name := range tuiThemeOrder {
-			p := tuiThemes[name]
-			desc := p.Desc
-			if name == currentThemeName {
-				desc += i18n.T("（目前）")
-				preselect = i
+	case "help":
+		items = append(items,
+			completionItem{Label: "playbook", Desc: i18n.T("顯示完整操作手冊"), Insert: "/help playbook", Action: "/help playbook"},
+			completionItem{Label: "playbook agent", Desc: i18n.T("顯示 Agent 精簡參考"), Insert: "/help playbook agent", Action: "/help playbook agent"},
+		)
+	case "export":
+		items = append(items,
+			completionItem{Label: "copy", Desc: i18n.T("複製上一則回覆到剪貼簿"), Insert: "/export copy", Action: "/export copy"},
+		)
+	case "settings":
+		lowerRaw := strings.ToLower(rawArg)
+		switch {
+		case strings.HasPrefix(lowerRaw, "theme "):
+			subQ := strings.TrimSpace(rawArg[len("theme "):])
+			if strings.Contains(subQ, " ") {
+				return completionState{}
 			}
-			items = append(items, completionItem{
-				Label: name, Desc: desc,
-				Insert: "/theme " + name, Action: "/theme " + name,
-			})
-		}
-	case "lang":
-		cur := i18n.CurrentLang()
-		for i, code := range i18n.LangOrder {
-			loc := i18n.Locales[code]
-			desc := loc.Desc
-			if code == cur {
-				desc += i18n.T("lang.current")
-				preselect = i
+			query = subQ
+			menuTitle = "/settings theme"
+			menuParent = "settings "
+			for i, name := range tuiThemeOrder {
+				p := tuiThemes[name]
+				desc := p.Desc
+				if name == currentThemeName {
+					desc += i18n.T("（目前）")
+					preselect = i
+				}
+				items = append(items, completionItem{
+					Label: name, Desc: desc,
+					Insert: "/settings theme " + name, Action: "/settings theme " + name,
+				})
 			}
-			items = append(items, completionItem{
-				Label: code, Desc: desc,
-				Insert: "/lang " + code, Action: "/lang " + code,
-			})
-		}
-	case "bell":
-		for i, it := range []struct{ v, d string }{{"on", i18n.T("回覆完成鈴聲：開")}, {"off", i18n.T("回覆完成鈴聲：關")}} {
-			desc := it.d
-			if (it.v == "on") == ctx.bellOn {
-				desc += i18n.T("（目前）")
-				preselect = i
+		case strings.HasPrefix(lowerRaw, "lang "):
+			subQ := strings.TrimSpace(rawArg[len("lang "):])
+			if strings.Contains(subQ, " ") {
+				return completionState{}
 			}
-			items = append(items, completionItem{
-				Label: it.v, Desc: desc,
-				Insert: "/bell " + it.v, Action: "/bell " + it.v,
-			})
+			query = subQ
+			menuTitle = "/settings lang"
+			menuParent = "settings "
+			cur := i18n.CurrentLang()
+			for i, code := range i18n.LangOrder {
+				loc := i18n.Locales[code]
+				desc := loc.Desc
+				if code == cur {
+					desc += i18n.T("lang.current")
+					preselect = i
+				}
+				items = append(items, completionItem{
+					Label: code, Desc: desc,
+					Insert: "/settings lang " + code, Action: "/settings lang " + code,
+				})
+			}
+		case strings.HasPrefix(lowerRaw, "bell "):
+			subQ := strings.TrimSpace(rawArg[len("bell "):])
+			if strings.Contains(subQ, " ") {
+				return completionState{}
+			}
+			query = subQ
+			menuTitle = "/settings bell"
+			menuParent = "settings "
+			for i, it := range []struct{ v, d string }{{"on", i18n.T("回覆完成鈴聲：開")}, {"off", i18n.T("回覆完成鈴聲：關")}} {
+				desc := it.d
+				if (it.v == "on") == ctx.bellOn {
+					desc += i18n.T("（目前）")
+					preselect = i
+				}
+				items = append(items, completionItem{
+					Label: it.v, Desc: desc,
+					Insert: "/settings bell " + it.v, Action: "/settings bell " + it.v,
+				})
+			}
+		case strings.HasPrefix(lowerRaw, "diff "):
+			subQ := strings.TrimSpace(rawArg[len("diff "):])
+			if strings.Contains(subQ, " ") {
+				return completionState{}
+			}
+			query = subQ
+			menuTitle = "/settings diff"
+			menuParent = "settings "
+			expDesc := i18n.T("展開近期檔案修改 diff")
+			colDesc := i18n.T("摺疊近期檔案修改 diff")
+			if ctx.diffExpanded {
+				expDesc += i18n.T("（目前）")
+				preselect = 0
+			} else {
+				colDesc += i18n.T("（目前）")
+				preselect = 1
+			}
+			items = append(items,
+				completionItem{Label: "expand", Desc: expDesc, Insert: "/settings diff expand", Action: "/settings diff expand"},
+				completionItem{Label: "collapse", Desc: colDesc, Insert: "/settings diff collapse", Action: "/settings diff collapse"},
+			)
+		default:
+			bellState := i18n.T("關")
+			if ctx.bellOn {
+				bellState = i18n.T("開")
+			}
+			diffState := i18n.T("摺疊")
+			if ctx.diffExpanded {
+				diffState = i18n.T("展開")
+			}
+			items = append(items,
+				completionItem{Label: "theme", Desc: i18n.Tf("切換主題配色（目前 %s）", currentThemeName), Insert: "/settings theme "},
+				completionItem{Label: "lang", Desc: i18n.Tf("切換介面語言（目前 %s）", i18n.CurrentLang()), Insert: "/settings lang "},
+				completionItem{Label: "bell", Desc: i18n.Tf("回覆完成鈴聲開關（目前 %s）", bellState), Insert: "/settings bell "},
+				completionItem{Label: "sidebar", Desc: i18n.T("開關右側即時狀態欄（寬螢幕 >= 116 欄）"), Insert: "/settings sidebar", Action: "/settings sidebar"},
+				completionItem{Label: "diff", Desc: i18n.Tf("近期修改 diff 顯示（目前 %s）", diffState), Insert: "/settings diff "},
+			)
 		}
 	case "agents":
 		items = append(items,
@@ -251,20 +326,6 @@ func detectArgMenu(input string, cursor int, files []projectFile, skills []sessi
 			completionItem{Label: "pause 60", Desc: i18n.T("暫停部分確認 60 分鐘（自動恢復）"), Insert: "/approvals pause 60", Action: "/approvals pause 60"},
 			completionItem{Label: "revoke", Desc: revokeDesc, Insert: "/approvals revoke", Action: "/approvals revoke"},
 		)
-	case "diff":
-		expDesc := i18n.T("展開近期檔案修改 diff")
-		colDesc := i18n.T("摺疊近期檔案修改 diff")
-		if ctx.diffExpanded {
-			expDesc += i18n.T("（目前）")
-			preselect = 0
-		} else {
-			colDesc += i18n.T("（目前）")
-			preselect = 1
-		}
-		items = append(items,
-			completionItem{Label: "expand", Desc: expDesc, Insert: "/diff expand", Action: "/diff expand"},
-			completionItem{Label: "collapse", Desc: colDesc, Insert: "/diff collapse", Action: "/diff collapse"},
-		)
 	case "jobs":
 		for _, j := range ctx.jobs {
 			if j.ID == "" {
@@ -280,35 +341,13 @@ func detectArgMenu(input string, cursor int, files []projectFile, skills []sessi
 				Action: "/jobs " + j.ID,
 			})
 		}
-	case "skills", "skill":
+	case "skills":
 		for _, sk := range skills {
 			items = append(items, completionItem{
 				Label: sk.Name, Desc: sk.Desc,
 				Insert: "/" + cmd + " " + sk.Name,
-				Action: "/skill " + sk.Name,
+				Action: "/skills " + sk.Name,
 			})
-		}
-	case "attach":
-		for _, f := range filterProjectFiles(files, query, 50) {
-			desc := i18n.T("檔案")
-			action := "/attach " + f.Path
-			if f.Dir {
-				desc = i18n.T("資料夾（→ 進入）")
-				action = "" // Enter/Tab descends instead of executing
-			}
-			items = append(items, completionItem{
-				Label: f.Path, Desc: desc,
-				Insert: "/attach " + f.Path, Action: action,
-			})
-		}
-		// Files are already filtered by query; skip generic filter.
-		if len(items) == 0 {
-			return completionState{}
-		}
-		return completionState{
-			Open: true, Kind: compArg, Items: items,
-			Start: 0, End: len(runes), Query: query,
-			Title: "/" + cmd, Parent: cmd,
 		}
 	}
 
@@ -323,7 +362,7 @@ func detectArgMenu(input string, cursor int, files []projectFile, skills []sessi
 	return completionState{
 		Open: true, Kind: compArg, Items: items, Idx: idx,
 		Start: 0, End: len(runes), Query: query,
-		Title: "/" + cmd, Parent: cmd,
+		Title: menuTitle, Parent: menuParent,
 	}
 }
 
@@ -420,12 +459,23 @@ func (m *tuiModel) backToParentMenu() tea.Cmd {
 		m.layout()
 		return nil
 	}
+	title := m.comp.Title
 	m.composer.SetValue("/" + parent)
 	cmd := m.refreshCompletion()
+	matched := false
 	for i, it := range m.comp.Items {
-		if strings.HasPrefix(it.Insert, "/"+parent) {
+		if title != "" && strings.HasPrefix(it.Insert, title) {
 			m.comp.Idx = i
+			matched = true
 			break
+		}
+	}
+	if !matched {
+		for i, it := range m.comp.Items {
+			if strings.HasPrefix(it.Insert, "/"+parent) {
+				m.comp.Idx = i
+				break
+			}
 		}
 	}
 	return cmd

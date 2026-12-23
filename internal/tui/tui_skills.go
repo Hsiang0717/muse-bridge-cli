@@ -14,10 +14,10 @@ import (
 )
 
 // builtinSlashNames is the set of built-in commands; a skill with
-// the same name stays reachable via /skill <name> but does not get
+// the same name stays reachable via /skills <name> but does not get
 // its own /<name> menu entry or invocation.
 func builtinSlashNames() map[string]bool {
-	names := map[string]bool{"exit": true}
+	names := map[string]bool{}
 	for _, c := range slashCommands {
 		names[c.Name] = true
 	}
@@ -100,7 +100,7 @@ func CmdSkills(args []string) int {
 	for _, sk := range skills {
 		invoke := "/" + sk.Name
 		if builtin[sk.Name] {
-			invoke = "/skill " + sk.Name + i18n.T("（與內建指令同名）")
+			invoke = "/skills " + sk.Name + i18n.T("（與內建指令同名）")
 		}
 		fmt.Printf(i18n.T("%s\t%s\n  呼叫: %s [參數] · 來源: %s\n  %s\n"),
 			sk.Name, sk.Desc, invoke, sk.Source, sk.Path)

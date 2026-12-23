@@ -143,27 +143,20 @@ func TestCollectAutoUploadMentionsAndTUIAttach(t *testing.T) {
 	m.sess = session.Session{ID: "s1", Title: "muse: demo"}
 	m.sessReady = true
 
-	// Sensitive file rejected by /attach.
-	m.slash("/attach .env")
-	if len(m.pendingAttachments) != 0 || !strings.Contains(m.notice, "無法附加") {
-		t.Fatalf("expected /attach .env to be rejected, pending=%v notice=%q", m.pendingAttachments, m.notice)
+	// Sensitive file rejected by ValidateAttachmentPath.
+	if _, _, err := session.ValidateAttachmentPath(".env", dir); err == nil {
+		t.Fatal("expected .env to be rejected by ValidateAttachmentPath")
 	}
 
-	// Valid file staged then cleared.
-	m.slash("/attach pic.png")
-	if len(m.pendingAttachments) != 1 {
-		t.Fatalf("expected 1 staged attachment, got %v", m.pendingAttachments)
+	// Valid file staged via pendingAttachments and consumed by submitText.
+	picPath, _, err := session.ValidateAttachmentPath("pic.png", dir)
+	if err != nil {
+		t.Fatalf("expected pic.png valid, got %v", err)
 	}
+	m.pendingAttachments = []string{picPath}
 	if !strings.Contains(m.buildStatusText(), "附件 1") {
 		t.Fatalf("status bar missing attachment count: %q", m.buildStatusText())
 	}
-	m.slash("/attach clear")
-	if len(m.pendingAttachments) != 0 {
-		t.Fatalf("expected cleared attachments, got %v", m.pendingAttachments)
-	}
-
-	// Re-stage and submit: pendingAttachments consumed and passed to sendItemsFn.
-	m.slash("/attach pic.png")
 	m.submitText("describe this")
 	if len(m.pendingAttachments) != 0 {
 		t.Fatal("pendingAttachments should clear upon submit")

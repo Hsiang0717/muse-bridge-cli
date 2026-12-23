@@ -65,27 +65,45 @@ func TestDetectArgSubmenus(t *testing.T) {
 	if st := detectArgMenu("/session new foo", 16, nil, nil, ctx); st.Open {
 		t.Fatal("session new name should close submenu")
 	}
-	// /theme, /bell, /agents fixed options.
-	if st := detectArgMenu("/theme li", 9, nil, nil, ctx); len(st.Items) != 1 || st.Items[0].Action != "/theme light" {
-		t.Fatalf("theme submenu: %+v", st.Items)
+	// /settings top-level and nested submenus.
+	if st := detectArgMenu("/settings ", 10, nil, nil, menuContext{bellOn: true, diffExpanded: true}); !st.Open || len(st.Items) != 5 {
+		t.Fatalf("settings submenu: %+v", st)
 	}
-	if st := detectArgMenu("/bell ", 6, nil, nil, menuContext{bellOn: true}); st.Idx != 0 {
-		t.Fatalf("bell preselect on: %+v", st)
+	if st := detectArgMenu("/settings theme li", 18, nil, nil, ctx); len(st.Items) != 1 || st.Items[0].Action != "/settings theme light" {
+		t.Fatalf("settings theme submenu: %+v", st.Items)
+	}
+	if st := detectArgMenu("/settings bell ", 15, nil, nil, menuContext{bellOn: true}); st.Idx != 0 || st.Items[0].Action != "/settings bell on" {
+		t.Fatalf("settings bell preselect on: %+v", st)
+	}
+	if st := detectArgMenu("/settings diff ", 15, nil, nil, menuContext{diffExpanded: true}); len(st.Items) != 2 || st.Idx != 0 || st.Items[0].Action != "/settings diff expand" {
+		t.Fatalf("settings diff expanded submenu: %+v", st)
+	}
+	if st := detectArgMenu("/settings diff ", 15, nil, nil, menuContext{diffExpanded: false}); len(st.Items) != 2 || st.Idx != 1 || st.Items[1].Action != "/settings diff collapse" {
+		t.Fatalf("settings diff collapsed submenu: %+v", st)
+	}
+	if st := detectArgMenu("/settings lang ", 15, nil, nil, ctx); !st.Open || len(st.Items) == 0 {
+		t.Fatalf("settings lang submenu: %+v", st)
+	}
+	if st := detectArgMenu("/help play", 10, nil, nil, ctx); len(st.Items) != 2 || st.Items[0].Action != "/help playbook" || st.Items[1].Action != "/help playbook agent" {
+		t.Fatalf("help playbook submenu: %+v", st)
+	}
+	if st := detectArgMenu("/export co", 10, nil, nil, ctx); len(st.Items) != 1 || st.Items[0].Action != "/export copy" {
+		t.Fatalf("export copy submenu: %+v", st)
 	}
 	if st := detectArgMenu("/agents r", 9, nil, nil, ctx); len(st.Items) != 1 || st.Items[0].Action != "/agents reload" {
 		t.Fatalf("agents submenu: %+v", st.Items)
 	}
-	// /skills and /skill list skills, Enter invokes.
+	// /skills lists skills, Enter invokes via /skills <name>.
 	skills := []session.AgentSkill{{Name: "archify", Desc: "diagrams"}, {Name: "herdr", Desc: "terminals"}}
 	st = detectArgMenu("/skills arch", 12, nil, skills, ctx)
-	if len(st.Items) != 1 || st.Items[0].Action != "/skill archify" {
+	if len(st.Items) != 1 || st.Items[0].Action != "/skills archify" {
 		t.Fatalf("skills submenu: %+v", st.Items)
 	}
-	// /attach lists files; directories descend instead of executing.
-	files := []projectFile{{Path: "src/", Dir: true}, {Path: "src/main.go"}, {Path: "README.md"}}
-	st = detectArgMenu("/attach src", 11, files, nil, ctx)
-	if !st.Open || len(st.Items) == 0 {
-		t.Fatalf("attach submenu: %+v", st)
+	// Removed commands do not open submenus.
+	for _, removed := range []string{"/theme ", "/bell ", "/lang ", "/diff ", "/skill ", "/attach "} {
+		if st := detectArgMenu(removed, len(removed), nil, skills, ctx); st.Open {
+			t.Fatalf("removed command %q should not open submenu: %+v", removed, st)
+		}
 	}
 	// Unknown / free-text commands have no submenu.
 	if st := detectArgMenu("/search foo", 11, nil, nil, ctx); st.Open {
@@ -96,17 +114,22 @@ func TestDetectArgSubmenus(t *testing.T) {
 func TestSubmenuKeyboardStateMachine(t *testing.T) {
 	defer applyTheme("dark")
 	m := testModel(t)
-	// → enters the submenu from the slash menu.
-	m = typeText(m, "/theme")
+	// → enters /settings submenu from the slash menu.
+	m = typeText(m, "/settings")
 	if !m.comp.Open || m.comp.Kind != compSlash {
 		t.Fatalf("slash menu: %+v", m.comp)
 	}
 	m = pressKey(m, tea.KeyRight)
-	if m.expandedDraft() != "/theme " || m.comp.Kind != compArg || len(m.comp.Items) != len(tuiThemeOrder) {
-		t.Fatalf("right into submenu: %q %+v", m.expandedDraft(), m.comp)
+	if m.expandedDraft() != "/settings " || m.comp.Kind != compArg || len(m.comp.Items) != 5 {
+		t.Fatalf("right into /settings submenu: %q %+v", m.expandedDraft(), m.comp)
 	}
 	if view := m.View().Content; !strings.Contains(view, "子選單") || !strings.Contains(view, "Esc 返回") {
 		t.Fatalf("submenu hint missing:\n%s", view)
+	}
+	// → enters nested /settings theme submenu.
+	m = pressKey(m, tea.KeyRight)
+	if m.expandedDraft() != "/settings theme " || m.comp.Kind != compArg || len(m.comp.Items) != len(tuiThemeOrder) {
+		t.Fatalf("right into theme submenu: %q %+v", m.expandedDraft(), m.comp)
 	}
 	// Typing filters, Backspace widens again.
 	m = typeText(m, "li")
@@ -118,19 +141,23 @@ func TestSubmenuKeyboardStateMachine(t *testing.T) {
 	if len(m.comp.Items) != len(tuiThemeOrder) {
 		t.Fatalf("backspace filter: %+v", m.comp.Items)
 	}
-	// Esc returns to the parent slash menu, not fully closed.
+	// Esc returns to /settings submenu, then to parent slash menu.
 	m = pressKey(m, tea.KeyEsc)
-	if m.expandedDraft() != "/theme" || m.comp.Kind != compSlash || !m.comp.Open {
-		t.Fatalf("esc back to parent: %q %+v", m.expandedDraft(), m.comp)
+	if m.expandedDraft() != "/settings " || m.comp.Kind != compArg || !m.comp.Open {
+		t.Fatalf("esc back to /settings: %q %+v", m.expandedDraft(), m.comp)
 	}
-	if got := m.comp.Items[m.comp.Idx].Insert; !strings.HasPrefix(got, "/theme") {
-		t.Fatalf("parent selection = %q, want /theme", got)
+	m = pressKey(m, tea.KeyEsc)
+	if m.expandedDraft() != "/settings" || m.comp.Kind != compSlash || !m.comp.Open {
+		t.Fatalf("esc back to slash menu: %q %+v", m.expandedDraft(), m.comp)
 	}
-	// Re-enter with → (bare /theme opens the menu),
-	// move down, Enter executes the action.
+	if got := m.comp.Items[m.comp.Idx].Insert; !strings.HasPrefix(got, "/settings") {
+		t.Fatalf("parent selection = %q, want /settings", got)
+	}
+	// Re-enter with → -> →, move down, Enter executes the action.
+	m = pressKey(m, tea.KeyRight)
 	m = pressKey(m, tea.KeyRight)
 	if m.comp.Kind != compArg {
-		t.Fatalf("enter into submenu: %+v", m.comp)
+		t.Fatalf("enter into theme submenu: %+v", m.comp)
 	}
 	m = pressKey(m, tea.KeyDown)
 	m = pressKey(m, tea.KeyEnter)
@@ -138,13 +165,20 @@ func TestSubmenuKeyboardStateMachine(t *testing.T) {
 		t.Fatalf("submenu execute: theme=%s input=%q open=%v", glamourStyle, m.expandedDraft(), m.comp.Open)
 	}
 	// ← and Shift+Tab also go back one level.
-	m = typeText(m, "/bell ")
+	m = typeText(m, "/settings bell ")
 	if m.comp.Kind != compArg {
 		t.Fatalf("bell submenu: %+v", m.comp)
 	}
 	m = pressKey(m, tea.KeyLeft)
-	if m.comp.Kind != compSlash || m.expandedDraft() != "/bell" {
-		t.Fatalf("left back: %q %+v", m.expandedDraft(), m.comp)
+	if m.comp.Kind != compArg || m.expandedDraft() != "/settings " {
+		t.Fatalf("left back to /settings: %q %+v", m.expandedDraft(), m.comp)
+	}
+	if got := m.comp.Items[m.comp.Idx].Label; got != "bell" {
+		t.Fatalf("left back from /settings bell should preserve cursor on bell, got %q (idx=%d)", got, m.comp.Idx)
+	}
+	m = pressKey(m, tea.KeyLeft)
+	if m.comp.Kind != compSlash || m.expandedDraft() != "/settings" {
+		t.Fatalf("left back to slash: %q %+v", m.expandedDraft(), m.comp)
 	}
 	m = pressKey(m, tea.KeyRight)
 	m = func(m tuiModel) tuiModel { m2, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}); return m2.(tuiModel) }(m)
@@ -152,9 +186,12 @@ func TestSubmenuKeyboardStateMachine(t *testing.T) {
 		t.Fatalf("shift+tab back: %+v", m.comp)
 	}
 	// Tab fills in without executing.
-	m = pressKey(m, tea.KeyRight)
+	m = typeText(m, " bell ")
+	if m.comp.Kind != compArg || m.comp.Title != "/settings bell" {
+		t.Fatalf("bell submenu reopen: %+v", m.comp)
+	}
 	m = pressKey(m, tea.KeyTab)
-	if m.expandedDraft() != "/bell off" { // preselected: current state
+	if m.expandedDraft() != "/settings bell off" { // preselected: current state
 		t.Fatalf("tab fill: %q", m.expandedDraft())
 	}
 }

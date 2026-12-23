@@ -92,6 +92,20 @@ func TestApprovalsEditorTabsDiffAndSaveWarnings(t *testing.T) {
 		t.Fatalf("muse.read exposure = %q, want hidden", m.editor.draftPolicy.Tools["muse.read"].Exposure)
 	}
 
+	// Tab 4: Closed Jobs policy toggles remain editable without legacy inline template list.
+	m.handleApprovalEditorKey(tea.KeyPressMsg{Text: "4"})
+	if m.editor.tab != editorTabClosedJobs {
+		t.Fatalf("tab = %d, want closed_jobs(3)", m.editor.tab)
+	}
+	cv4 := m.approvalEditorView()
+	if !strings.Contains(cv4, "closed_jobs.enabled") || strings.Contains(cv4, "舊版內嵌範本") {
+		t.Fatalf("Tab 4 should show closed_jobs toggles and no legacy inline template list: %s", cv4)
+	}
+	m.handleApprovalEditorKey(tea.KeyPressMsg{Code: tea.KeySpace}) // toggle closed_jobs.enabled
+	if !m.editor.draftPolicy.ClosedJobs.IsEnabled() {
+		t.Fatal("expected Space on Tab 4 row 0 to toggle closed_jobs.enabled to true")
+	}
+
 	// Pressing S opens confirm diff & warning screen.
 	m.handleApprovalEditorKey(tea.KeyPressMsg{Text: "s"})
 	if !m.editor.confirmSave {
@@ -168,11 +182,11 @@ func TestApprovalsDiffJobsSubmenus(t *testing.T) {
 		t.Fatalf("approvals pause filter: %+v", st)
 	}
 
-	if st := detectArgMenu("/diff ", 6, nil, nil, menuContext{diffExpanded: true}); len(st.Items) != 2 || st.Idx != 0 {
-		t.Fatalf("diff expanded submenu: %+v", st)
+	if st := detectArgMenu("/settings diff ", 15, nil, nil, menuContext{diffExpanded: true}); len(st.Items) != 2 || st.Idx != 0 {
+		t.Fatalf("settings diff expanded submenu: %+v", st)
 	}
-	if st := detectArgMenu("/diff ", 6, nil, nil, menuContext{diffExpanded: false}); len(st.Items) != 2 || st.Idx != 1 {
-		t.Fatalf("diff collapsed submenu: %+v", st)
+	if st := detectArgMenu("/settings diff ", 15, nil, nil, menuContext{diffExpanded: false}); len(st.Items) != 2 || st.Idx != 1 {
+		t.Fatalf("settings diff collapsed submenu: %+v", st)
 	}
 
 	if st := detectArgMenu("/jobs ", 6, nil, nil, menuContext{}); st.Open {

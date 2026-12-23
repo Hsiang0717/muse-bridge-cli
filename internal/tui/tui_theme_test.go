@@ -32,9 +32,9 @@ func TestThemeSubmenuListsAllThemes(t *testing.T) {
 	t.Cleanup(func() { applyTheme("dark") })
 	applyTheme("catppuccin")
 
-	st := detectArgMenu("/theme ", 7, nil, nil, menuContext{})
+	st := detectArgMenu("/settings theme ", 16, nil, nil, menuContext{})
 	if !st.Open {
-		t.Fatal("/theme submenu did not open")
+		t.Fatal("/settings theme submenu did not open")
 	}
 	if len(st.Items) != len(tuiThemeOrder) {
 		t.Fatalf("got %d themes, want %d", len(st.Items), len(tuiThemeOrder))

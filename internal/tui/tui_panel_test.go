@@ -13,7 +13,7 @@ func linesSnapshot(m tuiModel) string { return strings.Join(m.lines, "\n") }
 
 func TestBareSwitchCommandsOpenMenusNotChat(t *testing.T) {
 	defer applyTheme("dark")
-	for _, cmd := range []string{"/theme", "/bell", "/project", "/agents"} {
+	for _, cmd := range []string{"/settings", "/settings theme", "/settings bell", "/project", "/agents"} {
 		m := testModel(t)
 		before := linesSnapshot(m)
 		m.slash(cmd)
@@ -29,7 +29,7 @@ func TestBareSwitchCommandsOpenMenusNotChat(t *testing.T) {
 	}
 	// Current value is preselected and marked.
 	m := testModel(t)
-	m.slash("/theme")
+	m.slash("/settings theme")
 	if m.comp.Items[m.comp.Idx].Label != "dark" ||
 		!strings.Contains(m.comp.Items[m.comp.Idx].Desc, "目前") {
 		t.Fatalf("theme current not preselected/marked: %+v", m.comp.Items)
@@ -47,7 +47,7 @@ func TestBareSwitchCommandsOpenMenusNotChat(t *testing.T) {
 }
 
 func TestInfoCommandsOpenPanelsNotChat(t *testing.T) {
-	for _, cmd := range []string{"/help", "/status", "/agents view"} {
+	for _, cmd := range []string{"/help", "/help playbook", "/help playbook agent", "/status", "/agents view"} {
 		m := testModel(t)
 		before := linesSnapshot(m)
 		m.slash(cmd)
@@ -83,21 +83,6 @@ func TestPanelScrollAndFilter(t *testing.T) {
 	if m.panel.Offset == 0 {
 		t.Fatal("end did not scroll to bottom")
 	}
-
-	m = testModel(t)
-	m.history = []string{"alpha task", "beta task", "gamma alpha"}
-	m.slash("/history")
-	if !m.panel.Open || m.panel.Idx != 2 {
-		t.Fatalf("history panel: %+v", m.panel)
-	}
-	m = typeText(m, "beta")
-	if got := m.panelVisibleItems(); len(got) != 1 || got[0].Label != "beta task" {
-		t.Fatalf("history filter: %+v", got)
-	}
-	m = pressKey(m, tea.KeyEnter)
-	if m.panel.Open || m.expandedDraft() != "beta task" {
-		t.Fatalf("history enter fill: panel=%v input=%q", m.panel.Open, m.expandedDraft())
-	}
 }
 
 func TestSearchPanelAndNoticeResults(t *testing.T) {
@@ -116,17 +101,23 @@ func TestSearchPanelAndNoticeResults(t *testing.T) {
 	if m.panel.Open || !strings.Contains(m.notice, "找不到") {
 		t.Fatalf("search no-match notice: panel=%v notice=%q", m.panel.Open, m.notice)
 	}
-	m.slash("/copy")
+	m.slash("/export copy")
 	if !strings.Contains(m.notice, "還沒有可複製") || linesSnapshot(m) != before {
-		t.Fatalf("copy notice: %q", m.notice)
+		t.Fatalf("export copy notice: %q", m.notice)
 	}
 	m.slash("/nope")
 	if !strings.Contains(m.notice, "未知指令") || linesSnapshot(m) != before {
 		t.Fatalf("unknown notice: %q", m.notice)
 	}
-	m.slash("/bell maybe")
-	if !strings.Contains(m.notice, "用法: /bell") {
+	m.slash("/settings bell maybe")
+	if !strings.Contains(m.notice, "用法: /settings bell") {
 		t.Fatalf("bell usage notice overwritten: %q", m.notice)
+	}
+	for _, removed := range []string{"/theme", "/lang", "/bell", "/sidebar", "/playbook", "/attach", "/history", "/copy", "/skill", "/exit"} {
+		m.slash(removed)
+		if !strings.Contains(m.notice, "未知指令") {
+			t.Fatalf("removed command %s did not report unknown command: %q", removed, m.notice)
+		}
 	}
 }
 

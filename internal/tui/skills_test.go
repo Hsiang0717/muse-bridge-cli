@@ -96,8 +96,8 @@ func TestSkillConflictHandling(t *testing.T) {
 	for _, c := range got {
 		names[c.Name] = true
 	}
-	if !names["skills"] || !names["skill"] || !names["review"] {
-		t.Fatalf("menu missing entries: %v", names)
+	if !names["skills"] || names["skill"] || !names["review"] {
+		t.Fatalf("menu entries wrong (want skills+review, no skill): %v", names)
 	}
 	// Completion state carries the skill item.
 	st := detectCompletionWithSkills("/rev", 4, nil, skills)

@@ -27,9 +27,13 @@ func TestFilterSlashCommands(t *testing.T) {
 	if got := filterSlashCommands("zzzz"); len(got) != 0 {
 		t.Fatalf("no match expected, got %+v", got)
 	}
-	// Every required command exists with a zh-TW description.
+	// Every required command exists with a zh-TW description, and removed aliases/commands are absent.
+	if len(slashCommands) != 16 {
+		t.Fatalf("expected 16 built-in slash commands, got %d", len(slashCommands))
+	}
 	for _, name := range []string{"help", "project", "session", "status",
-		"attach", "history", "search", "clear", "quit"} {
+		"settings", "jobs", "approvals", "diff", "search", "export",
+		"agents", "skills", "clear", "restart", "shutdown", "quit"} {
 		found := false
 		for _, c := range slashCommands {
 			if c.Name == name && c.Desc != "" {
@@ -38,6 +42,13 @@ func TestFilterSlashCommands(t *testing.T) {
 		}
 		if !found {
 			t.Fatalf("command /%s missing or undescribed", name)
+		}
+	}
+	for _, removed := range []string{"skill", "theme", "lang", "bell", "sidebar", "playbook", "attach", "history", "copy", "exit"} {
+		for _, c := range slashCommands {
+			if c.Name == removed {
+				t.Fatalf("removed command /%s still present in slashCommands", removed)
+			}
 		}
 	}
 }

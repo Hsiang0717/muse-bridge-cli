@@ -569,19 +569,6 @@ func (m *tuiModel) handleJobsControlKey(key string, msg tea.KeyPressMsg) (bool, 
 			c.tplIdx = min(c.tplIdx+1, max(len(names)-1, 0))
 		case "r":
 			return true, fetchJobsControlCmd()
-		case "I":
-			if !requireDaemon() {
-				return true, nil
-			}
-			return true, func() tea.Msg {
-				n, _, err := mcp.ImportLegacyAdminClosedJobs(false)
-				base := fetchJobsControlCmd()().(jobsControlDataMsg)
-				base.actionErr = err
-				if err == nil {
-					base.notice = i18n.Tf("已匯入 %d 個舊範本至草稿（按 s 封存啟用）", n)
-				}
-				return base
-			}
 		case "e":
 			if !requireDaemon() {
 				return true, nil
@@ -680,7 +667,7 @@ func (m tuiModel) renderJobsControlView(w, h int) string {
 		case jobsTabQueue:
 			hint = subtleStyle.Render(i18n.T("x/K 取消排隊 · r 刷新 · m 收合進階 · Esc 回主畫面"))
 		case jobsTabTemplates:
-			hint = subtleStyle.Render(i18n.T("Enter/t 執行 · e 編輯草稿 · s 封存啟用 · u 解封停用 · I 匯入舊檔 · m 收合進階"))
+			hint = subtleStyle.Render(i18n.T("Enter/t 執行 · e 編輯草稿 · s 封存啟用 · u 解封停用 · m 收合進階"))
 		case jobsTabOutbox:
 			hint = subtleStyle.Render(i18n.T("r 重送 · a 確認回條(ack) · m 收合進階 · Esc 回主畫面"))
 		default:
@@ -720,7 +707,7 @@ func (m tuiModel) renderJobsControlView(w, h int) string {
 		}
 		names := c.templateNames()
 		if len(names) == 0 {
-			body = append(body, subtleStyle.Render("  "+i18n.T("（尚無範本；請讓 Muse 寫草稿，或按 I 匯入舊檔 / e 編輯）")))
+			body = append(body, subtleStyle.Render("  "+i18n.T("（尚無範本；請讓 Muse 寫草稿，或按 e 編輯）")))
 		} else {
 			for i, name := range names {
 				_, inDraft := c.closed.Draft.Jobs[name]

@@ -470,6 +470,10 @@ func (m *tuiModel) handleCompletionKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 			m.applySelectedCompletion()
 			return true, m.refreshCompletion()
 		}
+		if m.comp.Kind == compArg && len(m.comp.Items) > 0 && m.comp.Items[m.comp.Idx].Action == "" {
+			m.applySelectedCompletion()
+			return true, m.refreshCompletion()
+		}
 		if m.comp.Kind == compSlash && len(m.comp.Items) > 0 {
 			name := strings.Fields(strings.TrimPrefix(m.comp.Items[m.comp.Idx].Insert, "/"))
 			if len(name) > 0 && hasSubmenu(name[0]) {
@@ -529,8 +533,7 @@ func (m *tuiModel) handleCompletionKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 // should execute immediately on Enter rather than completing first.
 func (m *tuiModel) isExactNoArgSlash(value string) bool {
 	for _, c := range slashCommands {
-		if value == "/"+c.Name && c.Name != "attach" &&
-			c.Name != "search" && c.Name != "skill" {
+		if value == "/"+c.Name && c.Name != "search" {
 			return true
 		}
 	}

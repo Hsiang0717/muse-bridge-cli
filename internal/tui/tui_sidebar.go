@@ -1,6 +1,6 @@
 package tui
 
-// Toggleable wide-screen live telemetry sidebar (Ctrl+B or /sidebar).
+// Toggleable wide-screen live telemetry sidebar (Ctrl+B or /settings sidebar).
 // Shows strictly real Muse runtime state: workspace/session, File MCP,
 // Herdr/hc agents, subagent count, background jobs, recent diffs, and
 // pending queue/approvals/attachments. Auto-hides below 116 columns.

@@ -97,10 +97,10 @@ func TestSidebarToggleAndLayout(t *testing.T) {
 		}
 	}
 
-	// /sidebar toggles it back off.
-	m.slash("/sidebar")
+	// /settings sidebar toggles it back off.
+	m.slash("/settings sidebar")
 	if m.sidebarVisible() {
-		t.Fatal("/sidebar should toggle sidebar off")
+		t.Fatal("/settings sidebar should toggle sidebar off")
 	}
 	assertLayout(t, "sidebar-closed-140x40", m, 140, 40)
 }
@@ -127,7 +127,7 @@ func TestFramedComposerAndFloatingSlashCardAcrossModes(t *testing.T) {
 		m.composer.Reset()
 		m.pendingAttachments = nil
 		m.layout()
-		mMenu := typeText(m, "/th")
+		mMenu := typeText(m, "/se")
 		assertLayout(t, "slash-card-fuzzy", mMenu, w, h)
 		if mMenu.compFramed() && !strings.Contains(stripANSI(mMenu.View().Content), "╭") {
 			t.Errorf("[%dx%d] expected rounded floating slash card border", w, h)
@@ -295,8 +295,8 @@ func TestTurnRolesAndI18nSwitching(t *testing.T) {
 	if got := i18n.T("sidebar.workspace"); got != "WORKSPACE" {
 		t.Fatalf("en sidebar.workspace = %q, want WORKSPACE", got)
 	}
-	st := detectArgMenu("/lang ", 6, nil, nil, menuContext{})
+	st := detectArgMenu("/settings lang ", 15, nil, nil, menuContext{})
 	if !st.Open || len(st.Items) != len(i18n.LangOrder) {
-		t.Fatalf("/lang submenu failed: %+v", st)
+		t.Fatalf("/settings lang submenu failed: %+v", st)
 	}
 }

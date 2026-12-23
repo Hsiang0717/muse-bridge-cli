@@ -678,7 +678,7 @@ func (m *tuiModel) openApprovalsStatusPanel() tea.Cmd {
 			lines = append(lines, fmt.Sprintf("  • [%s] %s: %s", p.Risk, p.Tool, target))
 		}
 	}
-	lines = append(lines, "", i18n.T("用法: /approvals [status|edit|lock|unlock|pause 30|revoke] · CLI: muse approvals status|lint|diff|unlock|allow-dir"))
+	lines = append(lines, "", i18n.T("用法: /approvals [status|edit|lock|unlock|pause 30|revoke] · CLI: muse approvals status|lint|diff|trust|allow-dir"))
 	m.openPanel(i18n.T("/approvals 本機授權閘門"), lines, nil, 0)
 	return fetchLocalApprovalsCmd()
 }
