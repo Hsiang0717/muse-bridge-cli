@@ -266,9 +266,11 @@ type ApprovalGate struct {
 	policyStatus      string // ok | hash_mismatch | corrupt
 	policyHash        string
 	baselineHash      string
-	policyDiff        []PolicyDiffItem
-	policyIssues      []PolicyIssue
-	locked            bool
+	policyDiff          []PolicyDiffItem
+	policyIssues        []PolicyIssue
+	closedJobsStatus    string // unsealed | sealed | tampered
+	closedJobsSealedSHA string
+	locked              bool
 	pauseUntil        time.Time
 	pauseMono         time.Time
 	pauseDur          time.Duration
@@ -311,12 +313,21 @@ func (g *ApprovalGate) InitFromDisk() {
 	g.policyDiff = loaded.Diff
 	g.policyIssues = loaded.Issues
 	g.initialized = true
-	// Sync closed-jobs retention settings to DefaultJobManager.
+	effective, cjStatus, cjSHA := OverlaySealedClosedJobs(dir, loaded.Policy)
+	g.policy = effective
+	g.closedJobsStatus = cjStatus
+	g.closedJobsSealedSHA = cjSHA
+	// Sync closed-jobs retention & concurrency settings to DefaultJobManager.
 	syncJobRetentionFromPolicy(g.policy)
+	maxConc := 0
+	if g.policy.ClosedJobs != nil {
+		maxConc = g.policy.ClosedJobs.MaxConcurrentJobs
+	}
 	// Restart always clears pending/approved_once/grants (fail-closed).
 	g.pending = map[string]*PendingApproval{}
 	g.grants = map[string]*MemoryGrant{}
 	g.mu.Unlock()
+	DefaultJobManager.SetMaxConcurrent(maxConc)
 }
 
 func (g *ApprovalGate) ensureInitLocked() {
@@ -587,6 +598,43 @@ func (g *ApprovalGate) ActiveClosedJobsPolicy() ApprovalPolicy {
 	defer g.mu.Unlock()
 	g.ensureInitLocked()
 	return g.policy
+}
+
+// ActiveClosedJobsPolicyWithSeal returns the active policy alongside the
+// closed-jobs seal status (unsealed|sealed|tampered) and canonical SHA-256.
+func (g *ApprovalGate) ActiveClosedJobsPolicyWithSeal() (ApprovalPolicy, string, string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.ensureInitLocked()
+	return g.policy, g.closedJobsStatus, g.closedJobsSealedSHA
+}
+
+// BasePolicySnapshot returns the raw approval-policy.json policy without the
+// sealed closed-jobs overlay (used for legacy import).
+func (g *ApprovalGate) BasePolicySnapshot() ApprovalPolicy {
+	dir := cfg.EnsureMuseHomeDir()
+	projects, current := cfg.FreshProjects()
+	return LoadPolicyWithIntegrity(dir, projects, current).Policy
+}
+
+// ReloadSealedClosedJobs re-reads closed-jobs.locked.json/.sha256 and applies
+// it on top of approval-policy.json without disturbing panic_lock or grants.
+func (g *ApprovalGate) ReloadSealedClosedJobs() {
+	dir := cfg.EnsureMuseHomeDir()
+	projects, current := cfg.FreshProjects()
+	loaded := LoadPolicyWithIntegrity(dir, projects, current)
+	effective, cjStatus, cjSHA := OverlaySealedClosedJobs(dir, loaded.Policy)
+	g.mu.Lock()
+	g.policy = effective
+	g.closedJobsStatus = cjStatus
+	g.closedJobsSealedSHA = cjSHA
+	syncJobRetentionFromPolicy(g.policy)
+	maxConc := 0
+	if g.policy.ClosedJobs != nil {
+		maxConc = g.policy.ClosedJobs.MaxConcurrentJobs
+	}
+	g.mu.Unlock()
+	DefaultJobManager.SetMaxConcurrent(maxConc)
 }
 
 // IsToolExposed reports whether tool is exposed in tools/list and callable.
@@ -1003,11 +1051,15 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 		}
 
 	case "muse.job_run":
-		if corruptLocked {
+		if corruptLocked || g.closedJobsStatus == ClosedJobsStatusTampered {
 			out.Mode = ModeDeny
 			out.Risk = RiskHighRisk
 			out.RuleID = "gate.locked_exec_deny"
-			out.Summary = "closed job denied while approval policy is locked/tampered"
+			if g.closedJobsStatus == ClosedJobsStatusTampered {
+				out.Summary = "closed job denied: sealed snapshot hash mismatch (tampered)"
+			} else {
+				out.Summary = "closed job denied while approval policy is panic-locked/tampered"
+			}
 			out.AllowGrant = false
 			out.AllowPersistent = false
 			return out
@@ -2127,6 +2179,7 @@ type AdminApprovalsState struct {
 	PolicyDiff   []PolicyDiffItem  `json:"policy_diff,omitempty"`
 	Profile      string            `json:"profile"`
 	Locked       bool              `json:"locked"`
+	PanicLocked  bool              `json:"panic_locked"`
 	PausedUntil  string            `json:"paused_until,omitempty"`
 }
 
@@ -2159,6 +2212,7 @@ func (g *ApprovalGate) AdminState() AdminApprovalsState {
 		PolicyDiff:   g.policyDiff,
 		Profile:      g.policy.Profile,
 		Locked:       g.locked,
+		PanicLocked:  g.locked,
 		PausedUntil:  paused,
 	}
 	g.mu.Unlock()

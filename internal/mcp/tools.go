@@ -545,11 +545,6 @@ func startExecJobFromArgs(root string, args map[string]any, approvalID, opHash s
 }
 
 func startResolvedClosedJob(pol ApprovalPolicy, policyHash, root string, resolved ResolvedClosedJob, args map[string]any, approvalID, opHash string, denyOnPolicy bool) (JobSnapshot, error) {
-	if pol.ClosedJobs != nil && pol.ClosedJobs.MaxConcurrentJobs > 0 {
-		if rc := DefaultJobManager.RunningCount(); rc >= pol.ClosedJobs.MaxConcurrentJobs {
-			return JobSnapshot{}, fmt.Errorf("max_concurrent_jobs reached (%d/%d); wait for a running job to finish or kill one", rc, pol.ClosedJobs.MaxConcurrentJobs)
-		}
-	}
 	if denyOnPolicy {
 		if resolved.Approval == ModeDeny {
 			return JobSnapshot{}, fmt.Errorf("closed job %q is now denied by policy", resolved.Name)
@@ -562,7 +557,12 @@ func startResolvedClosedJob(pol ApprovalPolicy, policyHash, root string, resolve
 	if label == "" {
 		label = resolved.Name
 	}
-	return DefaultJobManager.Start(JobSpec{
+	maxConc := 0
+	if pol.ClosedJobs != nil {
+		maxConc = pol.ClosedJobs.MaxConcurrentJobs
+	}
+	_, _, sealedSHA := DefaultApprovalGate.ActiveClosedJobsPolicyWithSeal()
+	return DefaultJobManager.StartOrEnqueue(JobSpec{
 		Exec: ExecSpec{
 			Argv:       resolved.Argv,
 			Dir:        resolved.Cwd,
@@ -576,13 +576,15 @@ func startResolvedClosedJob(pol ApprovalPolicy, policyHash, root string, resolve
 		Params:        resolved.Params,
 		Cwd:           resolved.Cwd,
 		PolicyHash:    policyHash,
+		SealedSHA256:  sealedSHA,
 		ApprovalID:    strings.TrimSpace(approvalID),
 		OpHash:        strings.TrimSpace(opHash),
+		TriggerSource: "mcp",
 		Timeout:       resolved.Timeout,
 		IdleTimeout:   resolved.IdleTimeout,
 		Notify:        boolArg(args, "notify", true),
 		NotifySession: strArg(args, "notify_session"),
-	})
+	}, maxConc)
 }
 
 func startClosedJobFromArgs(pol ApprovalPolicy, policyHash, root string, args map[string]any, approvalID, opHash string, denyOnPolicy bool) (JobSnapshot, error) {

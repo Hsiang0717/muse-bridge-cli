@@ -34,8 +34,10 @@ type PersistedJob struct {
 	Params           map[string]string `json:"params,omitempty"`
 	Cwd              string            `json:"cwd,omitempty"`
 	PolicyHash       string            `json:"policy_hash,omitempty"`
+	SealedSHA256     string            `json:"sealed_sha256,omitempty"`
 	ApprovalID       string            `json:"approval_id,omitempty"`
 	OpHash           string            `json:"op_hash,omitempty"`
+	TriggerSource    string            `json:"trigger_source,omitempty"`
 	Project          string            `json:"project"`
 	Status           string `json:"status"`
 	PID              int    `json:"pid"`
@@ -215,8 +217,10 @@ func (m *JobManager) loadFromDisk(dir string) {
 			params:           copyStringMap(pj.Params),
 			cwd:              pj.Cwd,
 			policyHash:       pj.PolicyHash,
+			sealedSHA256:     pj.SealedSHA256,
 			approvalID:       pj.ApprovalID,
 			opHash:           pj.OpHash,
+			triggerSource:    pj.TriggerSource,
 			projectRoot:      pj.Project,
 			status:           status,
 			pid:              pj.PID,
@@ -238,6 +242,8 @@ func (m *JobManager) loadFromDisk(dir string) {
 	}
 
 	m.loadedDir = dir
+	m.outbox = NewOutboxStore(dir)
+	m.loadQueueLocked(dir)
 	pruned := m.pruneLocked(now)
 
 	// Clean up orphaned job-*.log files not tracked in m.jobs.
@@ -285,8 +291,10 @@ func snapshotPersistedJob(j *managedJob) PersistedJob {
 		Params:           copyStringMap(j.params),
 		Cwd:              j.cwd,
 		PolicyHash:       j.policyHash,
+		SealedSHA256:     j.sealedSHA256,
 		ApprovalID:       j.approvalID,
 		OpHash:           j.opHash,
+		TriggerSource:    j.triggerSource,
 		Project:          j.projectRoot,
 		Status:           j.status,
 		PID:              j.pid,
@@ -394,7 +402,9 @@ func (m *JobManager) ResumeNotifications() {
 		m.save()
 	}
 	for _, j := range toNotify {
+		evt := m.enqueueOutboxForJob(j)
 		m.wg.Add(1)
-		go m.deliverNotification(j, false)
+		go m.deliverOutboxEvent(j, evt)
 	}
+	m.ResumeOutboxAndQueue()
 }

@@ -51,8 +51,11 @@ type JobSpec struct {
 	Params        map[string]string
 	Cwd           string
 	PolicyHash    string
+	SealedSHA256  string
 	ApprovalID    string
 	OpHash        string
+	TriggerSource string
+	FixedJobID    string
 	Timeout       time.Duration
 	IdleTimeout   time.Duration
 	Notify        bool
@@ -66,10 +69,12 @@ type JobSnapshot struct {
 	Params        map[string]string `json:"params,omitempty"`
 	Cwd           string            `json:"cwd,omitempty"`
 	PolicyHash    string            `json:"policy_hash,omitempty"`
+	SealedSHA256  string            `json:"sealed_sha256,omitempty"`
 	ApprovalID    string            `json:"approval_id,omitempty"`
 	OpHash        string            `json:"op_hash,omitempty"`
+	TriggerSource string            `json:"trigger_source,omitempty"`
 	Project       string            `json:"project"`
-	Status        string `json:"status"` // running, done, failed, timeout, killed
+	Status        string            `json:"status"` // queued, running, done, failed, timeout, killed, interrupted
 	PID           int    `json:"pid"`
 	ExitCode      *int   `json:"exit_code,omitempty"`
 	StartedAt     string `json:"started_at"`
@@ -158,8 +163,10 @@ type managedJob struct {
 	params           map[string]string
 	cwd              string
 	policyHash       string
+	sealedSHA256     string
 	approvalID       string
 	opHash           string
+	triggerSource    string
 	projectRoot      string
 	status           string
 	pid              int
@@ -201,8 +208,10 @@ func (j *managedJob) snapshot() JobSnapshot {
 		Params:        copyStringMap(j.params),
 		Cwd:           j.cwd,
 		PolicyHash:    j.policyHash,
+		SealedSHA256:  j.sealedSHA256,
 		ApprovalID:    j.approvalID,
 		OpHash:        j.opHash,
+		TriggerSource: j.triggerSource,
 		Project:       j.projectRoot,
 		Status:        j.status,
 		PID:           j.pid,
@@ -241,6 +250,9 @@ type JobManager struct {
 	retryDelays    []time.Duration
 	retainDuration time.Duration
 	maxRetained    int
+	maxConcurrent  int
+	queue          []QueuedJobEntry
+	outbox         *OutboxStore
 	senderMu       sync.Mutex
 	sender      *sess.GatewaySender
 	stopCh      chan struct{}
@@ -290,7 +302,10 @@ func (m *JobManager) Start(spec JobSpec) (JobSnapshot, error) {
 		return JobSnapshot{}, err
 	}
 
-	id := generateJobID()
+	id := strings.TrimSpace(spec.FixedJobID)
+	if id == "" || !isValidJobID(id) {
+		id = generateJobID()
+	}
 	logPath := filepath.Join(dir, id+".log")
 	lw, err := newCappedLogWriter(logPath, maxJobLogBytes)
 	if err != nil {
@@ -319,8 +334,10 @@ func (m *JobManager) Start(spec JobSpec) (JobSnapshot, error) {
 		params:        copyStringMap(spec.Params),
 		cwd:           strings.TrimSpace(spec.Cwd),
 		policyHash:    strings.TrimSpace(spec.PolicyHash),
+		sealedSHA256:  strings.TrimSpace(spec.SealedSHA256),
 		approvalID:    strings.TrimSpace(spec.ApprovalID),
 		opHash:        strings.TrimSpace(spec.OpHash),
+		triggerSource: strings.TrimSpace(spec.TriggerSource),
 		projectRoot:   spec.ProjectRoot,
 		status:        "running",
 		pid:           cmd.Process.Pid,
@@ -551,9 +568,11 @@ func (m *JobManager) watchJob(job *managedJob, waitCh <-chan error, cleanup func
 			m.save()
 
 			if shouldNotify {
+				evt := m.enqueueOutboxForJob(job)
 				m.wg.Add(1)
-				go m.deliverNotification(job, false)
+				go m.deliverOutboxEvent(job, evt)
 			}
+			m.drainQueue()
 			return
 
 		case <-timeoutTimer.C:
@@ -591,9 +610,11 @@ func (m *JobManager) watchJob(job *managedJob, waitCh <-chan error, cleanup func
 			m.save()
 
 			if shouldNotify {
+				evt := m.enqueueOutboxForJob(job)
 				m.wg.Add(1)
-				go m.deliverNotification(job, false)
+				go m.deliverOutboxEvent(job, evt)
 			}
+			m.drainQueue()
 			return
 
 		case <-idleCh:
@@ -681,6 +702,9 @@ func (m *JobManager) KillWithOutcome(id string) (JobSnapshot, string, error) {
 	job, ok := m.jobs[id]
 	m.mu.Unlock()
 	if !ok {
+		if snap, cancelled := m.CancelQueued(id); cancelled {
+			return snap, "cancelled_queued", nil
+		}
 		return JobSnapshot{}, "", fmt.Errorf("job not found: %s", id)
 	}
 	job.mu.Lock()
@@ -877,6 +901,10 @@ func (m *JobManager) pruneLocked(now time.Time) bool {
 		logPath := j.logPath
 		j.mu.Unlock()
 		if !done {
+			continue
+		}
+		// Never prune finished jobs or delete logs while an outbox event is unacked.
+		if m.outbox != nil && m.outbox.HasUnackedForJob(id) {
 			continue
 		}
 		if now.Sub(finAt) > retainDur {

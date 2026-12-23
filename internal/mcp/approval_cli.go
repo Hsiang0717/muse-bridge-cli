@@ -221,6 +221,11 @@ func cmdApprovalsDiff(args []string) int {
 
 func cmdApprovalsUnlock(args []string) int {
 	yes := hasFlag(args, "--yes")
+	emergency := hasFlag(args, "--emergency-unlock")
+	if yes && !emergency {
+		fmt.Fprintln(os.Stderr, i18n.T("為避免與 Closed Jobs 的 unseal 混淆，更新政策基準 hash 的非互動模式須加上 --emergency-unlock"))
+		return 1
+	}
 	dir := cfg.EnsureMuseHomeDir()
 	pPath := PolicyFilePath(dir)
 	raw, err := os.ReadFile(pPath)

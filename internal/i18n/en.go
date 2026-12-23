@@ -594,6 +594,7 @@ var EnBySource = map[string]string{
 	"closed job 禁止透過直譯器內聯執行旗標 %q":                                              "Closed job cannot use interpreter inline eval flag %q",
 	"直譯器型 closed job 建議設定 verify_script_sha256 以防止腳本被竄改":                       "Interpreter-based closed jobs should set verify_script_sha256 to prevent script tampering",
 	"verify_bin_sha256 必須是 64 字元 SHA-256 hex":                                     "verify_bin_sha256 must be a 64-character SHA-256 hex digest",
+	"為避免與 Closed Jobs 的 unseal 混淆，更新政策基準 hash 的非互動模式須加上 --emergency-unlock": "To avoid confusion with Closed Jobs unseal, non-interactive policy baseline updates require --emergency-unlock",
 	"verify_script_sha256 必須是 64 字元 SHA-256 hex":                                  "verify_script_sha256 must be a 64-character SHA-256 hex digest",
 	"停止任務失敗 %s: %s":                                                               "Failed to stop job %s: %s",
 	"已停止任務 %s（%s）":                                                              "Stopped job %s (%s)",
