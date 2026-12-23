@@ -246,8 +246,6 @@ func (m *tuiModel) editorRowCount() int {
 		return len(m.editor.draftPolicy.Directories)
 	case editorTabTools:
 		return len(mcp.AllMCPTools)
-	case editorTabClosedJobs:
-		return 7
 	default:
 		return 0
 	}
@@ -420,9 +418,6 @@ func (m *tuiModel) handleApprovalEditorKey(msg tea.KeyPressMsg) (bool, tea.Cmd) 
 		m.editor.rowIdx, m.editor.colIdx, m.editor.offset = 0, 0, 0
 	case "3":
 		m.editor.tab = editorTabTools
-		m.editor.rowIdx, m.editor.colIdx, m.editor.offset = 0, 0, 0
-	case "4":
-		m.editor.tab = editorTabClosedJobs
 		m.editor.rowIdx, m.editor.colIdx, m.editor.offset = 0, 0, 0
 	case "up", "k":
 		if m.editor.rowIdx > 0 {
@@ -623,7 +618,6 @@ func (m tuiModel) approvalEditorView() string {
 		i18n.T("1: 分類與風險"),
 		i18n.T("2: 目錄白名單"),
 		fmt.Sprintf(i18n.T("3: 工具 (%d)"), len(mcp.AllMCPTools)),
-		"4: Closed Jobs",
 	}
 	var tabParts []string
 	for i, t := range tabs {

@@ -60,6 +60,8 @@ var AllMCPTools = []string{
 	"muse.job_kill",
 	"muse.job_list",
 	"muse.job_templates",
+	"muse.job_draft_get",
+	"muse.job_draft_set",
 	"muse.job_run",
 	"muse.batch",
 	"herdr.hc",

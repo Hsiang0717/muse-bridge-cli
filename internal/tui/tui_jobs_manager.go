@@ -812,19 +812,15 @@ func (m tuiModel) jobManagerView() string {
 		hint = accentStyle.Render(i18n.T("搜尋 log: ") + m.jobMgr.searchInput + "█")
 	case m.jobMgr.searchQuery != "":
 		hint = subtleStyle.Render(i18n.Tf("搜尋 %q (%d 筆) · n/N 跳轉 · Esc 清除", m.jobMgr.searchQuery, len(m.jobMgr.searchMatches)))
-	case m.jobMgr.statusMsg != "":
-		hint = noticeStyle.Render(m.jobMgr.statusMsg)
-	case m.jobMgr.focus == jobPaneList:
-		if w < 72 {
-			hint = subtleStyle.Render(i18n.T("↑↓/j/k 選 · Enter/→/Tab log · f 篩選 · x/K 停 · q/Esc 關"))
-		} else {
-			hint = subtleStyle.Render(i18n.T("↑↓/j/k/g/G 選 · Enter/→/Tab log · i 詳情 · f 篩選 · z 放大 · x/K 停止 · r 刷新 · q/F4/Esc 關閉"))
-		}
 	default:
-		if w < 72 {
-			hint = subtleStyle.Render(i18n.T("↑↓/Space 捲 · ←/Tab 清單 · i 詳情 · / 搜 · x/K 停 · q/Esc 關"))
+		if mh, ok := m.jobsControlModalHint(w); ok {
+			hint = mh
+		} else if m.jobMgr.statusMsg != "" {
+			hint = noticeStyle.Render(m.jobMgr.statusMsg)
+		} else if m.jobMgr.focus == jobPaneList {
+			hint = subtleStyle.Render(i18n.T("s 封存啟用 · u 解封停用 · t 手動觸發 · x/K 停/取消 · a 確認回條 · m 進階 · q/Esc 關"))
 		} else {
-			hint = subtleStyle.Render(i18n.T("↑↓/j/k/PgUp/PgDn/Space/g/G 捲 · ←/Tab 清單 · f 追尾 · i 詳情 · z 放大 · / 搜 · n/N 跳 · x/K 停 · q/F4/Esc 關閉"))
+			hint = subtleStyle.Render(i18n.T("↑↓/Space 捲 · ←/Tab 清單 · s 封存啟用 · t 觸發 · / 搜 · x/K 停 · m 進階 · q/Esc 關"))
 		}
 	}
 
@@ -845,7 +841,7 @@ func (m tuiModel) jobManagerView() string {
 
 	rows := []string{
 		padToWidth(title, w),
-		m.jobsTabBar(w),
+		m.jobsStatusBanner(w),
 		padToWidth("  "+hint, w),
 	}
 

@@ -111,6 +111,8 @@ func jobStatusIcon(status string) string {
 	switch status {
 	case "running":
 		return "▶"
+	case "queued":
+		return "⏳"
 	case "done":
 		return "✓"
 	case "failed", "interrupted", "killed", "timeout":

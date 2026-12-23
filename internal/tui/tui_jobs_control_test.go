@@ -63,6 +63,13 @@ func TestJobsControlCenterOfflineReadOnly(t *testing.T) {
 	m.view.SetHeight(24)
 	m.jobMgr.open = true
 	m.handleJobsControlDataMsg(msg)
+
+	m.jobMgr.ctrl.tab = jobsTabJobs
+	banner := m.jobsStatusBanner(100)
+	if !strings.Contains(banner, "已封存啟用") {
+		t.Errorf("expected Chinese sealed status banner, got: %s", banner)
+	}
+
 	for _, tc := range []struct {
 		tab  int
 		want string
@@ -77,5 +84,20 @@ func TestJobsControlCenterOfflineReadOnly(t *testing.T) {
 		if !strings.Contains(rendered, tc.want) {
 			t.Errorf("tab %d view missing %q:\n%s", tc.tab, tc.want, rendered)
 		}
+	}
+
+	// Adding a draft change must trigger proactive reminder banner.
+	_, _ = mcp.SaveClosedJobsDraft(home, mcp.ClosedJobsDraftDoc{
+		Jobs: map[string]mcp.ClosedJobTemplate{
+			"transcode": {Argv: []string{"echo", "ok"}, Effect: mcp.ClosedJobEffectReadOnly, Approval: mcp.ModeAllow},
+			"extra":     {Argv: []string{"echo", "2"}, Effect: mcp.ClosedJobEffectReadOnly, Approval: mcp.ModeAllow},
+		},
+	}, "agent")
+	m.refreshJobsControlFromDisk()
+	m.jobMgr.ctrl.tab = jobsTabJobs
+	m.jobMgr.ctrl.advanced = false
+	banner2 := m.jobsStatusBanner(100)
+	if !strings.Contains(banner2, "草稿有變更") {
+		t.Errorf("expected proactive draft change banner, got: %s", banner2)
 	}
 }

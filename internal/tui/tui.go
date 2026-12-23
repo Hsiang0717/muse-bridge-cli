@@ -845,6 +845,7 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.handleTickMsg()
 	case jobsMsg:
 		m.applyJobsMsg(msg)
+		m.refreshJobsControlFromDisk()
 		return m, nil
 	case jobKilledMsg:
 		return m, m.handleJobKilledMsg(msg)

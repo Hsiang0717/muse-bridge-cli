@@ -73,6 +73,19 @@ func ToolDefs() []any {
 			"inputSchema": obj(map[string]any{"status": str, "project": proj, "approval_id": approvalID, "notify_session": notifySess})},
 		map[string]any{"name": "muse.job_templates", "description": "List available user-defined closed job templates and their parameter schemas (read-only).",
 			"inputSchema": obj(map[string]any{"project": proj, "approval_id": approvalID, "notify_session": notifySess})},
+		map[string]any{"name": "muse.job_draft_get", "description": "Read the co-editable closed-jobs draft, sealed status, and pending diff (cannot read locked snapshot or secrets).",
+			"inputSchema": obj(map[string]any{"project": proj})},
+		map[string]any{"name": "muse.job_draft_set", "description": "Write and validate closed-jobs.draft.json (human must seal in /jobs before templates can execute). Pass jobs map (and optional limits/timeouts) or doc object.",
+			"inputSchema": obj(map[string]any{
+				"doc":                 map[string]any{"type": "object"},
+				"jobs":                map[string]any{"type": "object"},
+				"max_concurrent_jobs": num,
+				"default_timeout":     str,
+				"max_timeout":         str,
+				"retain_duration":     str,
+				"max_retained":        num,
+				"project":             proj,
+			})},
 		map[string]any{"name": "muse.job_run", "description": "Run a user-defined closed job template by name with validated parameters (argv-only, no shell). Mutating jobs require single-use local approval.",
 			"inputSchema": obj(map[string]any{
 				"name": str, "params": map[string]any{"type": "object"},
@@ -201,6 +214,10 @@ func callToolDirect(name, root string, args map[string]any) (string, error) {
 		return toolJobList(root, args)
 	case "muse.job_templates":
 		return toolJobTemplates(root, args)
+	case "muse.job_draft_get":
+		return toolJobDraftGet(root, args)
+	case "muse.job_draft_set":
+		return toolJobDraftSet(root, args)
 	case "muse.job_run":
 		return toolJobRun(root, args)
 	case "herdr.hc":
@@ -696,6 +713,59 @@ func toolJobTemplates(root string, args map[string]any) (string, error) {
 	b, err := json.Marshal(map[string]any{
 		"closed_jobs_enabled": pol.ClosedJobs.IsEnabled(),
 		"templates":           list,
+	})
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+func toolJobDraftGet(root string, args map[string]any) (string, error) {
+	st := GetClosedJobsState(cfg.EnsureMuseHomeDir())
+	b, err := json.Marshal(map[string]any{
+		"status":               st.Status,
+		"sealed_sha256":        st.SealedSHA256,
+		"has_unsealed_changes": st.HasUnsealedChanges(),
+		"draft":                st.Draft,
+		"diff":                 st.Diff,
+		"issues":               st.Issues,
+		"next_step":            "Ask the user to open /jobs and press s (seal & enable) to activate changes.",
+	})
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+func toolJobDraftSet(root string, args map[string]any) (string, error) {
+	var doc ClosedJobsDraftDoc
+	var rawSrc []byte
+	var err error
+	if sub, ok := args["doc"].(map[string]any); ok {
+		rawSrc, err = json.Marshal(sub)
+	} else {
+		rawSrc, err = json.Marshal(args)
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := json.Unmarshal(rawSrc, &doc); err != nil {
+		return "", fmt.Errorf("invalid draft schema: %w", err)
+	}
+	dir := cfg.EnsureMuseHomeDir()
+	issues, err := SaveClosedJobsDraft(dir, doc, "agent")
+	if err != nil {
+		b, _ := json.Marshal(map[string]any{"ok": false, "error": err.Error(), "issues": issues})
+		return "", fmt.Errorf("%s", string(b))
+	}
+	st := GetClosedJobsState(dir)
+	b, err := json.Marshal(map[string]any{
+		"ok":                   true,
+		"status":               st.Status,
+		"has_unsealed_changes": st.HasUnsealedChanges(),
+		"diff_count":           len(st.Diff),
+		"issues":               issues,
+		"next_step":            "Draft saved. Ask the user to open /jobs and press s (seal & enable) to activate.",
 	})
 	if err != nil {
 		return "", err

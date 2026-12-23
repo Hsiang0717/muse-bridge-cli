@@ -428,6 +428,25 @@ func OverlaySealedClosedJobs(dir string, base ApprovalPolicy) (ApprovalPolicy, s
 	case ClosedJobsStatusTampered:
 		return base, ClosedJobsStatusTampered, sha
 	default:
+		// If the user is in the draft/seal workflow (closed-jobs.draft.json exists)
+		// and there is no sealed snapshot (unsealed), closed-jobs execution stays
+		// explicitly disabled (unseal = 解封停用) until re-sealed.
+		if _, derr := os.Stat(ClosedJobsDraftPath(dir)); derr == nil && base.ClosedJobs != nil {
+			cp := *base.ClosedJobs
+			cp.Enabled = false
+			base.ClosedJobs = &cp
+		}
 		return base, ClosedJobsStatusUnsealed, ""
 	}
+}
+
+// ClosedJobsBannerSummary computes compact status counts for proactive TUI hints.
+func (s ClosedJobsState) HasUnsealedChanges() bool {
+	if s.Status == ClosedJobsStatusTampered {
+		return true
+	}
+	if s.Status == ClosedJobsStatusUnsealed {
+		return len(s.Draft.Jobs) > 0
+	}
+	return len(s.Diff) > 0
 }

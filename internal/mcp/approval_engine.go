@@ -662,8 +662,10 @@ func toolCategory(tool string) string {
 	switch tool {
 	case "muse.read":
 		return "read"
-	case "muse.job_status", "muse.job_read", "muse.job_list", "muse.job_templates":
+	case "muse.job_status", "muse.job_read", "muse.job_list", "muse.job_templates", "muse.job_draft_get":
 		return "job_read"
+	case "muse.job_draft_set":
+		return "job"
 	case "muse.write", "muse.edit":
 		return "write"
 	case "muse.exec", "muse.job_start", "muse.job_run":
@@ -805,8 +807,11 @@ func canonicalOpPayload(tool, canonicalRoot string, args map[string]any) map[str
 			p["limit"] = args["limit"]
 			p["tail_lines"] = args["tail_lines"]
 		}
-	case "muse.job_list", "muse.job_templates":
+	case "muse.job_list", "muse.job_templates", "muse.job_draft_get":
 		p["status"] = strings.TrimSpace(strArg(args, "status"))
+	case "muse.job_draft_set":
+		p["jobs"] = args["jobs"]
+		p["doc"] = args["doc"]
 	case "muse.job_run":
 		p["name"] = strings.TrimSpace(strArg(args, "name"))
 		if rawParams, ok := args["params"].(map[string]any); ok {
@@ -1046,6 +1051,24 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 		out.Risk = RiskSafe
 		out.RuleID = "closed_jobs.templates"
 		out.Summary = "list closed job templates"
+		if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
+			out.Mode = stricterMode(out.Mode, ov.Mode)
+		}
+
+	case "muse.job_draft_get":
+		out.Mode = ModeAllow
+		out.Risk = RiskSafe
+		out.RuleID = "closed_jobs.draft_get"
+		out.Summary = "read closed jobs draft"
+		if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
+			out.Mode = stricterMode(out.Mode, ov.Mode)
+		}
+
+	case "muse.job_draft_set":
+		out.Mode = ModeAllow
+		out.Risk = RiskNormal
+		out.RuleID = "closed_jobs.draft_set"
+		out.Summary = "update closed jobs draft (requires human seal in /jobs to execute)"
 		if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
 			out.Mode = stricterMode(out.Mode, ov.Mode)
 		}

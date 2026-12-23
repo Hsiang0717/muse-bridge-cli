@@ -343,3 +343,49 @@ func TestAdminClosedJobsEndpointsAndLegacyImport(t *testing.T) {
 		t.Fatal("cmdApprovalsUnlock --yes must fail without --emergency-unlock")
 	}
 }
+
+func TestJobDraftMCPToolsAndUnsealDisables(t *testing.T) {
+	home := t.TempDir()
+	root := t.TempDir()
+	t.Setenv("MUSE_HOME", home)
+	SetServeRoot(root)
+	DefaultApprovalGate.SetPolicyForTest(DefaultApprovalPolicy(nil, root))
+
+	// Agent writes draft via muse.job_draft_set without touching ResolveInRoot.
+	setRaw, err := CallTool("muse.job_draft_set", map[string]any{
+		"jobs": map[string]any{
+			"hello": map[string]any{
+				"argv":   []string{"go", "version"},
+				"effect": "read_only",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("muse.job_draft_set failed: %v", err)
+	}
+	if !strings.Contains(setRaw, `"has_unsealed_changes":true`) {
+		t.Fatalf("expected has_unsealed_changes=true, got %s", setRaw)
+	}
+	getRaw, err := CallTool("muse.job_draft_get", map[string]any{})
+	if err != nil || !strings.Contains(getRaw, "hello") {
+		t.Fatalf("muse.job_draft_get failed: err=%v raw=%s", err, getRaw)
+	}
+
+	// Seal enables Closed Jobs; unseal explicitly disables execution (fail-closed).
+	if _, err := SealClosedJobs(home); err != nil {
+		t.Fatal(err)
+	}
+	DefaultApprovalGate.ReloadSealedClosedJobs()
+	pol := DefaultApprovalGate.ActiveClosedJobsPolicy()
+	if !pol.ClosedJobs.IsEnabled() {
+		t.Fatal("seal must auto-enable closed jobs")
+	}
+	if _, err := UnsealClosedJobs(home); err != nil {
+		t.Fatal(err)
+	}
+	DefaultApprovalGate.ReloadSealedClosedJobs()
+	polAfter := DefaultApprovalGate.ActiveClosedJobsPolicy()
+	if polAfter.ClosedJobs.IsEnabled() {
+		t.Fatal("unseal must disable closed jobs execution until re-sealed")
+	}
+}
