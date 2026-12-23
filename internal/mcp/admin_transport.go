@@ -214,7 +214,6 @@ func NewAdminMux() *http.ServeMux {
 	mux.HandleFunc("/admin/closed-jobs/seal", HandleAdminClosedJobsSeal)
 	mux.HandleFunc("/admin/closed-jobs/unseal", HandleAdminClosedJobsUnseal)
 	mux.HandleFunc("/admin/closed-jobs/run", HandleAdminClosedJobsRun)
-	mux.HandleFunc("/admin/closed-jobs/import-legacy", HandleAdminClosedJobsImportLegacy)
 	mux.HandleFunc("/admin/outbox", HandleAdminOutbox)
 	mux.HandleFunc("/admin/outbox/", HandleAdminOutboxAction)
 	mux.HandleFunc("/admin/shutdown", HandleAdminShutdown)

@@ -57,10 +57,12 @@ type BatchResponse struct {
 	Results   []BatchOpResult `json:"results"`
 }
 
-func isReadOnlyBatchTool(name string) bool {
+func isReadOnlyBatchOp(name string, args map[string]any) bool {
 	switch name {
-	case "muse.read", "muse.job_status", "muse.job_read", "muse.job_list":
+	case "muse.read":
 		return true
+	case "muse.job":
+		return isJobReadOnlyAction(jobAction(args))
 	default:
 		return false
 	}
@@ -80,14 +82,14 @@ func parseBatchOps(rawOps []any, defaultProject string, parallel bool) ([]batchO
 		if toolName == "muse.batch" {
 			return nil, fmt.Errorf("nested muse.batch is not allowed (ops[%d])", i)
 		}
-		if parallel && !isReadOnlyBatchTool(toolName) {
-			return nil, fmt.Errorf("parallel batch only allows read-only tools (muse.read, muse.job_status, muse.job_read, muse.job_list); got %s at ops[%d]", toolName, i)
-		}
 		opArgs := map[string]any{}
 		if rawArgs, ok := opMap["args"].(map[string]any); ok {
 			for k, v := range rawArgs {
 				opArgs[k] = v
 			}
+		}
+		if parallel && !isReadOnlyBatchOp(toolName, opArgs) {
+			return nil, fmt.Errorf("parallel batch only allows read-only tools (muse.read, muse.job action=list|status|read); got %s at ops[%d]", toolName, i)
 		}
 		if defaultProject != "" && strArg(opArgs, "project") == "" {
 			opArgs["project"] = defaultProject

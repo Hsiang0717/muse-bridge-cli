@@ -361,20 +361,38 @@ func usage() {
 
   muse [專案路徑]     登入檢查 + file MCP + 聊天介面（雙擊就是這個）
   muse terminal [--session <名稱|main>] [--project <路徑|名稱>]  Herdr hc 迴圈（預設與 TUI 共用專案 session；--project 隔離專案/worktree；--session 名稱 = sub-agent 實例）
+  muse terminal restart [--name muse]  重啟 Herdr hc terminal 並等 READY
   muse serve [路徑]   只跑 file MCP（無介面）
   muse login          開瀏覽器登入，自動存 cookies
   muse status         登入、連線、專案狀態
   muse send "訊息" [--session <名稱|main>] [--attach <檔案>]  送出並印出回覆（預設主對話）
   muse version        顯示建置版本（git hash）
   muse update <新exe> [--restart-terminal]  安全換版（驗證、備份、失敗回滾；不動 cookies/config/token）
-  muse restart-terminal [--name muse]  重啟 Herdr hc terminal 並等 READY
-  muse shutdown|stop [--name muse] [--timeout seconds] [--json]  優雅關閉 daemon、hc terminal 與背景任務（保留 autostart）
+  muse shutdown [--name muse] [--timeout seconds] [--json]  優雅關閉 daemon、hc terminal 與背景任務（保留 autostart）
   muse autostart [on|off|status]  開機自啟 file MCP daemon（登入後自動上線）
-  muse approvals <status|lint|diff|unlock|reset|allow-dir>  管理本機授權閘門政策
+  muse approvals <status|lint|diff|trust|reset|allow-dir>  管理本機授權閘門政策（trust 更新政策基準 hash，不同於 TUI /approvals unlock 解除執行期 panic_lock）
+  muse debug <subscribe|history> [flags]  診斷上游訂閱與歷史事件結構（唯讀）
   muse playbook [--agent] [--path]  顯示內建操作手冊（或 agent 精簡版 / 隨附路徑）
   muse skills [list]  列出 Agent Skills（專案 .muse/skills、~/.muse/skills，相容 .claude/.agents）
 
-聊天介面裡 /project 列出專案，/project <路徑|名稱> 切換專案；/playbook 檢視完整手冊。`))
+聊天介面裡 /project 列出專案，/project <路徑|名稱> 切換專案；/help playbook 檢視完整手冊。`))
+}
+
+func cmdDebug(args []string) int {
+	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+		fmt.Println("usage: muse debug <subscribe|history> [flags]")
+		return 0
+	}
+	switch args[0] {
+	case "subscribe":
+		return protocol.CmdProbeSubscribe(args[1:], resolveProbeSession)
+	case "history":
+		return protocol.CmdProbeHistory(args[1:], resolveProbeSession)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown debug subcommand: %s\n", args[0])
+		fmt.Fprintln(os.Stderr, "usage: muse debug <subscribe|history> [flags]")
+		return 2
+	}
 }
 
 func resolveProbeSession(sessionArg string) (*protocol.Gateway, string, string, error) {
@@ -417,6 +435,11 @@ func main() {
 	case "send":
 		os.Exit(cmdSend(args[1:]))
 	case "terminal":
+		// Route `muse terminal restart` here before terminal.CmdTerminal to respect DAG
+		// (internal/terminal does not depend on mcp update/restart helpers).
+		if len(args) > 1 && args[1] == "restart" {
+			os.Exit(mcp.CmdRestartTerminal(args[2:]))
+		}
 		os.Exit(terminal.CmdTerminal(args[1:], func() error {
 			if !ensureLogin() {
 				return errors.New("login failed")
@@ -429,24 +452,20 @@ func main() {
 		fmt.Println("muse", buildVersion)
 	case "update":
 		os.Exit(mcp.CmdUpdate(args[1:]))
-	case "restart-terminal":
-		os.Exit(mcp.CmdRestartTerminal(args[1:]))
-	case "shutdown", "stop":
+	case "shutdown":
 		os.Exit(mcp.CmdShutdown(args[1:]))
 	case "autostart":
 		os.Exit(mcp.CmdAutostart(args[1:]))
 	case "approvals":
 		os.Exit(mcp.CmdApprovals(args[1:]))
+	case "debug":
+		os.Exit(cmdDebug(args[1:]))
 	case "playbook":
 		os.Exit(cmdPlaybook(args[1:]))
 	case mcp.RestartHelperArg:
 		os.Exit(mcp.CmdRestartHelper(args[1:]))
 	case "skills":
 		os.Exit(tui.CmdSkills(args[1:]))
-	case "probe-subscribe":
-		os.Exit(protocol.CmdProbeSubscribe(args[1:], resolveProbeSession))
-	case "probe-history":
-		os.Exit(protocol.CmdProbeHistory(args[1:], resolveProbeSession))
 	case "help", "-h", "--help":
 		usage()
 	default:

@@ -37,7 +37,7 @@ func CmdProbeHistory(args []string, resolve ProbeSessionResolver) int {
 			limit = n
 			i++
 		default:
-			fmt.Fprintln(os.Stderr, "usage: muse probe-history [--session <id|main>] [--limit N] [--fetch-media]")
+			fmt.Fprintln(os.Stderr, "usage: muse debug history [--session <id|main>] [--limit N] [--fetch-media]")
 			return 2
 		}
 	}

@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -637,6 +638,12 @@ func (g *ApprovalGate) ReloadSealedClosedJobs() {
 	DefaultJobManager.SetMaxConcurrent(maxConc)
 }
 
+// lookPathHC checks whether the Herdr `hc` executable is on PATH.
+// Package-level var so tests can override it deterministically.
+var lookPathHC = func() (string, error) {
+	return exec.LookPath("hc")
+}
+
 // IsToolExposed reports whether tool is exposed in tools/list and callable.
 func (g *ApprovalGate) IsToolExposed(name string) bool {
 	g.mu.Lock()
@@ -645,10 +652,41 @@ func (g *ApprovalGate) IsToolExposed(name string) bool {
 	if g.policy.ClosedJobs.DenyRawExecEffective() && (name == "muse.exec" || name == "muse.job_start") {
 		return false
 	}
-	if ov, ok := g.policy.Tools[name]; ok && ov.Exposure == ExposureHidden {
+	ov, hasOv := g.policy.Tools[name]
+	if hasOv && ov.Exposure == ExposureHidden {
 		return false
 	}
+	switch name {
+	case "herdr.hc":
+		// Explicit exposure="exposed" overrides PATH gating; unset auto-gates on hc availability.
+		if !hasOv || ov.Exposure != ExposureExposed {
+			if _, err := lookPathHC(); err != nil {
+				return false
+			}
+		}
+	case "muse.job_templates", "muse.job_run":
+		if !g.policy.ClosedJobs.IsEnabled() && g.closedJobsStatus != ClosedJobsStatusSealed {
+			return false
+		}
+	}
 	return true
+}
+
+func jobAction(args map[string]any) string {
+	return strings.ToLower(strings.TrimSpace(strArg(args, "action")))
+}
+
+func isJobReadOnlyAction(action string) bool {
+	switch action {
+	case "list", "status", "read":
+		return true
+	default:
+		return false
+	}
+}
+
+func draftAction(args map[string]any) string {
+	return strings.ToLower(strings.TrimSpace(strArg(args, "action")))
 }
 
 func parseDurOr(raw string, fallback time.Duration) time.Duration {
@@ -662,16 +700,14 @@ func toolCategory(tool string) string {
 	switch tool {
 	case "muse.read":
 		return "read"
-	case "muse.job_status", "muse.job_read", "muse.job_list", "muse.job_templates", "muse.job_draft_get":
+	case "muse.job_templates":
 		return "job_read"
-	case "muse.job_draft_set":
+	case "muse.job", "muse.job_draft":
 		return "job"
 	case "muse.write", "muse.edit":
 		return "write"
 	case "muse.exec", "muse.job_start", "muse.job_run":
 		return "exec"
-	case "muse.job_kill":
-		return "job"
 	case "herdr.hc":
 		return "herdr"
 	case "muse.batch":
@@ -800,18 +836,38 @@ func canonicalOpPayload(tool, canonicalRoot string, args map[string]any) map[str
 		p["idle_timeout_seconds"] = args["idle_timeout_seconds"]
 		p["notify"] = boolArg(args, "notify", true)
 		p["notify_session"] = strings.TrimSpace(strArg(args, "notify_session"))
-	case "muse.job_kill", "muse.job_status", "muse.job_read":
-		p["job_id"] = strings.TrimSpace(strArg(args, "job_id"))
-		if tool == "muse.job_read" {
+	case "muse.job":
+		act := jobAction(args)
+		p["action"] = act
+		switch act {
+		case "read":
+			p["job_id"] = strings.TrimSpace(strArg(args, "job_id"))
 			p["offset"] = args["offset"]
 			p["limit"] = args["limit"]
 			p["tail_lines"] = args["tail_lines"]
+		case "list":
+			p["status"] = strings.TrimSpace(strArg(args, "status"))
+		case "status", "kill":
+			p["job_id"] = strings.TrimSpace(strArg(args, "job_id"))
+		default:
+			p["job_id"] = strings.TrimSpace(strArg(args, "job_id"))
+			p["status"] = strings.TrimSpace(strArg(args, "status"))
 		}
-	case "muse.job_list", "muse.job_templates", "muse.job_draft_get":
+	case "muse.job_templates":
 		p["status"] = strings.TrimSpace(strArg(args, "status"))
-	case "muse.job_draft_set":
-		p["jobs"] = args["jobs"]
-		p["doc"] = args["doc"]
+	case "muse.job_draft":
+		act := draftAction(args)
+		p["action"] = act
+		if act == "set" {
+			p["version"] = args["version"]
+			p["jobs"] = args["jobs"]
+			p["doc"] = args["doc"]
+			p["max_concurrent_jobs"] = args["max_concurrent_jobs"]
+			p["default_timeout"] = args["default_timeout"]
+			p["max_timeout"] = args["max_timeout"]
+			p["retain_duration"] = args["retain_duration"]
+			p["max_retained"] = args["max_retained"]
+		}
 	case "muse.job_run":
 		p["name"] = strings.TrimSpace(strArg(args, "name"))
 		if rawParams, ok := args["params"].(map[string]any); ok {
@@ -916,7 +972,7 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 		GrantKey:        tool,
 	}
 
-	// Policy corrupt -> hard fail-closed (allow only safe read-only job_list/status).
+	// Policy corrupt -> hard fail-closed (allow only safe read-only job list/status/read).
 	corruptLocked := g.policyStatus == "corrupt" || g.policyStatus == "hash_mismatch" || g.locked
 
 	switch tool {
@@ -1033,13 +1089,42 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 			out.AllowPersistent = false
 		}
 
-	case "muse.job_status", "muse.job_read", "muse.job_list":
-		out.Mode = p.Categories.JobRead
-		out.Risk = RiskSafe
-		out.RuleID = "category.job_read"
-		out.Summary = tool
-		if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
-			out.Mode = ov.Mode
+	case "muse.job":
+		act := jobAction(args)
+		switch act {
+		case "list", "status", "read":
+			out.Category = "job_read"
+			out.Mode = p.Categories.JobRead
+			out.Risk = RiskSafe
+			out.RuleID = "category.job_read"
+			out.Summary = "muse.job " + act
+			if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
+				out.Mode = stricterMode(out.Mode, ov.Mode)
+			}
+		case "kill":
+			out.Category = "job"
+			out.Mode = p.Categories.Job
+			out.Risk = RiskHighRisk
+			out.RuleID = "category.job_kill"
+			out.AllowGrant = false
+			out.AllowPersistent = false
+			out.Questions.Reversibility = "irreversible"
+			out.CommandOrPath = strArg(args, "job_id")
+			out.Summary = "kill background job " + out.CommandOrPath
+			if p.ClosedJobs.RequireApprovalForWritesEffective() && out.Mode == ModeAllow {
+				out.Mode = ModeAsk
+			}
+			if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
+				out.Mode = stricterMode(out.Mode, ov.Mode)
+			}
+		default:
+			out.Category = "unknown"
+			out.Mode = ModeDeny
+			out.Risk = RiskHighRisk
+			out.RuleID = "job.invalid_action"
+			out.AllowGrant = false
+			out.AllowPersistent = false
+			out.Summary = fmt.Sprintf("invalid muse.job action %q (expected list|status|read|kill)", act)
 		}
 
 	case "muse.job_templates":
@@ -1055,22 +1140,35 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 			out.Mode = stricterMode(out.Mode, ov.Mode)
 		}
 
-	case "muse.job_draft_get":
-		out.Mode = ModeAllow
-		out.Risk = RiskSafe
-		out.RuleID = "closed_jobs.draft_get"
-		out.Summary = "read closed jobs draft"
-		if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
-			out.Mode = stricterMode(out.Mode, ov.Mode)
-		}
-
-	case "muse.job_draft_set":
-		out.Mode = ModeAllow
-		out.Risk = RiskNormal
-		out.RuleID = "closed_jobs.draft_set"
-		out.Summary = "update closed jobs draft (requires human seal in /jobs to execute)"
-		if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
-			out.Mode = stricterMode(out.Mode, ov.Mode)
+	case "muse.job_draft":
+		act := draftAction(args)
+		switch act {
+		case "get":
+			out.Category = "job_read"
+			out.Mode = ModeAllow
+			out.Risk = RiskSafe
+			out.RuleID = "closed_jobs.draft_get"
+			out.Summary = "read closed jobs draft"
+			if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
+				out.Mode = stricterMode(out.Mode, ov.Mode)
+			}
+		case "set":
+			out.Category = "job"
+			out.Mode = ModeAllow
+			out.Risk = RiskNormal
+			out.RuleID = "closed_jobs.draft_set"
+			out.Summary = "update closed jobs draft (requires human seal in /jobs to execute)"
+			if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
+				out.Mode = stricterMode(out.Mode, ov.Mode)
+			}
+		default:
+			out.Category = "unknown"
+			out.Mode = ModeDeny
+			out.Risk = RiskHighRisk
+			out.RuleID = "job_draft.invalid_action"
+			out.AllowGrant = false
+			out.AllowPersistent = false
+			out.Summary = fmt.Sprintf("invalid muse.job_draft action %q (expected get|set)", act)
 		}
 
 	case "muse.job_run":
@@ -1119,19 +1217,6 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 		}
 		if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
 			out.Mode = stricterMode(out.Mode, ov.Mode)
-		}
-
-	case "muse.job_kill":
-		out.Mode = p.Categories.Job
-		out.Risk = RiskHighRisk
-		out.RuleID = "category.job_kill"
-		out.AllowGrant = false
-		out.AllowPersistent = false
-		out.Questions.Reversibility = "irreversible"
-		out.CommandOrPath = strArg(args, "job_id")
-		out.Summary = "kill background job " + out.CommandOrPath
-		if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
-			out.Mode = ov.Mode
 		}
 
 	case "herdr.hc":

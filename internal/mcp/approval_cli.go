@@ -5,7 +5,7 @@ package mcp
 //   muse approvals status [--json]
 //   muse approvals lint [path] [--json]
 //   muse approvals diff [path] [--json]
-//   muse approvals unlock [--yes]
+//   muse approvals trust [--yes]  (updates policy baseline hash; distinct from TUI /approvals unlock for runtime panic_lock)
 //   muse approvals reset [--yes]
 //   muse approvals allow-dir <path>
 
@@ -34,8 +34,8 @@ func CmdApprovals(args []string) int {
 		return cmdApprovalsLint(rest)
 	case "diff":
 		return cmdApprovalsDiff(rest)
-	case "unlock":
-		return cmdApprovalsUnlock(rest)
+	case "trust":
+		return cmdApprovalsTrust(rest)
 	case "reset":
 		return cmdApprovalsReset(rest)
 	case "allow-dir":
@@ -48,12 +48,12 @@ func CmdApprovals(args []string) int {
 }
 
 func printApprovalsUsage() {
-	fmt.Println(i18n.T(`用法: muse approvals <status|lint|diff|unlock|reset|allow-dir>
+	fmt.Println(i18n.T(`用法: muse approvals <status|lint|diff|trust|reset|allow-dir>
 
   status [--json]       顯示政策狀態、完整性與允許目錄
   lint [path] [--json]  檢查政策檔語法與風險（0=通過, 1=錯誤, 2=警告）
   diff [path] [--json]  比較目前生效設定與目標政策檔差異
-  unlock [--yes]        人工確認後套用編輯後的政策並更新基準 hash
+  trust [--yes]         人工確認後套用編輯後的政策並更新基準 hash（不同於 TUI /approvals unlock 解除執行期 panic_lock）
   reset [--yes]         重設為預設政策（保留已註冊專案）
   allow-dir <path>      將目錄加入允許清單並更新基準 hash`))
 }
@@ -219,7 +219,7 @@ func cmdApprovalsDiff(args []string) int {
 	return 0
 }
 
-func cmdApprovalsUnlock(args []string) int {
+func cmdApprovalsTrust(args []string) int {
 	yes := hasFlag(args, "--yes")
 	emergency := hasFlag(args, "--emergency-unlock")
 	if yes && !emergency {

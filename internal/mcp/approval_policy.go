@@ -1,7 +1,7 @@
 package mcp
 
 // Approval Gate policy schema, single-source ValidatePolicy core (shared by
-// daemon load, TUI /approvals save, and `muse approvals lint|diff|unlock`),
+// daemon load, TUI /approvals save, and `muse approvals lint|diff|trust`),
 // BOM/CRLF-normalized baseline SHA-256 integrity checking, and policy diffing.
 
 import (
@@ -55,13 +55,9 @@ var AllMCPTools = []string{
 	"muse.write",
 	"muse.exec",
 	"muse.job_start",
-	"muse.job_status",
-	"muse.job_read",
-	"muse.job_kill",
-	"muse.job_list",
+	"muse.job",
 	"muse.job_templates",
-	"muse.job_draft_get",
-	"muse.job_draft_set",
+	"muse.job_draft",
 	"muse.job_run",
 	"muse.batch",
 	"herdr.hc",
@@ -233,14 +229,13 @@ func DefaultApprovalPolicy(projects []cfg.Project, current string) ApprovalPolic
 				AllowGrant:      boolPtr(false),
 				AllowPersistent: boolPtr(false),
 			},
-			"muse.job_kill": {
+			"muse.job": {
 				PendingTTL:      "2m",
 				ExecTTL:         "1m",
 				AllowGrant:      boolPtr(false),
 				AllowPersistent: boolPtr(false),
 			},
 			"herdr.hc": {
-				Exposure:        ExposureExposed,
 				PendingTTL:      "2m",
 				ExecTTL:         "1m",
 				AllowGrant:      boolPtr(false),
@@ -332,7 +327,7 @@ func hasWindows83Segment(p string) bool {
 }
 
 // ValidatePolicy is the single validation core shared by daemon load, TUI save,
-// and `muse approvals lint|diff|unlock`. It enforces DisallowUnknownFields,
+// and `muse approvals lint|diff|trust`. It enforces DisallowUnknownFields,
 // schema/TTL bounds, hard-blacklist protection, and emits non-fatal warnings.
 func ValidatePolicy(raw []byte, opts ValidatePolicyOpts) PolicyValidationResult {
 	var res PolicyValidationResult

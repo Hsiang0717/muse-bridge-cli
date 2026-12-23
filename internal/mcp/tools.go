@@ -63,20 +63,23 @@ func ToolDefs() []any {
 				"reason": reasonDesc, "scope": scopeDesc, "risk": riskDesc, "expected": expectedDesc,
 				"label": str, "timeout_seconds": num, "idle_timeout_seconds": num,
 				"notify": boolean, "notify_session": str, "project": proj, "approval_id": approvalID}, "reason", "scope", "risk", "expected")},
-		map[string]any{"name": "muse.job_status", "description": "Inspect status and metadata of a background job (scoped to project).",
-			"inputSchema": obj(map[string]any{"job_id": str, "project": proj, "approval_id": approvalID, "notify_session": notifySess}, "job_id")},
-		map[string]any{"name": "muse.job_read", "description": "Read a background job's log by byte offset/limit or tail_lines (scoped to project).",
-			"inputSchema": obj(map[string]any{"job_id": str, "offset": num, "limit": num, "tail_lines": num, "project": proj, "approval_id": approvalID, "notify_session": notifySess}, "job_id")},
-		map[string]any{"name": "muse.job_kill", "description": "Terminate a background job and its entire process tree (scoped to project).",
-			"inputSchema": obj(map[string]any{"job_id": str, "project": proj, "approval_id": approvalID, "notify_session": notifySess}, "job_id")},
-		map[string]any{"name": "muse.job_list", "description": "List running and recent background jobs (scoped to project).",
-			"inputSchema": obj(map[string]any{"status": str, "project": proj, "approval_id": approvalID, "notify_session": notifySess})},
+		map[string]any{"name": "muse.job", "description": "Manage background jobs (scoped to project). action: \"list\" | \"status\" | \"read\" | \"kill\". list/status/read are read-only; kill terminates a job and its process tree.",
+			"inputSchema": obj(map[string]any{
+				"action":         map[string]any{"type": "string", "enum": []string{"list", "status", "read", "kill"}, "description": "REQUIRED: list | status | read | kill."},
+				"job_id":         str,
+				"status":         str,
+				"offset":         num,
+				"limit":          num,
+				"tail_lines":     num,
+				"project":        proj,
+				"approval_id":    approvalID,
+				"notify_session": notifySess,
+			}, "action")},
 		map[string]any{"name": "muse.job_templates", "description": "List available user-defined closed job templates and their parameter schemas (read-only).",
 			"inputSchema": obj(map[string]any{"project": proj, "approval_id": approvalID, "notify_session": notifySess})},
-		map[string]any{"name": "muse.job_draft_get", "description": "Read the co-editable closed-jobs draft, sealed status, and pending diff (cannot read locked snapshot or secrets).",
-			"inputSchema": obj(map[string]any{"project": proj})},
-		map[string]any{"name": "muse.job_draft_set", "description": "Write and validate closed-jobs.draft.json (human must seal in /jobs before templates can execute). Pass jobs map (and optional limits/timeouts) or doc object.",
+		map[string]any{"name": "muse.job_draft", "description": "Read or update the co-editable closed-jobs draft (human must seal in /jobs before templates can execute). action: \"get\" | \"set\".",
 			"inputSchema": obj(map[string]any{
+				"action":              map[string]any{"type": "string", "enum": []string{"get", "set"}, "description": "REQUIRED: get | set."},
 				"doc":                 map[string]any{"type": "object"},
 				"jobs":                map[string]any{"type": "object"},
 				"max_concurrent_jobs": num,
@@ -85,14 +88,14 @@ func ToolDefs() []any {
 				"retain_duration":     str,
 				"max_retained":        num,
 				"project":             proj,
-			})},
+			}, "action")},
 		map[string]any{"name": "muse.job_run", "description": "Run a user-defined closed job template by name with validated parameters (argv-only, no shell). Mutating jobs require single-use local approval.",
 			"inputSchema": obj(map[string]any{
 				"name": str, "params": map[string]any{"type": "object"},
 				"reason": str, "scope": str, "risk": str, "expected": str,
 				"label": str, "notify": boolean, "notify_session": str,
 				"project": proj, "approval_id": approvalID}, "name")},
-		map[string]any{"name": "muse.batch", "description": "Run multiple MCP tool calls in a single round trip with atomic pre-flight approval check (sequential by default; set parallel=true for pure read-only ops: muse.read, muse.job_status, muse.job_read, muse.job_list).",
+		map[string]any{"name": "muse.batch", "description": "Run multiple MCP tool calls in a single round trip with atomic pre-flight approval check (sequential by default; set parallel=true for pure read-only ops: muse.read, muse.job with action=list|status|read).",
 			"inputSchema": obj(map[string]any{
 				"ops":             map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
 				"parallel":        boolean,
@@ -204,20 +207,12 @@ func callToolDirect(name, root string, args map[string]any) (string, error) {
 		return toolExec(root, args)
 	case "muse.job_start":
 		return toolJobStart(root, args)
-	case "muse.job_status":
-		return toolJobStatus(root, args)
-	case "muse.job_read":
-		return toolJobRead(root, args)
-	case "muse.job_kill":
-		return toolJobKill(root, args)
-	case "muse.job_list":
-		return toolJobList(root, args)
+	case "muse.job":
+		return toolJob(root, args)
 	case "muse.job_templates":
 		return toolJobTemplates(root, args)
-	case "muse.job_draft_get":
-		return toolJobDraftGet(root, args)
-	case "muse.job_draft_set":
-		return toolJobDraftSet(root, args)
+	case "muse.job_draft":
+		return toolJobDraft(root, args)
 	case "muse.job_run":
 		return toolJobRun(root, args)
 	case "herdr.hc":
@@ -265,7 +260,7 @@ func toolRead(root string, args map[string]any) (string, error) {
 		return strings.Join(lines, "\n"), nil
 	}
 	if info.Size() > MaxReadFileBytes {
-		return "", fmt.Errorf("file too large for muse.read (%d bytes > %d limit); use muse.exec or muse.job_read instead", info.Size(), MaxReadFileBytes)
+		return "", fmt.Errorf("file too large for muse.read (%d bytes > %d limit); use muse.exec or muse.job (action=read) instead", info.Size(), MaxReadFileBytes)
 	}
 	b, err := os.ReadFile(full)
 	if err != nil {
@@ -481,7 +476,7 @@ func toolExec(root string, args map[string]any) (string, error) {
 		if notifyTarget == "" {
 			notifyTarget = "(unset: project default session)"
 		}
-		return fmt.Sprintf("[AUTO-DETACHED] job_id=%s notify=%v notify_session=%s log=%s\n%s\nUse muse.job_status / muse.job_read / muse.job_kill if needed.",
+		return fmt.Sprintf("[AUTO-DETACHED] job_id=%s notify=%v notify_session=%s log=%s\n%s\nUse muse.job (action: status|read|kill) if needed.",
 			res.JobID, res.Notify, notifyTarget, res.LogPath, res.Message), nil
 	}
 	// Legacy plain-text mode: combine stdout + stderr and surface errors.
@@ -624,6 +619,38 @@ func toolJobStart(root string, args map[string]any) (string, error) {
 		return "", err
 	}
 	return string(b), nil
+}
+
+func toolJob(root string, args map[string]any) (string, error) {
+	act := jobAction(args)
+	switch act {
+	case "list":
+		return toolJobList(root, args)
+	case "status":
+		return toolJobStatus(root, args)
+	case "read":
+		return toolJobRead(root, args)
+	case "kill":
+		return toolJobKill(root, args)
+	case "":
+		return "", fmt.Errorf("action is required for muse.job (list|status|read|kill)")
+	default:
+		return "", fmt.Errorf("invalid action %q for muse.job (expected list|status|read|kill)", act)
+	}
+}
+
+func toolJobDraft(root string, args map[string]any) (string, error) {
+	act := draftAction(args)
+	switch act {
+	case "get":
+		return toolJobDraftGet(root, args)
+	case "set":
+		return toolJobDraftSet(root, args)
+	case "":
+		return "", fmt.Errorf("action is required for muse.job_draft (get|set)")
+	default:
+		return "", fmt.Errorf("invalid action %q for muse.job_draft (expected get|set)", act)
+	}
 }
 
 func toolJobStatus(root string, args map[string]any) (string, error) {

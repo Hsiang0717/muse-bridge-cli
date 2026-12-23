@@ -10,7 +10,7 @@ package session
 // next marker leaks through whichever site was forgotten. So
 // renderSync, streaming partials, the final reply, refresh()
 // (last defense over all conversation lines), View() status/header,
-// export, /copy, and /search all funnel through here, and the
+// export, /export copy, and /search all funnel through here, and the
 // dedupe normalizer uses the same cleaned text so echoes match.
 //
 // Verified gateway shape (2026-12-18, live history probe):

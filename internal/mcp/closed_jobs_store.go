@@ -343,52 +343,6 @@ func UnsealClosedJobs(dir string) (ClosedJobsState, error) {
 	return GetClosedJobsState(dir), nil
 }
 
-// ImportLegacyClosedJobsToDraft copies legacy approval-policy.json closed_jobs
-// templates into closed-jobs.draft.json without overwriting existing draft entries
-// unless overwrite is true.
-func ImportLegacyClosedJobsToDraft(dir string, legacy *ClosedJobsPolicy, overwrite bool) (int, ClosedJobsDraftDoc, error) {
-	draft, err := LoadClosedJobsDraft(dir)
-	if err != nil {
-		return 0, ClosedJobsDraftDoc{}, err
-	}
-	if legacy == nil || len(legacy.Jobs) == 0 {
-		return 0, draft, nil
-	}
-	imported := 0
-	for name, tpl := range legacy.Jobs {
-		if _, exists := draft.Jobs[name]; exists && !overwrite {
-			continue
-		}
-		draft.Jobs[name] = tpl
-		imported++
-	}
-	if draft.MaxConcurrentJobs == 0 && legacy.MaxConcurrentJobs > 0 {
-		draft.MaxConcurrentJobs = legacy.MaxConcurrentJobs
-	}
-	if draft.DefaultTimeout == "" && legacy.DefaultTimeout != "" {
-		draft.DefaultTimeout = legacy.DefaultTimeout
-	}
-	if draft.MaxTimeout == "" && legacy.MaxTimeout != "" {
-		draft.MaxTimeout = legacy.MaxTimeout
-	}
-	if draft.RetainDuration == "" && legacy.RetainDuration != "" {
-		draft.RetainDuration = legacy.RetainDuration
-	}
-	if draft.MaxRetained == 0 && legacy.MaxRetained > 0 {
-		draft.MaxRetained = legacy.MaxRetained
-	}
-	if imported > 0 {
-		if _, err := SaveClosedJobsDraft(dir, draft, "legacy-import"); err != nil {
-			return 0, draft, err
-		}
-		RecordApprovalAudit(ApprovalAuditRecord{
-			Event:   "closed_jobs_import",
-			Summary: fmt.Sprintf("imported %d legacy templates to draft", imported),
-		})
-	}
-	return imported, draft, nil
-}
-
 // OverlaySealedClosedJobs overlays sealed closed-jobs.locked.json onto base
 // when present. Returns the effective policy, sealed status, and sealed SHA-256.
 func OverlaySealedClosedJobs(dir string, base ApprovalPolicy) (ApprovalPolicy, string, string) {

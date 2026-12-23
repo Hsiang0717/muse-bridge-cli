@@ -4,7 +4,7 @@ package mcp
 // restart the Herdr terminal without manual steps, safely.
 //
 //	muse update <new-exe> [--restart-terminal]
-//	muse restart-terminal [--name muse]
+//	muse terminal restart [--name muse]
 //
 // Safety rules:
 //   - The new exe must prove itself (`version` runs and parses)
@@ -390,7 +390,7 @@ func CmdRestartTerminal(args []string) int {
 			name = args[i+1]
 			i++
 		} else {
-			fmt.Fprintln(os.Stderr, "usage: muse restart-terminal [--name muse]")
+			fmt.Fprintln(os.Stderr, "usage: muse terminal restart [--name muse]")
 			return 2
 		}
 	}

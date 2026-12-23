@@ -150,18 +150,22 @@ func TestApprovalGateJobIsolationHerdrHiddenAndPolicyDeny(t *testing.T) {
 	})
 	withServeRoot(t, projA)
 	pol := DefaultApprovalPolicy([]cfg.Project{{Name: "a", Path: projA}, {Name: "b", Path: projB}}, projA)
-	pol.Tools["muse.job_list"] = ToolOverride{Exposure: ExposureHidden}
+	pol.Tools["muse.job"] = ToolOverride{Exposure: ExposureHidden}
 	DefaultApprovalGate.SetPolicyForTest(pol)
 
 	// Hidden tool omitted from ToolDefs and blocked from CallTool.
 	for _, td := range ToolDefs() {
-		if m, ok := td.(map[string]any); ok && m["name"] == "muse.job_list" {
+		if m, ok := td.(map[string]any); ok && m["name"] == "muse.job" {
 			t.Fatal("hidden tool must not appear in ToolDefs")
 		}
 	}
-	if _, err := CallTool("muse.job_list", map[string]any{}); err == nil || !strings.Contains(err.Error(), "unknown tool") {
+	if _, err := CallTool("muse.job", map[string]any{"action": "list"}); err == nil || !strings.Contains(err.Error(), "unknown tool") {
 		t.Fatalf("hidden tool call must return unknown tool, got %v", err)
 	}
+
+	// Re-expose muse.job to test cross-project isolation and action classification.
+	delete(pol.Tools, "muse.job")
+	DefaultApprovalGate.SetPolicyForTest(pol)
 
 	// Cross-project job isolation using isolated job store dir restored after test.
 	jm := DefaultJobManager
@@ -180,8 +184,8 @@ func TestApprovalGateJobIsolationHerdrHiddenAndPolicyDeny(t *testing.T) {
 		id: "job-aabb1122", projectRoot: projA, status: "done",
 		startedAt: time.Now(), finishedAt: time.Now(), doneCh: make(chan struct{}),
 	}
-	if _, err := CallTool("muse.job_status", map[string]any{"job_id": "job-aabb1122", "project": "b"}); err == nil {
-		t.Fatal("cross-project job_status must be blocked")
+	if _, err := CallTool("muse.job", map[string]any{"action": "status", "job_id": "job-aabb1122", "project": "b"}); err == nil {
+		t.Fatal("cross-project muse.job status must be blocked")
 	}
 
 	// Herdr read-only allowlist vs attach / leading flag / stdin.
@@ -199,6 +203,92 @@ func TestApprovalGateJobIsolationHerdrHiddenAndPolicyDeny(t *testing.T) {
 	_, err := CallTool("muse.write", map[string]any{"path": "approval-policy.json", "content": "{}"})
 	if err == nil || !strings.Contains(err.Error(), "approval_denied") || !strings.Contains(err.Error(), "policy_summary") {
 		t.Fatalf("expected sanitized approval_denied for policy write, got %v", err)
+	}
+}
+
+func TestMergedJobAndExposureGating(t *testing.T) {
+	dir := t.TempDir()
+	withTempConfig(t, dir)
+	withServeRoot(t, dir)
+
+	prevLookPath := lookPathHC
+	t.Cleanup(func() { lookPathHC = prevLookPath })
+
+	pol := DefaultApprovalPolicy([]cfg.Project{{Name: "p", Path: dir}}, dir)
+	DefaultApprovalGate.SetPolicyForTest(pol)
+
+	// Closed jobs disabled & unsealed: job_templates and job_run hidden, job_draft exposed.
+	if DefaultApprovalGate.IsToolExposed("muse.job_templates") || DefaultApprovalGate.IsToolExposed("muse.job_run") {
+		t.Fatal("muse.job_templates and muse.job_run must be hidden when closed jobs disabled and unsealed")
+	}
+	if !DefaultApprovalGate.IsToolExposed("muse.job_draft") {
+		t.Fatal("muse.job_draft must remain exposed so users/agents can co-edit drafts")
+	}
+
+	// herdr.hc hidden when hc not on PATH (default policy has unset Exposure).
+	lookPathHC = func() (string, error) { return "", os.ErrNotExist }
+	if DefaultApprovalGate.IsToolExposed("herdr.hc") {
+		t.Fatal("herdr.hc must be hidden when hc binary is absent and exposure is unset")
+	}
+	// herdr.hc exposed when hc IS on PATH.
+	lookPathHC = func() (string, error) { return "/usr/local/bin/hc", nil }
+	if !DefaultApprovalGate.IsToolExposed("herdr.hc") {
+		t.Fatal("herdr.hc must be exposed when hc binary is present")
+	}
+	// Explicit ExposureExposed overrides absent hc binary.
+	lookPathHC = func() (string, error) { return "", os.ErrNotExist }
+	ov := pol.Tools["herdr.hc"]
+	ov.Exposure = ExposureExposed
+	pol.Tools["herdr.hc"] = ov
+	DefaultApprovalGate.SetPolicyForTest(pol)
+	if !DefaultApprovalGate.IsToolExposed("herdr.hc") {
+		t.Fatal("herdr.hc with explicit exposure=exposed must stay exposed even when hc absent")
+	}
+
+	// Enabled closed jobs exposes job_templates and job_run.
+	pol.ClosedJobs = &ClosedJobsPolicy{
+		Enabled: true,
+		Jobs: map[string]ClosedJobTemplate{
+			"check": {Argv: []string{"go", "version"}, Effect: ClosedJobEffectReadOnly, Approval: ModeAllow},
+		},
+	}
+	DefaultApprovalGate.SetPolicyForTest(pol)
+	if !DefaultApprovalGate.IsToolExposed("muse.job_templates") || !DefaultApprovalGate.IsToolExposed("muse.job_run") {
+		t.Fatal("muse.job_templates and muse.job_run must be exposed when closed jobs enabled")
+	}
+
+	// Action-aware security classification for muse.job and muse.job_draft.
+	DefaultApprovalGate.mu.Lock()
+	readOut := DefaultApprovalGate.evaluateLocked("muse.job", dir, map[string]any{"action": "list"})
+	statusOut := DefaultApprovalGate.evaluateLocked("muse.job", dir, map[string]any{"action": "status", "job_id": "j1"})
+	logOut := DefaultApprovalGate.evaluateLocked("muse.job", dir, map[string]any{"action": "read", "job_id": "j1"})
+	killOut := DefaultApprovalGate.evaluateLocked("muse.job", dir, map[string]any{"action": "kill", "job_id": "j1"})
+	badJobOut := DefaultApprovalGate.evaluateLocked("muse.job", dir, map[string]any{"action": "unknown"})
+	emptyJobOut := DefaultApprovalGate.evaluateLocked("muse.job", dir, map[string]any{})
+	draftGetOut := DefaultApprovalGate.evaluateLocked("muse.job_draft", dir, map[string]any{"action": "get"})
+	draftSetOut := DefaultApprovalGate.evaluateLocked("muse.job_draft", dir, map[string]any{"action": "set"})
+	badDraftOut := DefaultApprovalGate.evaluateLocked("muse.job_draft", dir, map[string]any{"action": "delete"})
+	DefaultApprovalGate.mu.Unlock()
+
+	for name, out := range map[string]EvalOutcome{"list": readOut, "status": statusOut, "read": logOut} {
+		if out.Category != "job_read" || out.Risk != RiskSafe || out.Mode != ModeAllow {
+			t.Fatalf("muse.job %s unexpected outcome: %+v", name, out)
+		}
+	}
+	if killOut.Category != "job" || killOut.Risk != RiskHighRisk || killOut.Mode != ModeAsk || killOut.AllowGrant || killOut.AllowPersistent {
+		t.Fatalf("muse.job kill unexpected outcome: %+v", killOut)
+	}
+	if badJobOut.Mode != ModeDeny || badJobOut.RuleID != "job.invalid_action" || emptyJobOut.Mode != ModeDeny {
+		t.Fatalf("muse.job invalid/empty action must deny: bad=%+v empty=%+v", badJobOut, emptyJobOut)
+	}
+	if draftGetOut.Category != "job_read" || draftGetOut.Risk != RiskSafe || draftGetOut.Mode != ModeAllow {
+		t.Fatalf("muse.job_draft get unexpected outcome: %+v", draftGetOut)
+	}
+	if draftSetOut.Category != "job" || draftSetOut.Risk != RiskNormal || draftSetOut.Mode != ModeAllow {
+		t.Fatalf("muse.job_draft set unexpected outcome: %+v", draftSetOut)
+	}
+	if badDraftOut.Mode != ModeDeny || badDraftOut.RuleID != "job_draft.invalid_action" {
+		t.Fatalf("muse.job_draft invalid action must deny: %+v", badDraftOut)
 	}
 }
 

@@ -1,6 +1,6 @@
 package mcp
 
-// One-click full shutdown (`muse shutdown` / `muse stop` / TUI `/shutdown`):
+// One-click full shutdown (`muse shutdown` / TUI `/shutdown`):
 //   1. Queries running background jobs before stopping the daemon.
 //   2. Gracefully shuts down the file MCP daemon via POST /admin/shutdown
 //      (which runs StopFileMCP -> DefaultJobManager.StopAll, marking running
@@ -265,7 +265,7 @@ func formatShutdownReport(rep ShutdownReport) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// CmdShutdown handles `muse shutdown` and `muse stop`.
+// CmdShutdown handles `muse shutdown`.
 func CmdShutdown(args []string) int {
 	opts := ShutdownOptions{
 		TerminalName: "muse",
@@ -287,10 +287,10 @@ func CmdShutdown(args []string) int {
 		case args[i] == "--json":
 			opts.JSON = true
 		case args[i] == "-h" || args[i] == "--help":
-			fmt.Println("usage: muse shutdown|stop [--name <terminal>] [--timeout seconds] [--json]")
+			fmt.Println("usage: muse shutdown [--name <terminal>] [--timeout seconds] [--json]")
 			return 0
 		default:
-			fmt.Fprintln(os.Stderr, "usage: muse shutdown|stop [--name <terminal>] [--timeout seconds] [--json]")
+			fmt.Fprintln(os.Stderr, "usage: muse shutdown [--name <terminal>] [--timeout seconds] [--json]")
 			return 2
 		}
 	}

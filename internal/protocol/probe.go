@@ -36,7 +36,7 @@ func CmdProbeSubscribe(args []string, resolve ProbeSessionResolver) int {
 		case args[i] == "--with-session-id":
 			withSessionID = true
 		default:
-			fmt.Fprintln(os.Stderr, "usage: muse probe-subscribe [--seconds N] [--with-session-id]")
+			fmt.Fprintln(os.Stderr, "usage: muse debug subscribe [--seconds N] [--with-session-id]")
 			return 2
 		}
 	}

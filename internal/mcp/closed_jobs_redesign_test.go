@@ -324,9 +324,18 @@ func TestAdminClosedJobsEndpointsAndLegacyImport(t *testing.T) {
 		return rec
 	}
 
-	// Import legacy -> draft -> seal.
-	if rec := do(http.MethodPost, "/admin/closed-jobs/import-legacy", map[string]bool{}); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"imported":1`) {
-		t.Fatalf("import-legacy failed: %d %s", rec.Code, rec.Body.String())
+	// Save draft -> seal via admin IPC.
+	draftBody := map[string]any{
+		"jobs": map[string]any{
+			"legacy-job": map[string]any{
+				"argv":     []string{"go", "version"},
+				"effect":   ClosedJobEffectReadOnly,
+				"approval": ModeAllow,
+			},
+		},
+	}
+	if rec := do(http.MethodPut, "/admin/closed-jobs/draft", draftBody); rec.Code != http.StatusOK {
+		t.Fatalf("save draft failed: %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := do(http.MethodPost, "/admin/closed-jobs/seal", nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"sealed"`) {
 		t.Fatalf("seal failed: %d %s", rec.Code, rec.Body.String())
@@ -338,9 +347,9 @@ func TestAdminClosedJobsEndpointsAndLegacyImport(t *testing.T) {
 		t.Fatalf("get audit failed: %d %s", rec.Code, rec.Body.String())
 	}
 
-	// CLI approvals unlock --yes without --emergency-unlock must refuse.
-	if rc := cmdApprovalsUnlock([]string{"--yes"}); rc == 0 {
-		t.Fatal("cmdApprovalsUnlock --yes must fail without --emergency-unlock")
+	// CLI approvals trust --yes without --emergency-unlock must refuse.
+	if rc := cmdApprovalsTrust([]string{"--yes"}); rc == 0 {
+		t.Fatal("cmdApprovalsTrust --yes must fail without --emergency-unlock")
 	}
 }
 
@@ -351,8 +360,9 @@ func TestJobDraftMCPToolsAndUnsealDisables(t *testing.T) {
 	SetServeRoot(root)
 	DefaultApprovalGate.SetPolicyForTest(DefaultApprovalPolicy(nil, root))
 
-	// Agent writes draft via muse.job_draft_set without touching ResolveInRoot.
-	setRaw, err := CallTool("muse.job_draft_set", map[string]any{
+	// Agent writes draft via muse.job_draft action=set without touching ResolveInRoot.
+	setRaw, err := CallTool("muse.job_draft", map[string]any{
+		"action": "set",
 		"jobs": map[string]any{
 			"hello": map[string]any{
 				"argv":   []string{"go", "version"},
@@ -361,14 +371,14 @@ func TestJobDraftMCPToolsAndUnsealDisables(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("muse.job_draft_set failed: %v", err)
+		t.Fatalf("muse.job_draft set failed: %v", err)
 	}
 	if !strings.Contains(setRaw, `"has_unsealed_changes":true`) {
 		t.Fatalf("expected has_unsealed_changes=true, got %s", setRaw)
 	}
-	getRaw, err := CallTool("muse.job_draft_get", map[string]any{})
+	getRaw, err := CallTool("muse.job_draft", map[string]any{"action": "get"})
 	if err != nil || !strings.Contains(getRaw, "hello") {
-		t.Fatalf("muse.job_draft_get failed: err=%v raw=%s", err, getRaw)
+		t.Fatalf("muse.job_draft get failed: err=%v raw=%s", err, getRaw)
 	}
 
 	// Seal enables Closed Jobs; unseal explicitly disables execution (fail-closed).

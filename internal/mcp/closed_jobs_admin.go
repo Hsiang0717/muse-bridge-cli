@@ -6,7 +6,6 @@ package mcp
 //   - POST /admin/closed-jobs/seal
 //   - POST /admin/closed-jobs/unseal
 //   - POST /admin/closed-jobs/run
-//   - POST /admin/closed-jobs/import-legacy
 //   - GET  /admin/outbox
 //   - POST /admin/outbox/{event_id}/ack
 //   - POST /admin/outbox/{event_id}/retry
@@ -103,30 +102,6 @@ func HandleAdminClosedJobsUnseal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "state": st})
-}
-
-func HandleAdminClosedJobsImportLegacy(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "POST only", http.StatusMethodNotAllowed)
-		return
-	}
-	if !requireAdminAuth(w, r) {
-		return
-	}
-	dir := cfg.EnsureMuseHomeDir()
-	pol := DefaultApprovalGate.BasePolicySnapshot()
-	var req struct {
-		Overwrite bool `json:"overwrite"`
-	}
-	_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req)
-	n, _, err := ImportLegacyClosedJobsToDraft(dir, pol.ClosedJobs, req.Overwrite)
-	w.Header().Set("Content-Type", "application/json")
-	if err != nil {
-		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
-		return
-	}
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "imported": n, "state": GetClosedJobsState(dir)})
 }
 
 type AdminRunClosedJobRequest struct {
@@ -350,16 +325,6 @@ func UnsealAdminClosedJobs() (ClosedJobsState, error) {
 	}
 	err := adminDoJSON(http.MethodPost, "/admin/closed-jobs/unseal", nil, &resp, 5*time.Second)
 	return resp.State, err
-}
-
-func ImportLegacyAdminClosedJobs(overwrite bool) (int, ClosedJobsState, error) {
-	var resp struct {
-		OK       bool            `json:"ok"`
-		Imported int             `json:"imported"`
-		State    ClosedJobsState `json:"state"`
-	}
-	err := adminDoJSON(http.MethodPost, "/admin/closed-jobs/import-legacy", map[string]bool{"overwrite": overwrite}, &resp, 5*time.Second)
-	return resp.Imported, resp.State, err
 }
 
 func RunAdminClosedJob(req AdminRunClosedJobRequest) (JobSnapshot, error) {

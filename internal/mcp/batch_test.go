@@ -29,7 +29,7 @@ func TestBatchParallelReadOnlyOrderingAndBudget(t *testing.T) {
 		"parallel": true,
 		"ops": []any{
 			map[string]any{"id": "r1", "tool": "muse.read", "args": map[string]any{"path": "a.txt"}},
-			map[string]any{"id": "jl", "tool": "muse.job_list", "args": map[string]any{}},
+			map[string]any{"id": "jl", "tool": "muse.job", "args": map[string]any{"action": "list"}},
 			map[string]any{"id": "r2", "tool": "muse.read", "args": map[string]any{"path": "b.txt"}},
 			map[string]any{"id": "r3", "tool": "muse.read", "args": map[string]any{"path": "c.txt"}},
 		},
@@ -76,7 +76,7 @@ func TestBatchParallelReadOnlyOrderingAndBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	auditText := string(auditBytes)
-	for _, needle := range []string{"batch[0] muse.read a.txt", "batch[1] muse.job_list", "batch[2] muse.read b.txt", "batch[3] muse.read c.txt"} {
+	for _, needle := range []string{"batch[0] muse.read a.txt", "batch[1] muse.job", "batch[2] muse.read b.txt", "batch[3] muse.read c.txt"} {
 		if !strings.Contains(auditText, needle) {
 			t.Errorf("audit log missing %q", needle)
 		}
@@ -120,16 +120,30 @@ func TestBatchParallelRejectsMutatingOpsBeforeExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, tool := range []string{"muse.write", "muse.edit", "muse.exec", "muse.job_start", "muse.job_kill", "herdr.hc"} {
+	cases := []struct {
+		tool string
+		args map[string]any
+	}{
+		{tool: "muse.write", args: map[string]any{"path": "should-not-exist.txt", "content": "nope"}},
+		{tool: "muse.edit", args: map[string]any{"path": "should-not-exist.txt", "content": "nope"}},
+		{tool: "muse.exec", args: map[string]any{"path": "should-not-exist.txt", "content": "nope"}},
+		{tool: "muse.job_start", args: map[string]any{"path": "should-not-exist.txt", "content": "nope"}},
+		{tool: "muse.job", args: map[string]any{"action": "kill", "job_id": "job-nope"}},
+		{tool: "muse.job", args: map[string]any{"action": "bogus"}},
+		{tool: "muse.job", args: map[string]any{}},
+		{tool: "muse.job_draft", args: map[string]any{"action": "set", "jobs": map[string]any{}}},
+		{tool: "herdr.hc", args: map[string]any{"args": []any{"send", "t1", "hi"}}},
+	}
+	for _, tc := range cases {
 		_, err := CallTool("muse.batch", map[string]any{
 			"parallel": true,
 			"ops": []any{
 				map[string]any{"tool": "muse.read", "args": map[string]any{"path": "ok.txt"}},
-				map[string]any{"tool": tool, "args": map[string]any{"path": "should-not-exist.txt", "content": "nope"}},
+				map[string]any{"tool": tc.tool, "args": tc.args},
 			},
 		})
 		if err == nil || !strings.Contains(err.Error(), "read-only") {
-			t.Errorf("parallel batch should reject %s, got err=%v", tool, err)
+			t.Errorf("parallel batch should reject %s (%v), got err=%v", tc.tool, tc.args, err)
 		}
 	}
 	if _, err := os.Stat(sentinel); !os.IsNotExist(err) {
