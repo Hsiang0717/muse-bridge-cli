@@ -774,7 +774,7 @@ func (m tuiModel) approvalEditorView() string {
 			list = append(list, truncateLine(line, w))
 		}
 		list = append(list, "")
-		list = append(list, truncateLine(subtleStyle.Render("  "+i18n.T("已定義的 Closed Job 範本（唯讀，請於 approval-policy.json 維護）:")), w))
+		list = append(list, truncateLine(subtleStyle.Render("  "+i18n.T("舊版內嵌範本（唯讀，請改至 /jobs 的 Templates 分頁進行草稿共編與 seal）:")), w))
 		tpls := mcp.ListClosedJobTemplates(m.editor.draftPolicy)
 		if len(tpls) == 0 {
 			list = append(list, truncateLine(subtleStyle.Render("  "+i18n.T("（尚未啟用或未定義任何範本）")), w))

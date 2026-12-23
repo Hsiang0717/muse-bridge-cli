@@ -65,6 +65,7 @@ type jobManagerState struct {
 	confirmKillID  string
 	killing        bool
 	statusMsg      string
+	ctrl           jobsControlState
 }
 
 func killJobAdminCmd(id string) tea.Cmd {
@@ -86,9 +87,22 @@ func (m *tuiModel) openJobManager() {
 		filter: jobFilterAll,
 		follow: true,
 	}
+	m.jobMgr.ctrl = jobsControlState{
+		queue:  readTUIQueue(config.MuseHomeDir()),
+		closed: mcp.GetClosedJobsState(config.MuseHomeDir()),
+		outbox: readTUIOutbox(config.MuseHomeDir()),
+		audit:  mcp.ReadApprovalAuditTail(config.MuseHomeDir(), 50),
+	}
+	m.jobMgr.ctrl = jobsControlState{
+		queue:  readTUIQueue(config.MuseHomeDir()),
+		closed: mcp.GetClosedJobsState(config.MuseHomeDir()),
+		outbox: readTUIOutbox(config.MuseHomeDir()),
+		audit:  mcp.ReadApprovalAuditTail(config.MuseHomeDir(), 50),
+	}
 	m.syncJobManagerAfterRefresh()
 	m.layout()
 	m.refresh()
+	return
 }
 
 func (m *tuiModel) openJobManagerForID(id string) bool {
@@ -245,10 +259,10 @@ func (m tuiModel) jobManagerLogBodyRows() int {
 	h := max(m.view.Height(), 4)
 	w := m.jobManagerWidth()
 	if m.jobMgr.zoomed || w >= 84 {
-		return max(h-3, 1)
+		return max(h-4, 1)
 	}
-	listH := max((h-3)*2/5, 2)
-	return max(h-3-listH-1, 1)
+	listH := max((h-4)*2/5, 2)
+	return max(h-4-listH-1, 1)
 }
 
 func padToWidth(s string, width int) string {
@@ -321,6 +335,9 @@ func (m *tuiModel) handleJobManagerKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	key := msg.String()
 	if key == "ctrl+c" {
 		return true, tea.Quit
+	}
+	if handled, cmd := m.handleJobsControlKey(key, msg); handled {
+		return true, cmd
 	}
 
 	// Inline log search input mode.
@@ -756,6 +773,9 @@ func (m tuiModel) renderJobInspectorPane(j *tuiJob, w, h int, now time.Time) []s
 func (m tuiModel) jobManagerView() string {
 	h := max(m.view.Height(), 4)
 	w := m.jobManagerWidth()
+	if m.jobMgr.ctrl.tab != jobsTabJobs {
+		return m.renderJobsControlView(w, h)
+	}
 	now := time.Now()
 	list := m.filteredJobs()
 	var selPtr *tuiJob
@@ -825,10 +845,11 @@ func (m tuiModel) jobManagerView() string {
 
 	rows := []string{
 		padToWidth(title, w),
+		m.jobsTabBar(w),
 		padToWidth("  "+hint, w),
 	}
 
-	bodyH := max(h-3, 1)
+	bodyH := max(h-4, 1)
 	if m.jobMgr.zoomed {
 		rows = append(rows, labeledDivider(rightTitle, w, true))
 		rows = append(rows, m.renderJobInspectorPane(selPtr, w, bodyH, now)...)

@@ -693,17 +693,17 @@ func (m *tuiModel) slashApprovals(parts []string) tea.Cmd {
 		return m.openApprovalsStatusPanel()
 	case "edit", "config", "settings":
 		return m.openApprovalsEditor()
-	case "lock":
+	case "lock", "panic-lock":
 		locked := true
 		return func() tea.Msg {
 			st, err := mcp.SetAdminApprovalMode("", 0, &locked)
-			return localApprovalModeMsg{state: st, notice: i18n.T("本機授權已鎖定（全部改為先問）"), err: err}
+			return localApprovalModeMsg{state: st, notice: i18n.T("本機授權已進入緊急鎖定 panic_lock（全部改為先問）"), err: err}
 		}
-	case "unlock":
+	case "unlock", "panic-unlock":
 		locked := false
 		return func() tea.Msg {
 			st, err := mcp.SetAdminApprovalMode("", -1, &locked)
-			return localApprovalModeMsg{state: st, notice: i18n.T("已解除鎖定並恢復正常授權檢查"), err: err}
+			return localApprovalModeMsg{state: st, notice: i18n.T("已解除緊急鎖定 panic_lock 並恢復正常授權檢查"), err: err}
 		}
 	case "off", "pause":
 		mins := 30
