@@ -28,6 +28,13 @@ func CmdApprovals(args []string) int {
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
+	case "status", "lint", "diff", "trust", "reset", "allow-dir":
+		if hasFlag(rest, "-h") || hasFlag(rest, "--help") {
+			printApprovalsUsage()
+			return 0
+		}
+	}
+	switch sub {
 	case "status":
 		return cmdApprovalsStatus(rest)
 	case "lint":

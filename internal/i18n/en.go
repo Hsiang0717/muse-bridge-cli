@@ -437,6 +437,7 @@ var EnBySource = map[string]string{
 	"目錄是 symlink，比對時會依真實目標解析: %q":                                          "Directory is a symlink; resolved target will be used for matching: %q",
 	"目前沒有任何白名單目錄，未列入路徑將套用預設限制":                                    "No whitelisted directories configured; unlisted paths will use default restrictions",
 	"不存在的 MCP 工具名稱: %q":                                                           "Unknown MCP tool name: %q",
+	"不存在的 MCP 工具名稱: %q（已合併至 %q，請更新政策檔）":                                      "Unknown MCP tool name: %q (merged into %q; please update policy file)",
 	"無效的 exposure: %q（允許 exposed|hidden）":                                          "Invalid exposure: %q (allowed: exposed|hidden)",
 	"%s 的臨時許可上限超過 4 小時 (%s)":                                                   "%s max_grant_ttl exceeds 4h (%s)",
 	"%s 已開啟持續核准（allow_persistent: true）":                                         "%s enables persistent grants (allow_persistent: true)",

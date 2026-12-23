@@ -63,6 +63,45 @@ func TestValidatePolicyErrorsAndWarnings(t *testing.T) {
 	}
 }
 
+func TestValidatePolicyLegacyMergedToolHint(t *testing.T) {
+	dir := t.TempDir()
+	cases := map[string]string{
+		"muse.job_list":      "muse.job",
+		"muse.job_status":    "muse.job",
+		"muse.job_read":      "muse.job",
+		"muse.job_kill":      "muse.job",
+		"muse.job_draft_get": "muse.job_draft",
+		"muse.job_draft_set": "muse.job_draft",
+	}
+	for oldName, replacement := range cases {
+		def := DefaultApprovalPolicy([]cfg.Project{{Name: "p", Path: dir}}, dir)
+		def.Tools[oldName] = ToolOverride{Mode: ModeAsk}
+		raw, _ := json.Marshal(def)
+		res := ValidatePolicy(raw, ValidatePolicyOpts{})
+		if !res.HasErrors() {
+			t.Fatalf("%s must still be rejected as unknown_tool", oldName)
+		}
+		found := false
+		for _, it := range res.Issues {
+			if it.Code == "unknown_tool" && strings.Contains(it.Message, replacement) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("expected unknown_tool hint mentioning %q for %q, got %+v", replacement, oldName, res.Issues)
+		}
+	}
+}
+
+func TestCmdApprovalsSubcommandHelp(t *testing.T) {
+	for _, sub := range []string{"status", "lint", "diff", "trust", "reset", "allow-dir"} {
+		if code := CmdApprovals([]string{sub, "--help"}); code != 0 {
+			t.Errorf("CmdApprovals(%s, --help) = %d, want 0", sub, code)
+		}
+	}
+}
+
 func TestDiffPoliciesDetectsRiskDelta(t *testing.T) {
 	dir := t.TempDir()
 	a := DefaultApprovalPolicy([]cfg.Project{{Name: "p", Path: dir}}, dir)

@@ -72,6 +72,17 @@ func isKnownMCPTool(name string) bool {
 	return false
 }
 
+func legacyMergedToolReplacement(name string) string {
+	switch name {
+	case "muse.job_list", "muse.job_status", "muse.job_read", "muse.job_kill":
+		return "muse.job"
+	case "muse.job_draft_get", "muse.job_draft_set":
+		return "muse.job_draft"
+	default:
+		return ""
+	}
+}
+
 type ApprovalPolicy struct {
 	Version                   int                       `json:"version"`
 	Profile                   string                    `json:"profile"`
@@ -502,7 +513,11 @@ func ValidatePolicy(raw []byte, opts ValidatePolicyOpts) PolicyValidationResult 
 	for name, ov := range p.Tools {
 		field := "tools." + name
 		if !isKnownMCPTool(name) {
-			addErr("unknown_tool", field, 0, fmt.Sprintf(i18n.T("不存在的 MCP 工具名稱: %q"), name))
+			if replacement := legacyMergedToolReplacement(name); replacement != "" {
+				addErr("unknown_tool", field, 0, fmt.Sprintf(i18n.T("不存在的 MCP 工具名稱: %q（已合併至 %q，請更新政策檔）"), name, replacement))
+			} else {
+				addErr("unknown_tool", field, 0, fmt.Sprintf(i18n.T("不存在的 MCP 工具名稱: %q"), name))
+			}
 			continue
 		}
 		if ov.Mode != "" {
