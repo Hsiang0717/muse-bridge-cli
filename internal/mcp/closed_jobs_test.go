@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -329,5 +331,265 @@ func TestHandleAdminJobKillAndMetadataPersistence(t *testing.T) {
 	// Verify jobs.json is hard-blocked in config.security.
 	if !cfg.IsHardBlockedControlOrTokenPath(filepath.Join(dir, "jobs.json")) {
 		t.Fatal("jobs.json must be hard-blocked")
+	}
+}
+
+func TestBuildExecCmdReplaceEnvEnforcesAllowlist(t *testing.T) {
+	t.Setenv("MUSE_SECRET_SHOULD_NOT_LEAK", "topsecret")
+	cmd, cleanup, err := buildExecCmd(ExecSpec{
+		Argv:       []string{"echo", "ok"},
+		Env:        filterEnvAllowlist([]string{"MUSE_ALLOWED=yes", "MUSE_SECRET_SHOULD_NOT_LEAK=topsecret"}, []string{"MUSE_ALLOWED"}),
+		ReplaceEnv: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	for _, kv := range cmd.Env {
+		if strings.HasPrefix(kv, "MUSE_SECRET_SHOULD_NOT_LEAK=") {
+			t.Fatalf("secret env leaked into cmd.Env: %v", cmd.Env)
+		}
+	}
+	foundAllowed := false
+	for _, kv := range cmd.Env {
+		if kv == "MUSE_ALLOWED=yes" {
+			foundAllowed = true
+		}
+	}
+	if !foundAllowed {
+		t.Fatalf("expected MUSE_ALLOWED=yes in cmd.Env, got %v", cmd.Env)
+	}
+}
+
+func TestDiffPoliciesIncludesClosedJobsTemplates(t *testing.T) {
+	oldP := DefaultApprovalPolicy(nil, "")
+	oldP.ClosedJobs = &ClosedJobsPolicy{
+		Enabled: true,
+		Jobs: map[string]ClosedJobTemplate{
+			"keep-change": {Argv: []string{"echo", "a"}, Effect: ClosedJobEffectReadOnly, Approval: ModeAllow},
+			"removed":     {Argv: []string{"echo", "r"}, Effect: ClosedJobEffectReadOnly, Approval: ModeAllow},
+		},
+	}
+	newP := DefaultApprovalPolicy(nil, "")
+	newP.ClosedJobs = &ClosedJobsPolicy{
+		Enabled: true,
+		Jobs: map[string]ClosedJobTemplate{
+			"keep-change": {Argv: []string{"echo", "b"}, Effect: ClosedJobEffectReadOnly, Approval: ModeAllow},
+			"added":       {Argv: []string{"gofmt", "-w", "."}, Effect: ClosedJobEffectMutating, Approval: ModeAsk},
+		},
+	}
+	diffs := DiffPolicies(oldP, newP)
+	seen := map[string]bool{}
+	for _, d := range diffs {
+		seen[d.Field] = true
+	}
+	for _, want := range []string{"closed_jobs.jobs.keep-change", "closed_jobs.jobs.removed", "closed_jobs.jobs.added"} {
+		if !seen[want] {
+			t.Errorf("missing diff item %q; got %+v", want, diffs)
+		}
+	}
+}
+
+func TestApprovalAuditHashChainSurvivesRestart(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("MUSE_HOME", home)
+	approvalAuditMu.Lock()
+	approvalAuditDir = ""
+	approvalAuditLastHash = ""
+	approvalAuditMu.Unlock()
+
+	RecordApprovalAudit(ApprovalAuditRecord{Event: "decision", Tool: "muse.job_run", Summary: "first"})
+	// Simulate daemon restart by clearing in-memory chain state.
+	approvalAuditMu.Lock()
+	approvalAuditDir = ""
+	approvalAuditLastHash = ""
+	approvalAuditMu.Unlock()
+	RecordApprovalAudit(ApprovalAuditRecord{Event: "decision", Tool: "muse.job_run", Summary: "second"})
+
+	raw, err := os.ReadFile(approvalAuditPath(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 audit lines, got %d: %s", len(lines), string(raw))
+	}
+	var r1, r2 ApprovalAuditRecord
+	if err := json.Unmarshal([]byte(lines[0]), &r1); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(lines[1]), &r2); err != nil {
+		t.Fatal(err)
+	}
+	if r1.Hash == "" || r2.PrevHash != r1.Hash {
+		t.Fatalf("hash chain broken across restart: r1.Hash=%q r2.PrevHash=%q", r1.Hash, r2.PrevHash)
+	}
+}
+
+func TestResolveClosedJobTightenedSlots(t *testing.T) {
+	projectRoot := t.TempDir()
+	sharedRoot := t.TempDir()
+	mediaFile := filepath.Join(sharedRoot, "clip.mp4")
+	if err := os.WriteFile(mediaFile, []byte("mp4"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("go binary not in PATH")
+	}
+	binBytes, err := os.ReadFile(goBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binSum := sha256.Sum256(binBytes)
+	goodBinHash := hex.EncodeToString(binSum[:])
+
+	pol := DefaultApprovalPolicy(nil, projectRoot)
+	pol.ClosedJobs = &ClosedJobsPolicy{
+		Enabled: true,
+		Jobs: map[string]ClosedJobTemplate{
+			"slots": {
+				Argv:            []string{"go", "version", "{{opt_pos}}", "--crf={{crf}}", "{{msg}}", "{{media}}"},
+				Effect:          ClosedJobEffectReadOnly,
+				Approval:        ModeAllow,
+				VerifyBinSHA256: goodBinHash,
+				Params: map[string]ClosedJobParam{
+					"opt_pos": {Type: "string"},
+					"crf":     {Type: "int"},
+					"msg":     {Type: "string"},
+					"media": {
+						Type:           "file",
+						AllowedRoots:   []string{sharedRoot},
+						AllowedExts:    []string{".mp4"},
+						MustExist:      true,
+						RejectSymlinks: true,
+					},
+				},
+			},
+			"dash-ok": {
+				Argv:     []string{"go", "version", "{{arg}}"},
+				Effect:   ClosedJobEffectReadOnly,
+				Approval: ModeAllow,
+				Params: map[string]ClosedJobParam{
+					"arg": {Type: "string", AllowLeadingDash: true},
+				},
+			},
+			"bad-bin": {
+				Argv:            []string{"go", "version"},
+				Effect:          ClosedJobEffectReadOnly,
+				Approval:        ModeAllow,
+				VerifyBinSHA256: strings.Repeat("0", 64),
+			},
+		},
+	}
+
+	// Optional unset params must be omitted (not "" or "--crf=").
+	res, err := ResolveClosedJob(pol, projectRoot, "slots", map[string]any{
+		"msg":   "hello",
+		"media": mediaFile,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error for external allowed_root + optional params: %v", err)
+	}
+	if !filepath.IsAbs(res.Argv[0]) {
+		t.Fatalf("expected absolute pinned argv[0], got %q", res.Argv[0])
+	}
+	if len(res.Argv) != 4 || res.Argv[2] != "hello" {
+		t.Fatalf("expected unset optional args omitted, got argv=%v", res.Argv)
+	}
+
+	// Non-integer float64 must be rejected (no silent truncation).
+	if _, err := ResolveClosedJob(pol, projectRoot, "slots", map[string]any{"crf": float64(1.9)}); err == nil {
+		t.Fatal("expected rejection for non-integer float 1.9")
+	}
+	// Exact integer float64 must succeed.
+	if _, err := ResolveClosedJob(pol, projectRoot, "slots", map[string]any{"crf": float64(23)}); err != nil {
+		t.Fatalf("expected integer float 23 to succeed, got %v", err)
+	}
+	// Leading '-' in string param rejected by default, allowed when opted in.
+	if _, err := ResolveClosedJob(pol, projectRoot, "slots", map[string]any{"msg": "-evil"}); err == nil {
+		t.Fatal("expected rejection for leading '-' in string param")
+	}
+	if _, err := ResolveClosedJob(pol, projectRoot, "dash-ok", map[string]any{"arg": "-v"}); err != nil {
+		t.Fatalf("expected leading '-' allowed with AllowLeadingDash, got %v", err)
+	}
+	// Mismatched verify_bin_sha256 rejected.
+	if _, err := ResolveClosedJob(pol, projectRoot, "bad-bin", nil); err == nil || !strings.Contains(err.Error(), "verify_bin_sha256 mismatch") {
+		t.Fatalf("expected verify_bin_sha256 mismatch, got %v", err)
+	}
+
+	// Intermediate symlink must be rejected when RejectSymlinks=true.
+	if runtime.GOOS != "windows" {
+		realSub := filepath.Join(sharedRoot, "real_sub")
+		linkSub := filepath.Join(sharedRoot, "link_sub")
+		if err := os.MkdirAll(realSub, 0o755); err == nil {
+			target := filepath.Join(realSub, "v.mp4")
+			_ = os.WriteFile(target, []byte("x"), 0o644)
+			if serr := os.Symlink(realSub, linkSub); serr == nil {
+				if _, err := ResolveClosedJob(pol, projectRoot, "slots", map[string]any{"media": filepath.Join(linkSub, "v.mp4")}); err == nil || !strings.Contains(err.Error(), "symlink") {
+					t.Fatalf("expected intermediate symlink rejection, got %v", err)
+				}
+			}
+		}
+	}
+
+	// Interpreter inline eval flag (-c) must fail validation.
+	valPol := DefaultApprovalPolicy(nil, projectRoot)
+	valPol.ClosedJobs = &ClosedJobsPolicy{
+		Enabled: true,
+		Jobs: map[string]ClosedJobTemplate{
+			"eval": {Argv: []string{"python3", "-c", "print(1)"}, Effect: ClosedJobEffectReadOnly},
+		},
+	}
+	raw, _ := json.Marshal(valPol)
+	vr := ValidatePolicy(raw, ValidatePolicyOpts{})
+	foundEval, foundWarn := false, false
+	for _, it := range vr.Issues {
+		if it.Code == "forbidden_interpreter_eval" {
+			foundEval = true
+		}
+		if it.Code == "closed_job_interpreter_unpinned" {
+			foundWarn = true
+		}
+	}
+	if !foundEval || !foundWarn {
+		t.Fatalf("expected forbidden_interpreter_eval and closed_job_interpreter_unpinned, got %+v", vr.Issues)
+	}
+}
+
+func TestEvaluateAndGateClosedJobSingleResolve(t *testing.T) {
+	home := t.TempDir()
+	root := t.TempDir()
+	t.Setenv("MUSE_HOME", home)
+	SetServeRoot(root)
+
+	script := filepath.Join(root, "run.py")
+	content := []byte("print('ok')\n")
+	if err := os.WriteFile(script, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(content)
+	goodHash := hex.EncodeToString(sum[:])
+
+	pol := DefaultApprovalPolicy(nil, root)
+	pol.ClosedJobs = &ClosedJobsPolicy{
+		Enabled: true,
+		Jobs: map[string]ClosedJobTemplate{
+			"pinned": {
+				Argv:               []string{"python3", "run.py"},
+				Effect:             ClosedJobEffectReadOnly,
+				Approval:           ModeAllow,
+				VerifyScriptSHA256: map[string]string{"run.py": goodHash},
+			},
+		},
+	}
+	DefaultApprovalGate.SetPolicyForTest(pol)
+
+	res, _, _, err := DefaultApprovalGate.EvaluateAndGateClosedJob(root, map[string]any{"name": "pinned"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res == nil || res.Name != "pinned" {
+		t.Fatalf("expected resolved closed job, got %+v", res)
 	}
 }

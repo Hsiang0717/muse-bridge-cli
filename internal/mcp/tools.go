@@ -157,6 +157,22 @@ func CallTool(name string, args map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if name == "muse.job_run" {
+		resolved, pol, polHash, err := DefaultApprovalGate.EvaluateAndGateClosedJob(root, args)
+		if err != nil {
+			return "", err
+		}
+		opHash, _ := ComputeOpHash("muse.job_run", root, args)
+		snap, err := startResolvedClosedJob(pol, polHash, root, *resolved, args, strArg(args, "approval_id"), opHash, false)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.Marshal(snap)
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
+	}
 	if err := DefaultApprovalGate.EvaluateAndGate(name, root, args); err != nil {
 		return "", err
 	}
@@ -528,16 +544,11 @@ func startExecJobFromArgs(root string, args map[string]any, approvalID, opHash s
 	})
 }
 
-func startClosedJobFromArgs(pol ApprovalPolicy, policyHash, root string, args map[string]any, approvalID, opHash string, denyOnPolicy bool) (JobSnapshot, error) {
+func startResolvedClosedJob(pol ApprovalPolicy, policyHash, root string, resolved ResolvedClosedJob, args map[string]any, approvalID, opHash string, denyOnPolicy bool) (JobSnapshot, error) {
 	if pol.ClosedJobs != nil && pol.ClosedJobs.MaxConcurrentJobs > 0 {
 		if rc := DefaultJobManager.RunningCount(); rc >= pol.ClosedJobs.MaxConcurrentJobs {
 			return JobSnapshot{}, fmt.Errorf("max_concurrent_jobs reached (%d/%d); wait for a running job to finish or kill one", rc, pol.ClosedJobs.MaxConcurrentJobs)
 		}
-	}
-	rawParams, _ := args["params"].(map[string]any)
-	resolved, err := ResolveClosedJob(pol, root, strArg(args, "name"), rawParams)
-	if err != nil {
-		return JobSnapshot{}, err
 	}
 	if denyOnPolicy {
 		if resolved.Approval == ModeDeny {
@@ -553,10 +564,11 @@ func startClosedJobFromArgs(pol ApprovalPolicy, policyHash, root string, args ma
 	}
 	return DefaultJobManager.Start(JobSpec{
 		Exec: ExecSpec{
-			Argv:    resolved.Argv,
-			Dir:     resolved.Cwd,
-			Timeout: resolved.Timeout,
-			Env:     resolved.Env,
+			Argv:       resolved.Argv,
+			Dir:        resolved.Cwd,
+			Timeout:    resolved.Timeout,
+			Env:        resolved.Env,
+			ReplaceEnv: len(resolved.Template.EnvAllowlist) > 0,
 		},
 		ProjectRoot:   root,
 		Label:         label,
@@ -571,6 +583,15 @@ func startClosedJobFromArgs(pol ApprovalPolicy, policyHash, root string, args ma
 		Notify:        boolArg(args, "notify", true),
 		NotifySession: strArg(args, "notify_session"),
 	})
+}
+
+func startClosedJobFromArgs(pol ApprovalPolicy, policyHash, root string, args map[string]any, approvalID, opHash string, denyOnPolicy bool) (JobSnapshot, error) {
+	rawParams, _ := args["params"].(map[string]any)
+	resolved, err := ResolveClosedJob(pol, root, strArg(args, "name"), rawParams)
+	if err != nil {
+		return JobSnapshot{}, err
+	}
+	return startResolvedClosedJob(pol, policyHash, root, resolved, args, approvalID, opHash, denyOnPolicy)
 }
 
 func toolJobStart(root string, args map[string]any) (string, error) {

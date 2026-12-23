@@ -247,8 +247,9 @@ type EvalOutcome struct {
 	MaxGrantTTL     time.Duration
 	GrantKey        string
 	NotifySession   string
-	Guidance        string
-	PolicyInfo      map[string]any
+	Guidance          string
+	PolicyInfo        map[string]any
+	resolvedClosedJob *ResolvedClosedJob
 }
 
 type approvalNotifyEvent struct {
@@ -1023,6 +1024,7 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 			return out
 		}
 		out.Mode = resolved.Approval
+		out.resolvedClosedJob = &resolved
 		out.TargetDir = resolved.Cwd
 		out.CommandOrPath = strings.Join(resolved.Argv, " ")
 		out.Summary = "closed job " + resolved.Name
@@ -1316,6 +1318,77 @@ func (g *ApprovalGate) EvaluateAndGate(tool, root string, args map[string]any) e
 		g.mu.Unlock()
 		g.dispatchNotify(expiredEvents)
 		return err
+	}
+}
+
+// EvaluateAndGateClosedJob gates muse.job_run and returns the already-resolved
+// closed job spec so CallTool avoids a second ResolveClosedJob call (TOCTOU fix).
+func (g *ApprovalGate) EvaluateAndGateClosedJob(root string, args map[string]any) (*ResolvedClosedJob, ApprovalPolicy, string, error) {
+	const tool = "muse.job_run"
+	if !g.IsToolExposed(tool) {
+		return nil, ApprovalPolicy{}, "", fmt.Errorf("unknown tool: %s", tool)
+	}
+	opHash, err := ComputeOpHash(tool, root, args)
+	if err != nil {
+		return nil, ApprovalPolicy{}, "", err
+	}
+
+	g.mu.Lock()
+	now := time.Now()
+	expiredEvents := g.pruneLocked(now)
+
+	if aid := strings.TrimSpace(strArg(args, "approval_id")); aid != "" {
+		err := g.consumeApprovalLocked(aid, opHash, now)
+		pol := g.policy
+		polHash := g.policyHash
+		g.mu.Unlock()
+		g.dispatchNotify(expiredEvents)
+		if err != nil {
+			return nil, ApprovalPolicy{}, "", err
+		}
+		rawParams, _ := args["params"].(map[string]any)
+		resolved, rerr := ResolveClosedJob(pol, root, strArg(args, "name"), rawParams)
+		if rerr != nil {
+			return nil, ApprovalPolicy{}, "", rerr
+		}
+		return &resolved, pol, polHash, nil
+	}
+
+	out := g.evaluateLocked(tool, root, args)
+	out.NotifySession = strings.TrimSpace(strArg(args, "notify_session"))
+	pol := g.policy
+	polHash := g.policyHash
+	switch out.Mode {
+	case ModeAllow:
+		if g.policy.Defaults.AuditAllow {
+			RecordApprovalAudit(ApprovalAuditRecord{
+				Event: "allow", Tool: tool, Risk: out.Risk, RuleID: out.RuleID, Project: root, Summary: out.Summary,
+			})
+		}
+		g.mu.Unlock()
+		g.dispatchNotify(expiredEvents)
+		return out.resolvedClosedJob, pol, polHash, nil
+
+	case ModeDeny:
+		RecordApprovalAudit(ApprovalAuditRecord{
+			Event: "deny", Tool: tool, Risk: out.Risk, RuleID: out.RuleID, Project: root, Summary: out.Summary, Reason: out.Guidance,
+		})
+		g.mu.Unlock()
+		g.dispatchNotify(expiredEvents)
+		return nil, ApprovalPolicy{}, "", &ApprovalError{
+			Code:       "approval_denied",
+			Summary:    out.Summary,
+			Risk:       out.Risk,
+			RuleID:     out.RuleID,
+			Guidance:   out.Guidance,
+			PolicyInfo: out.PolicyInfo,
+		}
+
+	default:
+		err := g.createPendingLocked(tool, root, opHash, out, nil, args, now)
+		g.mu.Unlock()
+		g.dispatchNotify(expiredEvents)
+		return nil, ApprovalPolicy{}, "", err
 	}
 }
 

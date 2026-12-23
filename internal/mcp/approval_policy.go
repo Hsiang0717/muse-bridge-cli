@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -730,6 +731,93 @@ func DiffPolicies(oldP, newP ApprovalPolicy) []PolicyDiffItem {
 		}
 		add("closed_jobs.retain_duration", oldRet, newRet, "neutral")
 		add("closed_jobs.max_retained", fmt.Sprint(oldMax), fmt.Sprint(newMax), "neutral")
+
+		var oldJobs, newJobs map[string]ClosedJobTemplate
+		if oldP.ClosedJobs != nil {
+			oldJobs = oldP.ClosedJobs.Jobs
+		}
+		if newP.ClosedJobs != nil {
+			newJobs = newP.ClosedJobs.Jobs
+		}
+		if len(oldJobs) > 0 || len(newJobs) > 0 {
+			nameSet := make(map[string]struct{}, len(oldJobs)+len(newJobs))
+			for n := range oldJobs {
+				nameSet[n] = struct{}{}
+			}
+			for n := range newJobs {
+				nameSet[n] = struct{}{}
+			}
+			names := make([]string, 0, len(nameSet))
+			for n := range nameSet {
+				names = append(names, n)
+			}
+			sort.Strings(names)
+			tplSummary := func(t ClosedJobTemplate) string {
+				appr := t.Approval
+				if appr == "" {
+					if t.Effect == ClosedJobEffectMutating {
+						appr = ModeAsk
+					} else {
+						appr = ModeAllow
+					}
+				}
+				return fmt.Sprintf("effect=%s approval=%s argv=%s", t.Effect, appr, strings.Join(t.Argv, " "))
+			}
+			for _, n := range names {
+				ot, okO := oldJobs[n]
+				nt, okN := newJobs[n]
+				field := "closed_jobs.jobs." + n
+				switch {
+				case !okO && okN:
+					delta := "neutral"
+					if nt.Effect == ClosedJobEffectMutating || nt.Approval == ModeAllow {
+						delta = "higher"
+					}
+					add(field, "(none)", tplSummary(nt), delta)
+				case okO && !okN:
+					add(field, tplSummary(ot), "(removed)", "lower")
+				default:
+					ob, _ := json.Marshal(ot)
+					nb, _ := json.Marshal(nt)
+					if string(ob) != string(nb) {
+						delta := "neutral"
+						oAppr, nAppr := ot.Approval, nt.Approval
+						if oAppr == "" {
+							if ot.Effect == ClosedJobEffectMutating {
+								oAppr = ModeAsk
+							} else {
+								oAppr = ModeAllow
+							}
+						}
+						if nAppr == "" {
+							if nt.Effect == ClosedJobEffectMutating {
+								nAppr = ModeAsk
+							} else {
+								nAppr = ModeAllow
+							}
+						}
+						if d := modeRiskDelta(oAppr, nAppr); d != "neutral" {
+							delta = d
+						} else if ot.Effect != nt.Effect {
+							if nt.Effect == ClosedJobEffectMutating {
+								delta = "higher"
+							} else {
+								delta = "lower"
+							}
+						} else {
+							delta = "higher"
+						}
+						before := tplSummary(ot)
+						after := tplSummary(nt)
+						if before == after {
+							before = string(ob)
+							after = string(nb)
+						}
+						add(field, before, after, delta)
+					}
+				}
+			}
+		}
 	}
 	return items
 }

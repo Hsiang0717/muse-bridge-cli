@@ -11,8 +11,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -66,17 +68,61 @@ func rotateApprovalAuditLocked(path string) {
 	_ = os.Rename(path, path+".1")
 }
 
+func readLastAuditHash(path string) string {
+	candidates := []string{path, path + ".1"}
+	for _, p := range candidates {
+		f, err := os.Open(p)
+		if err != nil {
+			continue
+		}
+		info, err := f.Stat()
+		if err != nil || info.Size() == 0 {
+			_ = f.Close()
+			continue
+		}
+		const maxTail = int64(64 << 10)
+		size := info.Size()
+		start := int64(0)
+		if size > maxTail {
+			start = size - maxTail
+		}
+		if _, err := f.Seek(start, io.SeekStart); err != nil {
+			_ = f.Close()
+			continue
+		}
+		buf, err := io.ReadAll(f)
+		_ = f.Close()
+		if err != nil || len(buf) == 0 {
+			continue
+		}
+		lines := strings.Split(string(buf), "\n")
+		for i := len(lines) - 1; i >= 0; i-- {
+			line := strings.TrimSpace(lines[i])
+			if line == "" {
+				continue
+			}
+			var rec struct {
+				Hash string `json:"hash"`
+			}
+			if json.Unmarshal([]byte(line), &rec) == nil && rec.Hash != "" {
+				return rec.Hash
+			}
+		}
+	}
+	return ""
+}
+
 // RecordApprovalAudit appends one redacted, hash-chained JSONL audit entry.
 func RecordApprovalAudit(rec ApprovalAuditRecord) {
 	approvalAuditMu.Lock()
 	defer approvalAuditMu.Unlock()
 
 	dir := cfg.EnsureMuseHomeDir()
+	p := approvalAuditPath(dir)
 	if approvalAuditDir != dir {
 		approvalAuditDir = dir
-		approvalAuditLastHash = ""
+		approvalAuditLastHash = readLastAuditHash(p)
 	}
-	p := approvalAuditPath(dir)
 	rotateApprovalAuditLocked(p)
 
 	if rec.Time == "" {

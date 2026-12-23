@@ -8,7 +8,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -123,6 +125,7 @@ type ClosedJobTemplate struct {
 	AllowGrant         *bool                     `json:"allow_grant,omitempty"`
 	Timeout            string                    `json:"timeout,omitempty"`
 	IdleTimeout        string                    `json:"idle_timeout,omitempty"`
+	VerifyBinSHA256    string                    `json:"verify_bin_sha256,omitempty"`
 	VerifyScriptSHA256 map[string]string         `json:"verify_script_sha256,omitempty"`
 	Params             map[string]ClosedJobParam `json:"params,omitempty"`
 }
@@ -139,10 +142,55 @@ type ClosedJobParam struct {
 	Max                  *int     `json:"max,omitempty"`
 	MaxLen               int      `json:"max_len,omitempty"`
 	AllowDot             bool     `json:"allow_dot,omitempty"`
+	AllowLeadingDash     bool     `json:"allow_leading_dash,omitempty"`
 	MustExist            bool     `json:"must_exist,omitempty"`
 	RejectSymlinks       bool     `json:"reject_symlinks,omitempty"`
 	RejectSensitive      *bool    `json:"reject_sensitive,omitempty"`
 	RejectAutoExecConfig bool     `json:"reject_auto_exec_config,omitempty"`
+}
+
+var (
+	interpreterInlineEvalFlags = map[string]bool{
+		"-c": true, "-e": true, "--eval": true, "-r": true,
+	}
+	knownInterpreterStems = map[string]bool{
+		"python": true, "python3": true, "node": true, "ruby": true,
+		"perl": true, "uv": true, "go": true, "dotnet": true, "php": true,
+	}
+	inlineEvalInterpreterStems = map[string]bool{
+		"python": true, "python3": true, "node": true, "ruby": true,
+		"perl": true, "php": true,
+	}
+)
+
+func closedJobBinaryStem(bin string) string {
+	base := strings.ToLower(filepath.Base(strings.TrimSpace(bin)))
+	return strings.TrimSuffix(base, ".exe")
+}
+
+func isInterpreterBinary(bin string) bool {
+	stem := closedJobBinaryStem(bin)
+	if knownInterpreterStems[stem] {
+		return true
+	}
+	return strings.HasPrefix(stem, "python3.") || strings.HasPrefix(stem, "python2.")
+}
+
+func isInlineEvalInterpreter(bin string) bool {
+	stem := closedJobBinaryStem(bin)
+	if inlineEvalInterpreterStems[stem] {
+		return true
+	}
+	return strings.HasPrefix(stem, "python3.") || strings.HasPrefix(stem, "python2.")
+}
+
+func isHexSHA256(s string) bool {
+	h := strings.TrimSpace(strings.ToLower(s))
+	if len(h) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(h)
+	return err == nil
 }
 
 func isForbiddenClosedJobBinary(bin string) bool {
@@ -315,9 +363,25 @@ func ValidateClosedJobsPolicy(
 				addErr("empty_enum", pf+".enum", 0, i18n.T("enum 參數必須列出至少一個允許值"))
 			}
 		}
+		if isInlineEvalInterpreter(tpl.Argv[0]) {
+			for _, a := range tpl.Argv[1:] {
+				if interpreterInlineEvalFlags[strings.ToLower(strings.TrimSpace(a))] {
+					addErr("forbidden_interpreter_eval", field+".argv", 0,
+						fmt.Sprintf(i18n.T("closed job 禁止透過直譯器內聯執行旗標 %q"), a))
+					break
+				}
+			}
+		}
+		if isInterpreterBinary(tpl.Argv[0]) && len(tpl.VerifyScriptSHA256) == 0 {
+			addWarn("closed_job_interpreter_unpinned", field+".argv[0]",
+				i18n.T("直譯器型 closed job 建議設定 verify_script_sha256 以防止腳本被竄改"))
+		}
+		if strings.TrimSpace(tpl.VerifyBinSHA256) != "" && !isHexSHA256(tpl.VerifyBinSHA256) {
+			addErr("invalid_bin_sha256", field+".verify_bin_sha256", 0,
+				i18n.T("verify_bin_sha256 必須是 64 字元 SHA-256 hex"))
+		}
 		for scriptPath, hash := range tpl.VerifyScriptSHA256 {
-			h := strings.TrimSpace(strings.ToLower(hash))
-			if len(h) != 64 {
+			if !isHexSHA256(hash) {
 				addErr("invalid_script_sha256", field+".verify_script_sha256."+scriptPath, 0,
 					i18n.T("verify_script_sha256 必須是 64 字元 SHA-256 hex"))
 			}
@@ -405,6 +469,35 @@ func filterEnvAllowlist(base, allow []string) []string {
 	return out
 }
 
+func rejectSymlinksUnderRoot(rootDir, candidate string) error {
+	normRoot, err := cfg.NormalizePath(rootDir)
+	if err != nil {
+		normRoot = filepath.Clean(rootDir)
+	}
+	normCand, err := cfg.NormalizePath(candidate)
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(normRoot, normCand)
+	if err != nil || rel == "." {
+		return nil
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil
+	}
+	cur := normRoot
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		if info, lerr := os.Lstat(cur); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlink paths are rejected: %q", cur)
+		}
+	}
+	return nil
+}
+
 func resolveAndValidateClosedJobPath(projectRoot, raw string, spec ClosedJobParam) (string, error) {
 	if strings.HasPrefix(raw, "-") {
 		return "", fmt.Errorf("path parameter must not start with '-' (argument injection rejected)")
@@ -424,34 +517,82 @@ func resolveAndValidateClosedJobPath(projectRoot, raw string, spec ClosedJobPara
 			return "", fmt.Errorf("rel_dir escapes project root: %q", raw)
 		}
 	}
-	full, err := ResolveInRoot(projectRoot, raw)
-	if err != nil {
-		return "", err
-	}
-	if spec.RejectSymlinks {
+	var full string
+	if len(spec.AllowedRoots) > 0 && spec.Type != "rel_dir" {
 		candidate := raw
 		if !filepath.IsAbs(candidate) {
 			candidate = filepath.Join(projectRoot, raw)
 		}
-		if info, lerr := os.Lstat(candidate); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
-			return "", fmt.Errorf("symlink paths are rejected: %q", raw)
+		normCand, nerr := cfg.NormalizePath(candidate)
+		if nerr != nil {
+			return "", fmt.Errorf("invalid path %q: %w", raw, nerr)
 		}
-	}
-	if len(spec.AllowedRoots) > 0 {
-		inAllowed := false
+		canonCand, cerr := cfg.CanonicalizePath(normCand)
+		if cerr != nil {
+			return "", fmt.Errorf("path escapes allowed_roots: %q", raw)
+		}
+		matchedRoot := ""
+		matchedNormRoot := ""
 		for _, ar := range spec.AllowedRoots {
 			expanded := expandProjectRootPlaceholder(ar, projectRoot)
-			canonAR, aerr := cfg.CanonicalizePath(expanded)
-			if aerr != nil {
+			normAR, naerr := cfg.NormalizePath(expanded)
+			if naerr != nil {
+				normAR = filepath.Clean(expanded)
+			}
+			canonAR, caerr := cfg.CanonicalizePath(expanded)
+			if caerr != nil {
 				continue
 			}
-			if cfg.IsWithinRoot(canonAR, full) {
-				inAllowed = true
+			if cfg.IsWithinRoot(canonAR, canonCand) {
+				matchedRoot = canonAR
+				matchedNormRoot = normAR
 				break
 			}
 		}
-		if !inAllowed {
+		if matchedRoot == "" {
 			return "", fmt.Errorf("path %q is outside allowed_roots for this job", raw)
+		}
+		if spec.RejectSymlinks {
+			if cfg.IsWithinRoot(matchedNormRoot, normCand) {
+				if err := rejectSymlinksUnderRoot(matchedNormRoot, normCand); err != nil {
+					return "", err
+				}
+			} else if err := rejectSymlinksUnderRoot(matchedRoot, normCand); err != nil {
+				return "", err
+			}
+		}
+		full = canonCand
+	} else {
+		candidate := raw
+		if !filepath.IsAbs(candidate) {
+			candidate = filepath.Join(projectRoot, raw)
+		}
+		if spec.RejectSymlinks {
+			if err := rejectSymlinksUnderRoot(projectRoot, candidate); err != nil {
+				return "", err
+			}
+		}
+		var err error
+		full, err = ResolveInRoot(projectRoot, raw)
+		if err != nil {
+			return "", err
+		}
+		if len(spec.AllowedRoots) > 0 {
+			inAllowed := false
+			for _, ar := range spec.AllowedRoots {
+				expanded := expandProjectRootPlaceholder(ar, projectRoot)
+				canonAR, aerr := cfg.CanonicalizePath(expanded)
+				if aerr != nil {
+					continue
+				}
+				if cfg.IsWithinRoot(canonAR, full) {
+					inAllowed = true
+					break
+				}
+			}
+			if !inAllowed {
+				return "", fmt.Errorf("path %q is outside allowed_roots for this job", raw)
+			}
 		}
 	}
 	rejectSensitive := true
@@ -536,6 +677,12 @@ func ResolveClosedJob(p ApprovalPolicy, projectRoot, name string, rawParams map[
 				val = v
 			case float64:
 				if spec.Type == "int" {
+					if math.IsNaN(v) || math.IsInf(v, 0) || math.Trunc(v) != v {
+						return ResolvedClosedJob{}, fmt.Errorf("parameter %q must be an integer (got %v)", pName, v)
+					}
+					if v < float64(math.MinInt) || v > float64(math.MaxInt) {
+						return ResolvedClosedJob{}, fmt.Errorf("parameter %q integer out of range", pName)
+					}
 					val = strconv.Itoa(int(v))
 				} else {
 					return ResolvedClosedJob{}, fmt.Errorf("parameter %q must be a string", pName)
@@ -564,7 +711,9 @@ func ResolveClosedJob(p ApprovalPolicy, projectRoot, name string, rawParams map[
 		}
 		switch spec.Type {
 		case "string":
-			// validated by max_len/pattern/NUL
+			if !spec.AllowLeadingDash && strings.HasPrefix(val, "-") {
+				return ResolvedClosedJob{}, fmt.Errorf("parameter %q must not start with '-' (argument injection rejected)", pName)
+			}
 		case "int":
 			n, err := strconv.Atoi(val)
 			if err != nil {
@@ -600,11 +749,27 @@ func ResolveClosedJob(p ApprovalPolicy, projectRoot, name string, rawParams map[
 	}
 
 	// Substitute placeholders safely element-by-element (never via shell).
-	argv := make([]string, len(tpl.Argv))
+	// Unset optional parameters represented as standalone "{{param}}" or
+	// "--flag={{param}}" are omitted rather than injecting empty strings.
+	argv := make([]string, 0, len(tpl.Argv))
 	for i, elem := range tpl.Argv {
 		if i == 0 {
-			argv[i] = elem
+			argv = append(argv, elem)
 			continue
+		}
+		matches := closedJobPlaceholderRE.FindAllStringSubmatch(elem, -1)
+		if len(matches) == 1 {
+			pn := matches[0][1]
+			if _, present := resolvedParams[pn]; !present {
+				if elem == matches[0][0] {
+					continue
+				}
+				if strings.HasPrefix(elem, "-") {
+					if eq := strings.IndexByte(elem, '='); eq > 0 && elem[eq+1:] == matches[0][0] {
+						continue
+					}
+				}
+			}
 		}
 		replaced := closedJobPlaceholderRE.ReplaceAllStringFunc(elem, func(m string) string {
 			sub := closedJobPlaceholderRE.FindStringSubmatch(m)
@@ -613,10 +778,38 @@ func ResolveClosedJob(p ApprovalPolicy, projectRoot, name string, rawParams map[
 			}
 			return m
 		})
-		argv[i] = replaced
+		argv = append(argv, replaced)
 	}
 	if err := validateArgvSafety(argv); err != nil {
 		return ResolvedClosedJob{}, err
+	}
+
+	// Pin argv[0] to an absolute path when resolvable, and verify its SHA-256
+	// when verify_bin_sha256 is configured (fail-closed).
+	binPath := argv[0]
+	if !filepath.IsAbs(binPath) {
+		if found, lerr := exec.LookPath(binPath); lerr == nil {
+			binPath = found
+		} else if strings.TrimSpace(tpl.VerifyBinSHA256) != "" {
+			return ResolvedClosedJob{}, fmt.Errorf("verify_bin_sha256: executable %q not found: %w", argv[0], lerr)
+		}
+	}
+	if abs, aerr := filepath.Abs(binPath); aerr == nil && filepath.IsAbs(binPath) {
+		binPath = abs
+	}
+	if filepath.IsAbs(binPath) {
+		argv[0] = binPath
+	}
+	if wantBinHash := strings.TrimSpace(tpl.VerifyBinSHA256); wantBinHash != "" {
+		binData, rerr := os.ReadFile(binPath)
+		if rerr != nil {
+			return ResolvedClosedJob{}, fmt.Errorf("verify_bin_sha256 read %q: %w", binPath, rerr)
+		}
+		sum := sha256.Sum256(binData)
+		gotHash := hex.EncodeToString(sum[:])
+		if !strings.EqualFold(gotHash, wantBinHash) {
+			return ResolvedClosedJob{}, fmt.Errorf("verify_bin_sha256 mismatch for %q (expected %s, got %s)", binPath, wantBinHash, gotHash)
+		}
 	}
 
 	// Verify pinned script SHA-256 hashes right before execution (fail-closed).

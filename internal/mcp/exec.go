@@ -158,8 +158,9 @@ type ExecSpec struct {
 	Shell   string // "", "cmd", "pwsh", "sh"
 	Dir     string
 	Stdin   string
-	Timeout time.Duration
-	Env     []string
+	Timeout    time.Duration
+	Env        []string
+	ReplaceEnv bool // when true, use sanitizeExecEnv(Env) instead of appending to os.Environ()
 }
 
 // ExecResult is the structured output of RunExecSpec.
@@ -416,11 +417,15 @@ func buildExecCmd(spec ExecSpec) (*exec.Cmd, func(), error) {
 	if spec.Dir != "" {
 		cmd.Dir = spec.Dir
 	}
-	baseEnv := sanitizeExecEnv(os.Environ())
-	if len(spec.Env) > 0 {
-		cmd.Env = append(baseEnv, spec.Env...)
+	if spec.ReplaceEnv {
+		cmd.Env = sanitizeExecEnv(spec.Env)
 	} else {
-		cmd.Env = baseEnv
+		baseEnv := sanitizeExecEnv(os.Environ())
+		if len(spec.Env) > 0 {
+			cmd.Env = append(baseEnv, spec.Env...)
+		} else {
+			cmd.Env = baseEnv
+		}
 	}
 	prepareProcTree(cmd)
 	return cmd, cleanup, nil
