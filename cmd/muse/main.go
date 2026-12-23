@@ -193,11 +193,24 @@ func cmdStatus() int {
 		}
 		fmt.Printf(" %s %s\t%s\n", mark, p.Name, p.Path)
 	}
-	fmt.Println(i18n.T("version: 執行中"), buildVersion)
+	fmt.Println(i18n.T("version: CLI"), buildVersion)
+	pr := mcp.ProbeFileMCPDetail("", mcp.ReadExistingAdminToken())
+	if pr.Reachable && pr.Status.Version != "" {
+		fmt.Printf("%s %s (pid %d)\n", i18n.T("version: daemon"), pr.Status.Version, pr.Status.PID)
+	} else if pr.Reachable {
+		fmt.Printf("%s (unknown, pid %d)\n", i18n.T("version: daemon"), pr.Status.PID)
+	} else {
+		fmt.Println(i18n.T("version: daemon (未連線)"))
+	}
 	if dv := mcp.DiskVersion(config.ExeDir()); dv != "" {
 		fmt.Println(i18n.T("version: 磁碟上"), dv)
 		if banner := mcp.UpdateBannerText(buildVersion, dv); banner != "" {
 			fmt.Println(i18n.T("注意:"), banner)
+		}
+		if pr.Reachable && pr.Status.Version != "" && pr.Status.Version != dv {
+			if banner := mcp.UpdateBannerText(pr.Status.Version, dv); banner != "" {
+				fmt.Println(i18n.T("注意:"), banner)
+			}
 		}
 	} else {
 		fmt.Println(i18n.T("version: 磁碟上 (未記錄，muse update 後寫入)"))

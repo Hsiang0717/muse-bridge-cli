@@ -257,6 +257,19 @@ func TestMergedJobAndExposureGating(t *testing.T) {
 		t.Fatal("muse.job_templates and muse.job_run must be exposed when closed jobs enabled")
 	}
 
+	// Unknown or removed tools must fail closed before reaching the approval gate.
+	for _, unknown := range []string{"muse.job_list", "muse.job_kill", "muse.job_draft_set", "muse.nonexistent"} {
+		if DefaultApprovalGate.IsToolExposed(unknown) {
+			t.Fatalf("unknown/removed tool %q must not be exposed", unknown)
+		}
+		if _, err := CallTool(unknown, map[string]any{}); err == nil || !strings.Contains(err.Error(), "unknown tool") {
+			t.Fatalf("CallTool(%q) err = %v, want unknown tool error", unknown, err)
+		}
+	}
+	if pend := DefaultApprovalGate.ListPending(); len(pend) != 0 {
+		t.Fatalf("unknown tool calls must not enqueue pending approvals, got %d", len(pend))
+	}
+
 	// Action-aware security classification for muse.job and muse.job_draft.
 	DefaultApprovalGate.mu.Lock()
 	readOut := DefaultApprovalGate.evaluateLocked("muse.job", dir, map[string]any{"action": "list"})

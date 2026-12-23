@@ -646,6 +646,9 @@ var lookPathHC = func() (string, error) {
 
 // IsToolExposed reports whether tool is exposed in tools/list and callable.
 func (g *ApprovalGate) IsToolExposed(name string) bool {
+	if !isKnownMCPTool(name) {
+		return false
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.ensureInitLocked()
