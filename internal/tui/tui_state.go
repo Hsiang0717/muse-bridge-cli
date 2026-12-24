@@ -266,6 +266,7 @@ type tuiOverlayState struct {
 	shortcutsOffset int
 	sidebarOpen     bool
 	hc              session.HCStatus
+	git             gitStatus
 	files           []projectFile
 	filesRoot       string
 	filesLoading    bool

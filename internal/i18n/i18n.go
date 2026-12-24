@@ -225,6 +225,12 @@ var Locales = map[string]Locale{
 			"sidebar.too_narrow":  "終端寬度需 >= %d 欄才可展開側欄（目前 %d）",
 			"sidebar.opened":      "側欄已展開（Ctrl+B 收合）",
 			"sidebar.closed":      "側欄已收合",
+			"sidebar.mcp.running_daemon":  "MCP :8765 (daemon)",
+			"sidebar.mcp.running":         "MCP :8765 (執行中)",
+			"sidebar.mcp.running_noserve": "MCP :8765 (無 Serve)",
+			"sidebar.mcp.busy":            "MCP :8765 (已被占用)",
+			"sidebar.mcp.stopped":         "MCP 未啟動",
+			"sidebar.mcp.idle":            "MCP 尚未啟動",
 
 			// Lang command
 			"lang.usage":   "用法: /settings lang %s",
@@ -334,6 +340,12 @@ var Locales = map[string]Locale{
 			"sidebar.too_narrow":  "Terminal width >= %d required for sidebar (current %d)",
 			"sidebar.opened":      "Sidebar opened (Ctrl+B to hide)",
 			"sidebar.closed":      "Sidebar hidden",
+			"sidebar.mcp.running_daemon":  "MCP :8765 (daemon)",
+			"sidebar.mcp.running":         "MCP :8765 (running)",
+			"sidebar.mcp.running_noserve": "MCP :8765 (no Serve)",
+			"sidebar.mcp.busy":            "MCP :8765 (in use)",
+			"sidebar.mcp.stopped":         "MCP not started",
+			"sidebar.mcp.idle":            "MCP idle",
 
 			// Lang command
 			"lang.usage":   "Usage: /settings lang %s",

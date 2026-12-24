@@ -38,9 +38,10 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 			m.setNotice(i18n.T("切換專案失敗: ") + err.Error())
 		} else {
 			m.files, m.filesRoot = nil, ""
+			m.git = gitStatus{root: path}
 			m.setNotice(i18n.T("已切換專案: ") + path + i18n.T("（file MCP 根目錄已跟隨）"))
 			m.refresh()
-			return tea.Batch(initSessionCmd(m.sender), hcStatusCmd())
+			return tea.Batch(initSessionCmd(m.sender), hcStatusCmd(), gitStatusCmd(path))
 		}
 	case "/session":
 		return m.sessionSlash(parts)

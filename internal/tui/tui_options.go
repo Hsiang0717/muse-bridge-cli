@@ -50,7 +50,7 @@ func (m *tuiModel) optionVisibleCount() int {
 	}
 	n := min(len(m.activeOptions.options), optionVisibleMax)
 	chrome := 2 + m.composerChromeRows() + m.bannerRows()
-	if maxRows := m.height - chrome - m.queueDockRows() - m.draftRowCount() - 2; n > maxRows {
+	if maxRows := m.height - chrome - m.pinnedApprovalRows() - m.queueDockRows() - m.draftRowCount() - 2; n > maxRows {
 		n = max(maxRows, 1)
 	}
 	return n

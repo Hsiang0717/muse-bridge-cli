@@ -17,65 +17,42 @@ import (
 	"muse/internal/session"
 )
 
-// approvalBox renders the real picker: server options, ←/→ + Enter.
-// Inner width is capped to the viewport so the border never
-// overflows; long titles/details/options wrap inside the box.
-func (m *tuiModel) approvalBox() string {
-	selIdx := m.selectedOfficialPendingIndex()
-	a := m.pending[selIdx]
-	inner := max(m.view.Width()-4, 20) // border 2 + padding 2
+// approvalInnerWidth computes the wrapped content width inside a rounded
+// approval box (border 2 + padding 2 = 4 horizontal cols).
+func approvalInnerWidth(w int) int {
+	if w <= 0 {
+		return 20
+	}
+	if w < 24 {
+		return max(w-4, 1)
+	}
+	return w - 4
+}
+
+// pendingListWindow returns the [start, end) slice of a pending approval list
+// centered around selIdx with at most maxRows visible entries.
+func pendingListWindow(total, selIdx, maxRows int) (start, end int) {
+	if total <= 0 || maxRows <= 0 {
+		return 0, 0
+	}
+	if total <= maxRows {
+		return 0, total
+	}
+	start = selIdx - maxRows/2
+	if start < 0 {
+		start = 0
+	}
+	if start+maxRows > total {
+		start = total - maxRows
+	}
+	return start, min(total, start+maxRows)
+}
+
+// wrapOptionSegments flows styled option segments onto lines bounded by inner.
+func wrapOptionSegments(segments []string, inner int) []string {
 	var lines []string
-	countBadge := i18n.Tf("待確認：官方 %d 件 / 本機 %d 件", len(m.pending), len(m.localPending))
-	lines = append(lines, wrapLine(warnStyle.Render(i18n.T("[官方雲端 · 付款／帳密／對外連線]"))+"  "+subtleStyle.Render(countBadge), inner)...)
-	if len(m.pending) > 1 {
-		posBadge := i18n.Tf("第 %d / %d 筆", selIdx+1, len(m.pending))
-		lines = append(lines, wrapLine(accentStyle.Render(posBadge), inner)...)
-		const maxListRows = 5
-		start := 0
-		if len(m.pending) > maxListRows {
-			start = selIdx - maxListRows/2
-			if start < 0 {
-				start = 0
-			}
-			if start+maxListRows > len(m.pending) {
-				start = len(m.pending) - maxListRows
-			}
-		}
-		end := min(len(m.pending), start+maxListRows)
-		summaryCap := max(inner-12, 16)
-		for i := start; i < end; i++ {
-			item := m.pending[i]
-			title := strings.Join(strings.Fields(session.SanitizeDisplayText(item.Title)), " ")
-			if r := []rune(title); len(r) > summaryCap {
-				title = string(r[:summaryCap-1]) + "…"
-			}
-			rowText := fmt.Sprintf("%d. %s", i+1, title)
-			if i == selIdx {
-				lines = append(lines, wrapLine(selectedRowStyle.Render(" › "+rowText+" "), inner)...)
-			} else {
-				lines = append(lines, wrapLine(subtleStyle.Render("   "+rowText), inner)...)
-			}
-		}
-		if start > 0 || end < len(m.pending) {
-			lines = append(lines, wrapLine(subtleStyle.Render(i18n.Tf("   （另有 %d 筆未展開，用 [ / ] 或 PgUp/PgDn 切換）", len(m.pending)-(end-start))), inner)...)
-		}
-	}
-	lines = append(lines, wrapLine(warnStyle.Render(i18n.T("⚠ 核准請求: "))+accentStyle.Render(session.SanitizeDisplayText(a.Title)), inner)...)
-	if m.pickerDetail && a.Detail != "" {
-		for _, dl := range strings.Split(session.SanitizeDisplayText(a.Detail), "\n") {
-			lines = append(lines, wrapLine(dl, inner)...)
-		}
-	}
-	// Options flow onto multiple lines when they don't fit one row.
 	row := ""
-	for i, opt := range a.Options {
-		var seg string
-		num := fmt.Sprintf("[%d]", i+1)
-		if i == m.pickerIdx {
-			seg = selectedRowStyle.Render(" › " + num + " " + session.SanitizeDisplayText(opt.Label) + " ")
-		} else {
-			seg = optionNumStyle.Render(num) + " " + statusStyle.Render(session.SanitizeDisplayText(opt.Label))
-		}
+	for _, seg := range segments {
 		if row != "" && lipgloss.Width(row)+2+lipgloss.Width(seg) > inner {
 			lines = append(lines, row)
 			row = ""
@@ -88,12 +65,240 @@ func (m *tuiModel) approvalBox() string {
 	if row != "" {
 		lines = append(lines, wrapLine(row, inner)...)
 	}
+	return lines
+}
+
+// capApprovalBoxLines renders an approval modal into exactly maxRows terminal
+// lines, each truncated to width, keeping the header badge (head[0]) and
+// options/confirm/footer (tail) pinned when middle detail must be elided.
+func capApprovalBoxLines(head, body, tail []string, width, maxRows int) string {
+	if maxRows <= 0 {
+		return ""
+	}
+	if width <= 0 {
+		width = 80
+	}
+	if maxRows <= 2 {
+		pickFirst := func(slices ...[]string) string {
+			for _, sl := range slices {
+				if len(sl) > 0 {
+					return sl[0]
+				}
+			}
+			return ""
+		}
+		line0 := truncateLine(pickFirst(head, body, tail), width)
+		if maxRows == 1 {
+			return line0
+		}
+		line1 := ""
+		switch {
+		case len(tail) > 0:
+			line1 = tail[0]
+		case len(body) > 0:
+			line1 = body[len(body)-1]
+		case len(head) > 1:
+			line1 = head[1]
+		}
+		return line0 + "\n" + truncateLine(line1, width)
+	}
+
+	innerMax := maxRows - 2
+	inner := approvalInnerWidth(width)
+	selected := make([]string, 0, innerMax)
+	if len(head)+len(body)+len(tail) <= innerMax {
+		selected = append(selected, head...)
+		selected = append(selected, body...)
+		selected = append(selected, tail...)
+	} else {
+		headKeep := 0
+		if len(head) > 0 && innerMax > 0 {
+			headKeep = 1
+		}
+		rem := innerMax - headKeep
+		tailKeep := min(len(tail), rem)
+		midAvail := rem - tailKeep
+
+		selected = append(selected, head[:headKeep]...)
+		if midAvail > 0 {
+			mid := make([]string, 0, len(head)-headKeep+len(body))
+			if headKeep < len(head) {
+				mid = append(mid, head[headKeep:]...)
+			}
+			mid = append(mid, body...)
+			switch {
+			case len(mid) <= midAvail:
+				selected = append(selected, mid...)
+			case midAvail == 1:
+				selected = append(selected, subtleStyle.Render("…"))
+			default:
+				selected = append(selected, mid[:midAvail-1]...)
+				selected = append(selected, subtleStyle.Render("…"))
+			}
+		}
+		selected = append(selected, tail[:tailKeep]...)
+	}
+
+	bStyle := borderWarnStyle
+	dashes := max(width-2, 0)
+	out := make([]string, 0, maxRows)
+	out = append(out, truncateLine(bStyle.Render("╭"+strings.Repeat("─", dashes)+"╮"), width))
+	for i := 0; i < innerMax; i++ {
+		line := ""
+		if i < len(selected) {
+			line = selected[i]
+		}
+		if inner > 0 {
+			c := truncateLine(line, inner)
+			if pad := inner - lipgloss.Width(c); pad > 0 {
+				c += strings.Repeat(" ", pad)
+			}
+			out = append(out, truncateLine(bStyle.Render("│")+" "+c+" "+bStyle.Render("│"), width))
+		} else {
+			out = append(out, truncateLine(bStyle.Render("│")+line+bStyle.Render("│"), width))
+		}
+	}
+	out = append(out, truncateLine(bStyle.Render("╰"+strings.Repeat("─", dashes)+"╯"), width))
+	return strings.Join(out, "\n")
+}
+
+// approvalBoxSections builds head (badge), body (multi-pending list, title,
+// detail), and tail (options, footer) for the active official cloud approval.
+func (m *tuiModel) approvalBoxSections(inner int) (head, body, tail []string) {
+	selIdx := m.selectedOfficialPendingIndex()
+	a := m.pending[selIdx]
+	countBadge := i18n.Tf("待確認：官方 %d 件 / 本機 %d 件", len(m.pending), len(m.localPending))
+	head = append(head, wrapLine(warnStyle.Render(i18n.T("[官方雲端 · 付款／帳密／對外連線]"))+"  "+subtleStyle.Render(countBadge), inner)...)
+	if len(m.pending) > 1 {
+		posBadge := i18n.Tf("第 %d / %d 筆", selIdx+1, len(m.pending))
+		body = append(body, wrapLine(accentStyle.Render(posBadge), inner)...)
+		const maxListRows = 5
+		start, end := pendingListWindow(len(m.pending), selIdx, maxListRows)
+		summaryCap := max(inner-12, 16)
+		for i := start; i < end; i++ {
+			item := m.pending[i]
+			title := strings.Join(strings.Fields(session.SanitizeDisplayText(item.Title)), " ")
+			if r := []rune(title); len(r) > summaryCap {
+				title = string(r[:summaryCap-1]) + "…"
+			}
+			rowText := fmt.Sprintf("%d. %s", i+1, title)
+			if i == selIdx {
+				body = append(body, wrapLine(selectedRowStyle.Render(" › "+rowText+" "), inner)...)
+			} else {
+				body = append(body, wrapLine(subtleStyle.Render("   "+rowText), inner)...)
+			}
+		}
+		if start > 0 || end < len(m.pending) {
+			body = append(body, wrapLine(subtleStyle.Render(i18n.Tf("   （另有 %d 筆未展開，用 [ / ] 或 PgUp/PgDn 切換）", len(m.pending)-(end-start))), inner)...)
+		}
+	}
+	body = append(body, wrapLine(warnStyle.Render(i18n.T("⚠ 核准請求: "))+accentStyle.Render(session.SanitizeDisplayText(a.Title)), inner)...)
+	if m.pickerDetail && a.Detail != "" {
+		for _, dl := range strings.Split(session.SanitizeDisplayText(a.Detail), "\n") {
+			body = append(body, wrapLine(dl, inner)...)
+		}
+	}
+	segs := make([]string, 0, len(a.Options))
+	for i, opt := range a.Options {
+		num := fmt.Sprintf("[%d]", i+1)
+		if i == m.pickerIdx {
+			segs = append(segs, selectedRowStyle.Render(" › "+num+" "+session.SanitizeDisplayText(opt.Label)+" "))
+		} else {
+			segs = append(segs, optionNumStyle.Render(num)+" "+statusStyle.Render(session.SanitizeDisplayText(opt.Label)))
+		}
+	}
+	tail = append(tail, wrapOptionSegments(segs, inner)...)
 	footer := i18n.T("←/→/↑/↓/Tab/Home/End 選 · 1-9 直選 · i/d 細節 · Enter 送出 · Esc 返回/暫收 · F2 重開")
 	if len(m.pending) > 1 {
 		footer = i18n.T("[/] 或 PgUp/PgDn 切筆（重設選項） · ←/→/Tab/Home/End 選 · 1-9 直選 · i/d 細節 · Enter 送出 · Esc 返回/暫收 · F2 重開")
 	}
-	lines = append(lines, wrapLine(subtleStyle.Render(footer), inner)...)
+	tail = append(tail, wrapLine(subtleStyle.Render(footer), inner)...)
+	return head, body, tail
+}
+
+// approvalBox renders the full un-capped picker: server options, ←/→ + Enter.
+// Inner width is capped to the viewport so the border never overflows.
+func (m *tuiModel) approvalBox() string {
+	inner := max(m.view.Width()-4, 20) // border 2 + padding 2
+	head, body, tail := m.approvalBoxSections(inner)
+	lines := make([]string, 0, len(head)+len(body)+len(tail))
+	lines = append(lines, head...)
+	lines = append(lines, body...)
+	lines = append(lines, tail...)
 	return boxStyle.Width(inner).Render(strings.Join(lines, "\n"))
+}
+
+// approvalModeLabel returns the localized lock/pause badge label, if active.
+func (m tuiModel) approvalModeLabel() string {
+	if m.localPausedUntil != "" {
+		return i18n.T("[授權暫停中]")
+	}
+	if m.localLocked || m.localPolicyStatus == "corrupt" || m.localPolicyStatus == "hash_mismatch" {
+		return i18n.T("[授權已鎖定]")
+	}
+	return ""
+}
+
+// pinnedApprovalVisible reports whether an active F2/F3 approval modal should
+// render in the pinned slot (overlays always take precedence).
+func (m tuiModel) pinnedApprovalVisible() bool {
+	return (m.approvalActive() || m.localApprovalActive()) &&
+		!m.editor.open && !m.jobMgr.open && !m.panel.Open && !m.showShortcuts
+}
+
+func (m tuiModel) activeApprovalSections(inner int) (head, body, tail []string, ok bool) {
+	if m.approvalActive() && len(m.pending) > 0 {
+		h, b, t := m.approvalBoxSections(inner)
+		return h, b, t, true
+	}
+	if m.localApprovalActive() {
+		h, b, t := m.localApprovalBoxSections(inner)
+		return h, b, t, true
+	}
+	return nil, nil, nil, false
+}
+
+// pinnedApprovalRows returns the exact terminal rows reserved by the pinned
+// approval modal. Must NOT call compMenuRows() or optionMenuRows() (acyclic DAG).
+func (m tuiModel) pinnedApprovalRows() int {
+	if !m.pinnedApprovalVisible() {
+		return 0
+	}
+	chrome := 2 + m.composerChromeRows() + m.bannerRows()
+	avail := m.height - chrome - m.queueDockRows() - m.draftRowCount() - 1
+	if avail <= 0 {
+		return 0
+	}
+	maxCap := max(m.height/2, 8)
+	capRows := min(avail, maxCap)
+	head, body, tail, ok := m.activeApprovalSections(approvalInnerWidth(m.width))
+	if !ok {
+		return 0
+	}
+	want := len(head) + len(body) + len(tail) + 2
+	return max(min(want, capRows), 1)
+}
+
+// pinnedApprovalRowRange returns the [start, end) terminal rows of the pinned
+// approval modal: below optionMenu and above queueDock. (-1, -1) when hidden.
+func (m tuiModel) pinnedApprovalRowRange() (int, int) {
+	rows := m.pinnedApprovalRows()
+	if rows == 0 {
+		return -1, -1
+	}
+	start := m.bodyTop() + m.view.Height() + m.compMenuRows() + m.optionMenuRows()
+	return start, start + rows
+}
+
+func (m tuiModel) renderPinnedApproval(width, maxRows int) string {
+	if !m.pinnedApprovalVisible() || maxRows <= 0 {
+		return ""
+	}
+	head, body, tail, ok := m.activeApprovalSections(approvalInnerWidth(width))
+	if !ok {
+		return ""
+	}
+	return capApprovalBoxLines(head, body, tail, width, maxRows)
 }
 
 // completionMenu renders the floating rounded slash/@/submenu card
@@ -243,10 +448,8 @@ func (m tuiModel) buildStatusText() string {
 	} else if len(m.localPending) > 0 {
 		status = i18n.Tf("%d 個本機授權待處理，按 F3 開啟", len(m.localPending))
 	}
-	if m.localPausedUntil != "" {
-		status = i18n.T("[授權暫停中]") + " · " + status
-	} else if m.localLocked || m.localPolicyStatus == "corrupt" || m.localPolicyStatus == "hash_mismatch" {
-		status = i18n.T("[授權已鎖定]") + " · " + status
+	if badge := m.approvalModeLabel(); badge != "" {
+		status = badge + " · " + status
 	}
 	if agents := activeAgentsSummary(m.hc.Agents, os.Getenv("HC_TERMINAL_ID")); agents != "" {
 		status += " · " + agents
@@ -399,7 +602,7 @@ func (m tuiModel) View() tea.View {
 		v.MouseMode = tea.MouseModeCellMotion
 		return v
 	}
-	header := headerLines(m.sess, m.sessReady, m.hc, m.width)
+	header := headerLinesWithMeta(m.sess, m.sessReady, m.hc, m.width, m.git, m.approvalModeLabel())
 	for i := range header {
 		header[i] = session.SanitizeDisplayText(header[i])
 	}
@@ -432,6 +635,11 @@ func (m tuiModel) View() tea.View {
 	}
 	if menu := m.optionMenu(); menu != "" {
 		parts = append(parts, menu)
+	}
+	if pinRows := m.pinnedApprovalRows(); pinRows > 0 {
+		if pin := m.renderPinnedApproval(m.width, pinRows); pin != "" {
+			parts = append(parts, pin)
+		}
 	}
 	if dock := m.renderQueueDock(m.width); dock != "" {
 		parts = append(parts, dock)

@@ -90,6 +90,7 @@ func renderWithScrollbar(body string, width, height, total, offset int) string {
 		lines = append(lines, "")
 	}
 	lines = lines[:height]
+	scrollable := total > height
 	start, size := scrollbarThumb(total, height, offset)
 	out := make([]string, height)
 	for i, line := range lines {
@@ -97,9 +98,12 @@ func renderWithScrollbar(body string, width, height, total, offset int) string {
 		if pad := width - lipgloss.Width(line); pad > 0 {
 			line += strings.Repeat(" ", pad)
 		}
-		glyph := scrollTrackStyle.Render("│")
-		if i >= start && i < start+size {
-			glyph = scrollThumbStyle.Render("█")
+		glyph := " "
+		if scrollable {
+			glyph = scrollTrackStyle.Render("│")
+			if i >= start && i < start+size {
+				glyph = scrollThumbStyle.Render("█")
+			}
 		}
 		out[i] = line + " " + glyph
 	}
@@ -195,6 +199,8 @@ func (m *tuiModel) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	overMenu := menuStart >= 0 && ev.Y >= menuTop && ev.Y < menuEnd
 	optStart, optEnd := m.optionRowRange()
 	overOptions := optStart >= 0 && ev.Y >= optStart && ev.Y < optEnd
+	pinStart, pinEnd := m.pinnedApprovalRowRange()
+	overPinnedApproval := pinStart >= 0 && ev.Y >= pinStart && ev.Y < pinEnd
 	composerStart := m.height - m.composerChromeRows() - m.draftRowCount()
 	footerRow := m.height - 1
 
@@ -206,6 +212,9 @@ func (m *tuiModel) handleMouse(msg tea.MouseMsg) tea.Cmd {
 		dir := 1
 		if ev.Button == tea.MouseWheelUp {
 			dir = -1
+		}
+		if overPinnedApproval {
+			return nil
 		}
 		if overOptions && m.activeOptions != nil {
 			key := "down"
@@ -249,6 +258,8 @@ func (m *tuiModel) handleMouse(msg tea.MouseMsg) tea.Cmd {
 			return nil
 		}
 		switch {
+		case overPinnedApproval:
+			return nil
 		case overOptions && m.activeOptions != nil && ev.Y < optEnd-1:
 			// Click = App tap: select and send that option.
 			idx := m.optionVisibleStart() + (ev.Y - optStart)

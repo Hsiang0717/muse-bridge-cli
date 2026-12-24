@@ -44,6 +44,23 @@ func (m *tuiModel) toggleSidebar() {
 	}
 }
 
+func sidebarFileMCPText(st mcp.FileMCPState) string {
+	switch {
+	case st.Running && st.Daemon:
+		return i18n.T("sidebar.mcp.running_daemon")
+	case st.Running && st.URL != "":
+		return i18n.T("sidebar.mcp.running")
+	case st.Running:
+		return i18n.T("sidebar.mcp.running_noserve")
+	case st.Attempted && strings.Contains(st.Err, "another muse"):
+		return i18n.T("sidebar.mcp.busy")
+	case st.Attempted:
+		return i18n.T("sidebar.mcp.stopped")
+	default:
+		return i18n.T("sidebar.mcp.idle")
+	}
+}
+
 func (m tuiModel) renderSidebar(height int) string {
 	if height <= 0 {
 		return ""
@@ -51,7 +68,7 @@ func (m tuiModel) renderSidebar(height int) string {
 	inner := max(sidebarWidth-3, 12) // "│ " prefix + 1 right margin
 	now := time.Now()
 	proj := config.CurrentProject()
-	mcpOK := mcp.GetFileMCPState().Running
+	mcpState := mcp.GetFileMCPState()
 
 	var rows []string
 	addHead := func(title string) {
@@ -68,6 +85,12 @@ func (m tuiModel) renderSidebar(height int) string {
 	addHead(i18n.T("sidebar.workspace"))
 	addRow(accentStyle.Render(projectDisplayName(proj)))
 	addRow(subtleStyle.Render(shortenPath(proj, inner)))
+	if gb := m.git.badge(); gb != "" {
+		addRow(subtleStyle.Render(gb))
+	}
+	if badge := m.approvalModeLabel(); badge != "" {
+		addRow(warnStyle.Render(badge))
+	}
 	sessText := m.sess.Label()
 	if !m.sessReady {
 		sessText = i18n.T("header.connecting")
@@ -83,7 +106,7 @@ func (m tuiModel) renderSidebar(height int) string {
 
 	// 2. CONNECTION
 	addHead(i18n.T("sidebar.connection"))
-	addRow(renderStatusDot(mcpOK) + " " + statusStyle.Render(mcp.FileMCPStatusText(false)))
+	addRow(renderStatusDot(mcpState.Running) + " " + statusStyle.Render(sidebarFileMCPText(mcpState)))
 	addRow(renderStatusDot(m.hc.Found) + " " + statusStyle.Render("Herdr/"+m.hc.Text(false)))
 	if agents := activeAgentsSummary(m.hc.Agents, os.Getenv("HC_TERMINAL_ID")); agents != "" {
 		addRow(subtleStyle.Render(i18n.T("sidebar.collab")) + statusStyle.Render(agents))

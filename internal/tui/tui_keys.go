@@ -208,15 +208,25 @@ func (m *tuiModel) handleApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		return true, nil
 	}
 	key := msg.String()
+	switch key {
+	case "shift+up":
+		m.scrollLines(-3)
+		return true, nil
+	case "shift+down":
+		m.scrollLines(3)
+		return true, nil
+	}
 	// Multi-pending switcher (harmonized with F3 local approval modal).
 	if len(m.pending) > 1 {
 		switch key {
 		case "[", "pgup":
 			m.selectApprovalByOffset(-1)
+			m.layout()
 			m.refresh()
 			return true, nil
 		case "]", "pgdown":
 			m.selectApprovalByOffset(1)
+			m.layout()
 			m.refresh()
 			return true, nil
 		}
@@ -254,6 +264,7 @@ func (m *tuiModel) handleApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		return true, nil
 	case "i", "I", "d", "D":
 		m.pickerDetail = !m.pickerDetail
+		m.layout()
 		m.refresh()
 		return true, nil
 	case "esc":
@@ -262,6 +273,7 @@ func (m *tuiModel) handleApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		} else {
 			m.pickerOpen = false // close only, does NOT decide
 		}
+		m.layout()
 		m.refresh()
 		return true, nil
 	case "enter":
@@ -275,6 +287,8 @@ func (m *tuiModel) handleApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		m.deciding = true
 		m.pickerOpen = len(m.pending) > 1
 		m.pickerDetail = false
+		m.layout()
+		m.refresh()
 		sender := m.sender
 		return true, func() tea.Msg {
 			err := sender.Decide(a, opt)

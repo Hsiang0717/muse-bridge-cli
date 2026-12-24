@@ -14,7 +14,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"muse/internal/i18n"
 	"muse/internal/mcp"
@@ -234,6 +233,7 @@ func (m *tuiModel) handleLocalApprovalsMsg(msg localApprovalsMsg) {
 		m.localPickerOpen = false
 		m.localSelectedID = ""
 		m.resetLocalPickerChoice()
+		m.layout()
 		m.refresh()
 		return
 	}
@@ -267,11 +267,15 @@ func (m *tuiModel) handleLocalApprovalsMsg(msg localApprovalsMsg) {
 			m.localPickerOpenedAt = time.Now()
 			m.comp = completionState{}
 			m.layout()
+		} else if (len(m.localPending) != prevCount || tamperChanged) && (m.localPickerOpen || m.approvalActive()) {
+			m.layout()
 		}
 	} else if tamperChanged && !m.localDeciding && !m.approvalActive() {
 		m.localPickerOpen = true
 		m.resetLocalPickerChoice()
 		m.comp = completionState{}
+		m.layout()
+	} else if (len(m.localPending) != prevCount || tamperChanged) && (m.localPickerOpen || m.approvalActive()) {
 		m.layout()
 	}
 	m.refresh()
@@ -281,6 +285,7 @@ func (m *tuiModel) handleLocalApprovalDecidedMsg(msg localApprovalDecidedMsg) {
 	m.localDeciding = false
 	if msg.err != nil {
 		m.lines = append(m.lines, toolStyle.Render(i18n.T("本機授權決定失敗: ")+msg.err.Error()))
+		m.layout()
 		m.refresh()
 		return
 	}
@@ -346,6 +351,7 @@ func (m *tuiModel) handleLocalApprovalDecidedMsg(msg localApprovalDecidedMsg) {
 	case mcp.DecisionDenyPersistent:
 		m.lines = append(m.lines, toolStyle.Render(i18n.Tf("已持續拒絕「%s」（重啟後自動歸零）", riskLbl)))
 	}
+	m.layout()
 	m.refresh()
 }
 
@@ -354,6 +360,14 @@ func (m *tuiModel) handleLocalApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		return false, nil
 	}
 	key := msg.String()
+	switch key {
+	case "shift+up":
+		m.scrollLines(-3)
+		return true, nil
+	case "shift+down":
+		m.scrollLines(3)
+		return true, nil
+	}
 	if key == "ctrl+c" {
 		return true, tea.Quit
 	}
@@ -367,6 +381,7 @@ func (m *tuiModel) handleLocalApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		default:
 			m.localPickerOpen = false
 		}
+		m.layout()
 		m.refresh()
 		return true, nil
 	}
@@ -392,7 +407,9 @@ func (m *tuiModel) handleLocalApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 			return true, nil
 		case "enter":
 			m.localPickerOpen = false
+			m.layout()
 			if m.localPickerIdx == 0 && m.localPolicyStatus == "hash_mismatch" {
+				m.refresh()
 				return true, func() tea.Msg {
 					err := mcp.AckAdminPolicyReload()
 					if err != nil {
@@ -418,10 +435,12 @@ func (m *tuiModel) handleLocalApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		switch key {
 		case "[", "pgup":
 			m.selectLocalPendingByOffset(-1)
+			m.layout()
 			m.refresh()
 			return true, nil
 		case "]", "pgdown":
 			m.selectLocalPendingByOffset(1)
+			m.layout()
 			m.refresh()
 			return true, nil
 		}
@@ -435,6 +454,8 @@ func (m *tuiModel) handleLocalApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 			m.localPickerConfirm = false
 			m.localPickerOpen = len(m.localPending) > 1
 			m.localDeciding = true
+			m.layout()
+			m.refresh()
 			return true, func() tea.Msg {
 				res, err := mcp.SendAdminApprovalDecision(mcp.DecideRequest{
 					ID:                p.ID,
@@ -446,6 +467,7 @@ func (m *tuiModel) handleLocalApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 			}
 		case "n", "N":
 			m.localPickerConfirm = false
+			m.layout()
 			m.refresh()
 			return true, nil
 		}
@@ -456,6 +478,7 @@ func (m *tuiModel) handleLocalApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	case "m", "M":
 		m.localPickerMore = !m.localPickerMore
 		m.localPickerIdx = 0
+		m.layout()
 		m.refresh()
 		return true, nil
 	case "left", "up", "h", "k", "shift+tab":
@@ -492,12 +515,15 @@ func (m *tuiModel) handleLocalApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		opt := opts[m.localPickerIdx]
 		if opt.Decision == mcp.DecisionApprovePersistent {
 			m.localPickerConfirm = true
+			m.layout()
 			m.refresh()
 			return true, nil
 		}
 		m.localDeciding = true
 		m.localPickerOpen = len(m.localPending) > 1
 		m.localPickerMore = false
+		m.layout()
+		m.refresh()
 		return true, func() tea.Msg {
 			res, err := mcp.SendAdminApprovalDecision(mcp.DecideRequest{
 				ID:       p.ID,
@@ -511,18 +537,16 @@ func (m *tuiModel) handleLocalApprovalKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	return true, nil
 }
 
-func (m *tuiModel) localApprovalBox() string {
-	inner := max(m.view.Width()-4, 20)
-	var lines []string
+func (m *tuiModel) localApprovalBoxSections(inner int) (head, body, tail []string) {
 	countBadge := i18n.Tf("待確認：官方 %d 件 / 本機 %d 件", len(m.pending), len(m.localPending))
-	head := warnStyle.Render(i18n.T("[本機電腦 · 檔案與指令]")) + "  " + subtleStyle.Render(countBadge)
-	lines = append(lines, wrapLine(head, inner)...)
+	badge := warnStyle.Render(i18n.T("[本機電腦 · 檔案與指令]")) + "  " + subtleStyle.Render(countBadge)
+	head = append(head, wrapLine(badge, inner)...)
 
 	if len(m.localPending) == 0 && (m.localPolicyStatus == "hash_mismatch" || m.localPolicyStatus == "corrupt") {
 		if m.localPolicyStatus == "corrupt" {
-			lines = append(lines, wrapLine(errorStyle.Render(i18n.T("政策檔格式損壞，已進入硬鎖定模式。請執行 muse approvals lint 修復。")), inner)...)
+			body = append(body, wrapLine(errorStyle.Render(i18n.T("政策檔格式損壞，已進入硬鎖定模式。請執行 muse approvals lint 修復。")), inner)...)
 		} else {
-			lines = append(lines, wrapLine(warnStyle.Render(i18n.T("偵測到 approval-policy.json 與基準雜湊不符（目前暫時鎖定）。")), inner)...)
+			body = append(body, wrapLine(warnStyle.Render(i18n.T("偵測到 approval-policy.json 與基準雜湊不符（目前暫時鎖定）。")), inner)...)
 		}
 		labels := []string{i18n.T("我剛自己改過，套用新設定"), i18n.T("不是我改的，保持鎖定並看紀錄")}
 		if m.localPolicyStatus == "corrupt" {
@@ -530,49 +554,42 @@ func (m *tuiModel) localApprovalBox() string {
 		}
 		for i, lbl := range labels {
 			if i == m.localPickerIdx%len(labels) {
-				lines = append(lines, wrapLine(selectedRowStyle.Render(fmt.Sprintf(" › [%d] %s ", i+1, lbl)), inner)...)
+				tail = append(tail, wrapLine(selectedRowStyle.Render(fmt.Sprintf(" › [%d] %s ", i+1, lbl)), inner)...)
 			} else {
-				lines = append(lines, wrapLine(optionNumStyle.Render(fmt.Sprintf("[%d]", i+1))+" "+statusStyle.Render(lbl), inner)...)
+				tail = append(tail, wrapLine(optionNumStyle.Render(fmt.Sprintf("[%d]", i+1))+" "+statusStyle.Render(lbl), inner)...)
 			}
 		}
-		lines = append(lines, wrapLine(subtleStyle.Render(i18n.T("↑/↓ 選擇 · Enter 確認 · Esc 暫時關閉 · F3 重開")), inner)...)
-		return boxStyle.Width(inner).Render(strings.Join(lines, "\n"))
+		tail = append(tail, wrapLine(subtleStyle.Render(i18n.T("↑/↓ 選擇 · Enter 確認 · Esc 暫時關閉 · F3 重開")), inner)...)
+		return head, body, tail
 	}
 
 	selIdx := m.selectedPendingIndex()
+	if selIdx < 0 {
+		return head, body, tail
+	}
 	p := m.localPending[selIdx]
 	if len(m.localPending) > 1 {
 		posBadge := i18n.Tf("第 %d / %d 筆", selIdx+1, len(m.localPending))
-		lines = append(lines, wrapLine(accentStyle.Render(posBadge), inner)...)
+		body = append(body, wrapLine(accentStyle.Render(posBadge), inner)...)
 		const maxListRows = 5
-		start := 0
-		if len(m.localPending) > maxListRows {
-			start = selIdx - maxListRows/2
-			if start < 0 {
-				start = 0
-			}
-			if start+maxListRows > len(m.localPending) {
-				start = len(m.localPending) - maxListRows
-			}
-		}
-		end := min(len(m.localPending), start+maxListRows)
+		start, end := pendingListWindow(len(m.localPending), selIdx, maxListRows)
 		summaryCap := max(inner-28, 16)
 		for i := start; i < end; i++ {
 			item := m.localPending[i]
 			rowText := fmt.Sprintf("%d. %s: %s", i+1, item.Tool, localPendingShortFact(item, summaryCap))
 			if i == selIdx {
-				lines = append(lines, wrapLine(selectedRowStyle.Render(" › "+rowText+" "), inner)...)
+				body = append(body, wrapLine(selectedRowStyle.Render(" › "+rowText+" "), inner)...)
 			} else {
-				lines = append(lines, wrapLine(subtleStyle.Render("   "+rowText), inner)...)
+				body = append(body, wrapLine(subtleStyle.Render("   "+rowText), inner)...)
 			}
 		}
 		if start > 0 || end < len(m.localPending) {
-			lines = append(lines, wrapLine(subtleStyle.Render(i18n.Tf("   （另有 %d 筆未展開，用 [ / ] 或 PgUp/PgDn 切換）", len(m.localPending)-(end-start))), inner)...)
+			body = append(body, wrapLine(subtleStyle.Render(i18n.Tf("   （另有 %d 筆未展開，用 [ / ] 或 PgUp/PgDn 切換）", len(m.localPending)-(end-start))), inner)...)
 		}
 	}
-	lines = append(lines, wrapLine(accentStyle.Render(localRiskLabel(p.Risk))+"  "+subtleStyle.Render("("+p.Tool+")"), inner)...)
+	body = append(body, wrapLine(accentStyle.Render(localRiskLabel(p.Risk))+"  "+subtleStyle.Render("("+p.Tool+")"), inner)...)
 	if p.Tool == "muse.exec" {
-		lines = append(lines, wrapLine(subtleStyle.Render(i18n.T("核准後將直接以背景任務自動執行（可於 /jobs 查看日誌或停止）")), inner)...)
+		body = append(body, wrapLine(subtleStyle.Render(i18n.T("核准後將直接以背景任務自動執行（可於 /jobs 查看日誌或停止）")), inner)...)
 	}
 
 	// Top 3 plain-language questions (live i18n from daemon English codes).
@@ -581,65 +598,64 @@ func (m *tuiModel) localApprovalBox() string {
 		i18n.T("連線"), localNetworkLabel(p.Questions.NetworkEffect),
 		i18n.T("復原"), localReversibilityLabel(p.Questions.Reversibility),
 	)
-	lines = append(lines, wrapLine(statusStyle.Render(qLine), inner)...)
+	body = append(body, wrapLine(statusStyle.Render(qLine), inner)...)
 
 	// Objective facts (AI cannot modify).
-	lines = append(lines, wrapLine(subtleStyle.Render(i18n.T("系統偵測內容（AI 無法修改）:")), inner)...)
+	body = append(body, wrapLine(subtleStyle.Render(i18n.T("系統偵測內容（AI 無法修改）:")), inner)...)
 	fact := session.SanitizeDisplayText(p.CommandOrPath)
 	if fact == "" {
 		fact = session.SanitizeDisplayText(p.Summary)
 	}
-	lines = append(lines, wrapLine("  "+fact, inner)...)
+	body = append(body, wrapLine("  "+fact, inner)...)
 	if p.TargetDir != "" {
-		lines = append(lines, wrapLine(subtleStyle.Render("  cwd: "+session.SanitizeDisplayText(p.TargetDir)), inner)...)
+		body = append(body, wrapLine(subtleStyle.Render("  cwd: "+session.SanitizeDisplayText(p.TargetDir)), inner)...)
 	}
 
 	// AI explanation + contradiction indicator.
 	if p.AgentNote != nil {
-		lines = append(lines, wrapLine(subtleStyle.Render(i18n.T("AI 的說明（僅供參考，不保證正確）:")), inner)...)
-		lines = append(lines, wrapLine("  "+i18n.T("目的: ")+session.SanitizeDisplayText(p.AgentNote.Reason), inner)...)
-		lines = append(lines, wrapLine("  "+i18n.T("影響: ")+session.SanitizeDisplayText(p.AgentNote.Scope), inner)...)
-		lines = append(lines, wrapLine("  "+i18n.T("風險: ")+session.SanitizeDisplayText(p.AgentNote.Risk), inner)...)
-		lines = append(lines, wrapLine("  "+i18n.T("預期: ")+session.SanitizeDisplayText(p.AgentNote.Expected), inner)...)
+		body = append(body, wrapLine(subtleStyle.Render(i18n.T("AI 的說明（僅供參考，不保證正確）:")), inner)...)
+		body = append(body, wrapLine("  "+i18n.T("目的: ")+session.SanitizeDisplayText(p.AgentNote.Reason), inner)...)
+		body = append(body, wrapLine("  "+i18n.T("影響: ")+session.SanitizeDisplayText(p.AgentNote.Scope), inner)...)
+		body = append(body, wrapLine("  "+i18n.T("風險: ")+session.SanitizeDisplayText(p.AgentNote.Risk), inner)...)
+		body = append(body, wrapLine("  "+i18n.T("預期: ")+session.SanitizeDisplayText(p.AgentNote.Expected), inner)...)
 		if p.Contradiction {
-			lines = append(lines, wrapLine(errorStyle.Render(i18n.T("⚠ AI 的說明與實際指令明顯不符")), inner)...)
+			body = append(body, wrapLine(errorStyle.Render(i18n.T("⚠ AI 的說明與實際指令明顯不符")), inner)...)
 		} else {
-			lines = append(lines, wrapLine(subtleStyle.Render(i18n.T("未偵測到明顯字面衝突，仍請確認上方指令內容。")), inner)...)
+			body = append(body, wrapLine(subtleStyle.Render(i18n.T("未偵測到明顯字面衝突，仍請確認上方指令內容。")), inner)...)
 		}
 	}
 
 	if m.localPickerConfirm {
-		lines = append(lines, wrapLine(errorStyle.Render(i18n.T("二次確認：確定要「全域持續核准」此類操作直到手動撤銷或重啟？（Y/Enter 確認 · N/Esc 取消）")), inner)...)
-		return boxStyle.Width(inner).Render(strings.Join(lines, "\n"))
+		tail = append(tail, wrapLine(errorStyle.Render(i18n.T("二次確認：確定要「全域持續核准」此類操作直到手動撤銷或重啟？（Y/Enter 確認 · N/Esc 取消）")), inner)...)
+		return head, body, tail
 	}
 
 	opts := localOptionsFor(p, m.localPickerMore)
-	row := ""
+	segs := make([]string, 0, len(opts))
 	for i, opt := range opts {
 		num := fmt.Sprintf("[%d]", i+1)
-		var seg string
 		if i == m.localPickerIdx {
-			seg = selectedRowStyle.Render(" › " + num + " " + opt.Label + " ")
+			segs = append(segs, selectedRowStyle.Render(" › "+num+" "+opt.Label+" "))
 		} else {
-			seg = optionNumStyle.Render(num) + " " + statusStyle.Render(opt.Label)
+			segs = append(segs, optionNumStyle.Render(num)+" "+statusStyle.Render(opt.Label))
 		}
-		if row != "" && lipgloss.Width(row)+2+lipgloss.Width(seg) > inner {
-			lines = append(lines, row)
-			row = ""
-		}
-		if row != "" {
-			row += "  "
-		}
-		row += seg
 	}
-	if row != "" {
-		lines = append(lines, wrapLine(row, inner)...)
-	}
+	tail = append(tail, wrapOptionSegments(segs, inner)...)
 	footer := i18n.T("←/→/↑/↓/Tab/Home/End 選 · 1-9 直選 · Enter 送出 · M 更多選項 · Esc 返回/暫收 · F3 重開")
 	if len(m.localPending) > 1 {
 		footer = i18n.T("[/] 或 PgUp/PgDn 切筆（重設選項） · ←/→/Tab/Home/End 選 · 1-9 直選 · Enter 送出 · M 更多 · Esc 返回/暫收 · F3 重開")
 	}
-	lines = append(lines, wrapLine(subtleStyle.Render(footer), inner)...)
+	tail = append(tail, wrapLine(subtleStyle.Render(footer), inner)...)
+	return head, body, tail
+}
+
+func (m *tuiModel) localApprovalBox() string {
+	inner := max(m.view.Width()-4, 20)
+	head, body, tail := m.localApprovalBoxSections(inner)
+	lines := make([]string, 0, len(head)+len(body)+len(tail))
+	lines = append(lines, head...)
+	lines = append(lines, body...)
+	lines = append(lines, tail...)
 	return boxStyle.Width(inner).Render(strings.Join(lines, "\n"))
 }
 

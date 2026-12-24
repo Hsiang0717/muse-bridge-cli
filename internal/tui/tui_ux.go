@@ -125,6 +125,12 @@ func welcomeLinesForWidth(sess session.Session, sessReady bool, hc session.HCSta
 // The session label is budgeted first so it is never the part chopped;
 // the project name ellipsizes instead. Line 2: MCP · Herdr · path.
 func headerLines(sess session.Session, sessReady bool, hc session.HCStatus, width int) []string {
+	return headerLinesWithMeta(sess, sessReady, hc, width, gitStatus{}, "")
+}
+
+// headerLinesWithMeta extends headerLines with optional git branch/dirty
+// and approval lock/pause pills right-aligned on wide terminals.
+func headerLinesWithMeta(sess session.Session, sessReady bool, hc session.HCStatus, width int, git gitStatus, approvalModeLabel string) []string {
 	proj := config.CurrentProject()
 	sessText := sess.Label()
 	if !sessReady {
@@ -159,10 +165,29 @@ func headerLines(sess session.Session, sessReady bool, hc session.HCStatus, widt
 	}
 	line1 := badge + projPrefix + accentStyle.Render(projName) + sessSeg
 
-	// On wide terminals, right-align a compact theme pill.
-	rightPill := pillMutedStyle.Render("theme:" + currentThemeName)
-	if rem := width - lipgloss.Width(line1) - lipgloss.Width(rightPill); rem >= 3 {
-		line1 += strings.Repeat(" ", rem) + rightPill
+	// On wide terminals, right-align compact pills prioritizing approval
+	// lock/pause badge + git branch/dirty pill, then theme:<name>.
+	var pills []string
+	if approvalModeLabel != "" {
+		pills = append(pills, warnStyle.Render(approvalModeLabel))
+	}
+	if gb := git.badge(); gb != "" {
+		pills = append(pills, pillMutedStyle.Render(gb))
+	}
+	themePill := pillMutedStyle.Render("theme:" + currentThemeName)
+
+	withTheme := append(append([]string(nil), pills...), themePill)
+	right := strings.Join(withTheme, " ")
+	if rem := width - lipgloss.Width(line1) - lipgloss.Width(right); rem >= 3 {
+		line1 += strings.Repeat(" ", rem) + right
+	} else if len(pills) > 0 {
+		if right = strings.Join(pills, " "); width-lipgloss.Width(line1)-lipgloss.Width(right) >= 3 {
+			line1 += strings.Repeat(" ", width-lipgloss.Width(line1)-lipgloss.Width(right)) + right
+		} else if len(pills) > 1 {
+			if rem := width - lipgloss.Width(line1) - lipgloss.Width(pills[0]); rem >= 3 {
+				line1 += strings.Repeat(" ", rem) + pills[0]
+			}
+		}
 	}
 	return []string{truncateLine(line1, width), truncateLine(line2, width)}
 }

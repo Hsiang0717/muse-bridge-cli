@@ -326,7 +326,7 @@ func (m *tuiModel) handleTickMsg() tea.Cmd {
 	// hc presence can change (terminal started/killed): recheck
 	// every ~10s so the header never lies for long.
 	if m.syncTick%5 == 0 {
-		cmds = append(cmds, hcStatusCmd())
+		cmds = append(cmds, hcStatusCmd(), gitStatusCmd(config.CurrentProject()))
 		// A cloud deploy may have swapped the exe on disk.
 		m.checkUpdateBanner()
 	}
@@ -596,6 +596,7 @@ func (m *tuiModel) handleApprovalsMsg(msg approvalsMsg) {
 		m.pickerOpen = false
 		m.pickerSelectedID = ""
 		m.resetApprovalPickerChoice()
+		m.layout()
 	} else {
 		found := false
 		if prevID != "" {
@@ -627,6 +628,8 @@ func (m *tuiModel) handleApprovalsMsg(msg approvalsMsg) {
 			m.pickerOpenedAt = time.Now()
 			m.resetScrollToBottom()
 			m.comp = completionState{}
+			m.layout()
+		} else if prevCount != oldCount && (m.pickerOpen || m.localApprovalActive()) {
 			m.layout()
 		}
 	}

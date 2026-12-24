@@ -117,7 +117,7 @@ func (m tuiModel) Init() tea.Cmd {
 		sessCmd = switchSessionCmd(m.sender, *m.restoreSession)
 	}
 	return tea.Batch(fetchApprovalsCmd(m.sender), fetchLocalApprovalsCmd(), tickCmd(), startEventsCmd(m),
-		sessCmd, hcStatusCmd(), jobsCmd())
+		sessCmd, hcStatusCmd(), gitStatusCmd(config.CurrentProject()), jobsCmd())
 }
 
 func hcStatusCmd() tea.Cmd {
@@ -195,6 +195,11 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshWelcomeHC()
 		m.refresh()
 		return m, nil
+	case gitStatusMsg:
+		if msg.status.root == config.CurrentProject() {
+			m.git = msg.status
+		}
+		return m, nil
 	case fileListMsg:
 		m.filesLoading = false
 		if msg.root == config.CurrentProject() {
@@ -256,6 +261,7 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.setNotice(msg.notice)
 			}
 		}
+		m.layout()
 		m.refresh()
 		return m, nil
 	case approvalDecidedMsg:
@@ -290,6 +296,7 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.lines = append(m.lines, toolStyle.Render(i18n.T("已送出核准決定: ")+msg.label))
 		}
+		m.layout()
 		m.refresh()
 		return m, fetchApprovalsCmd(m.sender)
 	case partialMsg:

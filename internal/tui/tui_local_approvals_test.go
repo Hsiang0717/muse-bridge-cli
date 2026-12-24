@@ -98,8 +98,11 @@ func TestApprovalsSlashAndPanelRender(t *testing.T) {
 	if m.panel.Open || m.comp.Open || !m.localPickerOpen {
 		t.Fatalf("expected panel/comp closed and localPickerOpen=true (panel=%v comp=%v picker=%v)", m.panel.Open, m.comp.Open, m.localPickerOpen)
 	}
-	if got := m.view.View(); !strings.Contains(got, "hc send t107 hi") {
-		t.Fatalf("rendered viewport missing pending command: %q", got)
+	if got := m.view.View(); strings.Contains(got, "hc send t107 hi") {
+		t.Fatalf("viewport should NOT contain pinned approval modal: %q", got)
+	}
+	if got := m.View().Content; !strings.Contains(got, "hc send t107 hi") {
+		t.Fatalf("rendered frame missing pinned approval command: %q", got)
 	}
 
 	// /approvals status always shows the status panel (including pending details).
