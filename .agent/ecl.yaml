@@ -56,12 +56,15 @@ clusters:
       - node: internal/tui/tui_layout.go#L3-21
         symbol: refresh
         effect: Wraps sanitized conversation lines to m.view.Width and stores m.contentLines so viewport YOffset and selection extraction share one wrapped coordinate space.
-      - node: internal/tui/tui_view.go#L3-97
+      - node: internal/tui/tui_view.go#L598-694
         symbol: View
-        effect: Renders header(2) -> updateBanner? -> body(highlight -> padBodyLeft -> scrollbar -> sidebar?) -> completionMenu? -> optionMenu? -> queueDock? -> composer -> footer.
-      - node: internal/tui/tui_scroll.go#L167-273
+        effect: Renders header(2) -> updateBanner? -> body(highlight -> padBodyLeft -> scrollbar -> sidebar?) -> completionMenu? -> optionMenu? -> pinnedApproval? -> queueDock? -> composer -> footer.
+      - node: internal/tui/tui_view.go#L282-291
+        symbol: pinnedApprovalRowRange
+        effect: Positions pinned F2/F3 approval modals at bodyTop() + m.view.Height() + compMenuRows() + optionMenuRows(); caps height via pinnedApprovalRows() without calling compMenuRows()/optionMenuRows().
+      - node: internal/tui/tui_scroll.go#L171-284
         symbol: handleMouse
-        effect: Hit-tests panel, selection, scrollbarX(), menuRowRange(), optionRowRange(), composerStart, and footerRow directly from layout chrome heights.
+        effect: Hit-tests panel, selection, scrollbarX(), menuRowRange(), optionRowRange(), pinnedApprovalRowRange(), composerStart, and footerRow directly from layout chrome heights.
       - node: internal/tui/tui_select.go#L283-298
         symbol: screenToContent
         effect: Maps screen (X, Y) into m.contentLines using bodyTop(), m.view.YOffset, and chatLeftOffset(); excludes scrollbar columns.
@@ -69,10 +72,10 @@ clusters:
         symbol: optionRowRange
         effect: Positions pinned choice buttons at bodyTop() + m.view.Height + compMenuRows() and triggers m.layout() on prompt open/expire/dismiss.
     rules:
-      - "internal/tui/tui_view.go:View() vertical stacking order and row counts MUST exactly match internal/tui/tui_layout.go:layout(), bodyTop(), composerChromeRows(), internal/tui/tui_scroll.go:menuRowRange(), and internal/tui/tui_options.go:optionRowRange()."
+      - "internal/tui/tui_view.go:View() vertical stacking order and row counts MUST exactly match internal/tui/tui_layout.go:layout(), bodyTop(), composerChromeRows(), internal/tui/tui_scroll.go:menuRowRange(), internal/tui/tui_options.go:optionRowRange(), and internal/tui/tui_view.go:pinnedApprovalRowRange()."
       - "internal/tui/tui_layout.go:refresh() MUST wrap lines to m.view.Width into m.contentLines; mutating viewport content without updating m.contentLines desynchronizes mouse drag selection and clipboard extraction."
       - "applySelectionHighlight MUST run before padBodyLeft in internal/tui/tui_view.go:View(), and screenToContent MUST subtract chatLeftOffset(), or wide-terminal selections shift horizontally."
-      - "Any state change affecting updateBanner, activeOptions, comp.Open, queue, composer, or sidebarVisible MUST invoke m.layout() before rendering; composerRows() MUST NOT call compMenuRows()/optionMenuRows()/queueDockRows() (cycle), and queueDockRows() MUST clamp strictly against chrome + draftRowCount() + 1."
+      - "Any state change affecting updateBanner, activeOptions, approvalActive/localApprovalActive, comp.Open, queue, composer, or sidebarVisible MUST invoke m.layout() before rendering; composerRows() MUST NOT call compMenuRows()/optionMenuRows()/pinnedApprovalRows()/queueDockRows() (cycle), and queueDockRows()/pinnedApprovalRows() MUST clamp strictly against chrome + draftRowCount() + 1."
       - "All outbound composer exits (submitText, queue, history, shellCmd, Ctrl+G editor, /restart RestartState) MUST route through expandedDraft()/ExpandAll() — never read DisplayText() for submission."
 
   - cluster_id: flow_background_jobs_and_notify_routing
