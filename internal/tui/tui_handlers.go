@@ -314,12 +314,7 @@ func (m *tuiModel) submitTextDisplay(display, text string) tea.Cmd {
 
 func (m *tuiModel) handleTickMsg() tea.Cmd {
 	cmds := []tea.Cmd{tickCmd(), auditCmd(), jobsCmd(), fetchLocalApprovalsCmd()}
-	if m.noticeTicks > 0 {
-		m.noticeTicks--
-		if m.noticeTicks == 0 {
-			m.notice = ""
-		}
-	}
+	m.tickNotice()
 	m.syncTick++
 	m.placeholderTick++
 	m.updatePlaceholder()

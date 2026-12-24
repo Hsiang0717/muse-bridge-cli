@@ -288,8 +288,10 @@ type tuiModel struct {
 	height int
 	ready  bool
 
-	notice       string // transient footer notice (e.g. 已複製)
+	notice       string // active footer toast (head of noticeQueue)
 	noticeTicks  int
+	noticeQueue  []toastItem // bounded FIFO ring queue behind active toast
+	keybindings  keybindingsConfig
 	updateBanner string // newer exe on disk (update.go); never auto-restart TUI
 
 	gen          int // send generation, for Esc interrupt

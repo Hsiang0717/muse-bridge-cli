@@ -411,7 +411,7 @@ func (m tuiModel) completionMenuCompact() string {
 }
 
 func (m tuiModel) renderShortcutsBody() string {
-	lines := shortcutLines()
+	lines := shortcutLinesFor(m.effectiveKeybindings())
 	h := max(m.view.Height(), 1)
 	off := min(max(m.shortcutsOffset, 0), max(len(lines)-h, 0))
 	end := min(off+h, len(lines))
@@ -474,7 +474,7 @@ func (m tuiModel) buildStatusText() string {
 		status = fmt.Sprintf(i18n.T("多行草稿 %d 行 · "), n) + status
 	}
 	if m.notice != "" {
-		status = m.notice + " · " + status
+		status = m.noticeDisplayText() + " · " + status
 	}
 	if m.newBelow {
 		status = i18n.T("↓ 新訊息（End 或點此回到底部） · ") + status

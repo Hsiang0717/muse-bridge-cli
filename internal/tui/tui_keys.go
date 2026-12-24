@@ -106,8 +106,7 @@ func (m *tuiModel) commitComposerNewline() {
 	m.composer.InsertNewline()
 	m.comp = completionState{}
 	m.layout()
-	m.notice = fmt.Sprintf(i18n.T("多行輸入中（%d 行，Enter 送出）"), m.composer.LineCount())
-	m.noticeTicks = 6
+	m.enqueueNotice(fmt.Sprintf(i18n.T("多行輸入中（%d 行，Enter 送出）"), m.composer.LineCount()), 6)
 }
 
 func (m *tuiModel) foldActivePasteBurst() {
@@ -117,11 +116,10 @@ func (m *tuiModel) foldActivePasteBurst() {
 	m.pasteBurstActive = false
 	if folded, ch := m.composer.FoldRange(m.pasteBurstStart, m.composer.Cursor()); folded {
 		if ch.lines >= pasteFoldLines {
-			m.notice = i18n.Tf("已摺疊貼上內容（%d 行，Ctrl+O 展開）", ch.lines)
+			m.enqueueNotice(i18n.Tf("已摺疊貼上內容（%d 行，Ctrl+O 展開）", ch.lines), 6)
 		} else {
-			m.notice = i18n.Tf("已摺疊貼上內容（%d 字，Ctrl+O 展開）", ch.runes)
+			m.enqueueNotice(i18n.Tf("已摺疊貼上內容（%d 字，Ctrl+O 展開）", ch.runes), 6)
 		}
-		m.noticeTicks = 6
 		m.layout()
 	}
 }
@@ -187,14 +185,12 @@ func (m *tuiModel) handlePaste(msg tea.PasteMsg) (bool, tea.Cmd) {
 	m.layout()
 	if folded {
 		if ch.lines >= pasteFoldLines {
-			m.notice = i18n.Tf("已摺疊貼上內容（%d 行，Ctrl+O 展開）", ch.lines)
+			m.enqueueNotice(i18n.Tf("已摺疊貼上內容（%d 行，Ctrl+O 展開）", ch.lines), 6)
 		} else {
-			m.notice = i18n.Tf("已摺疊貼上內容（%d 字，Ctrl+O 展開）", ch.runes)
+			m.enqueueNotice(i18n.Tf("已摺疊貼上內容（%d 字，Ctrl+O 展開）", ch.runes), 6)
 		}
-		m.noticeTicks = 6
 	} else if m.composer.LineCount() > 1 {
-		m.notice = fmt.Sprintf(i18n.T("多行輸入中（%d 行，Enter 送出）"), m.composer.LineCount())
-		m.noticeTicks = 6
+		m.enqueueNotice(fmt.Sprintf(i18n.T("多行輸入中（%d 行，Enter 送出）"), m.composer.LineCount()), 6)
 	}
 	return true, m.refreshCompletion()
 }
@@ -304,13 +300,17 @@ func (m *tuiModel) handleShortcutsKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	if !m.showShortcuts {
 		return false, nil
 	}
-	maxOff := max(len(shortcutLines())-max(m.view.Height(), 1), 0)
-	switch msg.String() {
-	case "esc", "?", "q", "f1":
+	kb := m.effectiveKeybindings()
+	key := msg.String()
+	maxOff := max(len(shortcutLinesFor(kb))-max(m.view.Height(), 1), 0)
+	if key == "esc" || key == "?" || key == "q" || kb.matches("help_shortcuts", key) {
 		m.showShortcuts = false
 		m.shortcutsOffset = 0
 		m.layout()
 		m.refresh()
+		return true, nil
+	}
+	switch key {
 	case "down", "j":
 		m.shortcutsOffset = min(m.shortcutsOffset+1, maxOff)
 	case "up", "k":
@@ -415,8 +415,8 @@ func (m *tuiModel) handleOptionPromptKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 }
 
 func (m *tuiModel) handleGlobalComposeShortcut(msg tea.KeyPressMsg) (bool, tea.Cmd) {
-	switch msg.String() {
-	case "ctrl+r":
+	switch m.effectiveKeybindings().actionFor(msg.String()) {
+	case "history_search":
 		m.histSearch = true
 		m.histSaved = m.expandedDraft()
 		m.histQuery = ""
@@ -424,17 +424,16 @@ func (m *tuiModel) handleGlobalComposeShortcut(msg tea.KeyPressMsg) (bool, tea.C
 		m.comp = completionState{}
 		m.layout()
 		return true, nil
-	case "ctrl+g":
+	case "external_editor":
 		return true, openEditorCmd(m.expandedDraft())
-	case "ctrl+o":
+	case "expand_paste":
 		if ok, ch := m.composer.ExpandNearest(); ok {
-			m.notice = i18n.Tf("已展開貼上區塊 #%d", ch.id)
-			m.noticeTicks = 6
+			m.enqueueNotice(i18n.Tf("已展開貼上區塊 #%d", ch.id), 6)
 			m.layout()
 			return true, m.refreshCompletion()
 		}
 		return true, nil
-	case "ctrl+s":
+	case "draft_stash":
 		draft := m.expandedDraft()
 		if m.composer.HasVisibleContent() {
 			prev, prevShell := m.stashedDraft, m.stashedShell
@@ -460,10 +459,10 @@ func (m *tuiModel) handleGlobalComposeShortcut(msg tea.KeyPressMsg) (bool, tea.C
 			return true, m.restoreStashIfAny()
 		}
 		return true, nil
-	case "ctrl+b":
+	case "sidebar_toggle":
 		m.toggleSidebar()
 		return true, nil
-	case "ctrl+p":
+	case "command_palette":
 		if m.comp.Open {
 			return false, nil // menu navigation below handles Ctrl+P = up
 		}
@@ -472,7 +471,7 @@ func (m *tuiModel) handleGlobalComposeShortcut(msg tea.KeyPressMsg) (bool, tea.C
 		m.composer.SetValue("/")
 		m.layout()
 		return true, m.refreshCompletion()
-	case "ctrl+j", "alt+enter", "shift+enter":
+	case "newline":
 		// Multiline compose: commit current line, keep typing.
 		m.commitComposerNewline()
 		return true, nil
@@ -592,6 +591,34 @@ func (m *tuiModel) isExactNoArgSlash(value string) bool {
 }
 
 func (m *tuiModel) handleComposerKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
+	switch m.effectiveKeybindings().actionFor(msg.String()) {
+	case "help_shortcuts":
+		m.showShortcuts = true
+		m.comp = completionState{}
+		m.layout()
+		return true, nil
+	case "approval_cloud":
+		if len(m.pending) > 0 {
+			if idx := m.selectedOfficialPendingIndex(); idx >= 0 {
+				m.pickerSelectedID = m.pending[idx].ID
+			}
+			m.pickerOpen = true
+			m.pickerOpenedAt = time.Now()
+			m.comp = completionState{}
+			m.layout()
+			m.refresh()
+		}
+		return true, nil
+	case "approval_local":
+		if len(m.localPending) > 0 || m.localPolicyStatus == "hash_mismatch" || m.localPolicyStatus == "corrupt" {
+			m.openLocalApprovalModal()
+			return true, fetchLocalApprovalsCmd()
+		}
+		return true, m.openApprovalsStatusPanel()
+	case "jobs_manager":
+		m.openJobManager()
+		return true, jobsCmd()
+	}
 	switch msg.String() {
 	case "ctrl+c":
 		// With a selection, Ctrl+C copies (terminal convention);
@@ -606,32 +633,6 @@ func (m *tuiModel) handleComposerKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	case "shift+up", "shift+down", "shift+left", "shift+right":
 		m.extendSelectionKeyboard(msg.String())
 		return true, nil
-	case "f1":
-		m.showShortcuts = true
-		m.comp = completionState{}
-		m.layout()
-		return true, nil
-	case "f2":
-		if len(m.pending) > 0 {
-			if idx := m.selectedOfficialPendingIndex(); idx >= 0 {
-				m.pickerSelectedID = m.pending[idx].ID
-			}
-			m.pickerOpen = true
-			m.pickerOpenedAt = time.Now()
-			m.comp = completionState{}
-			m.layout()
-			m.refresh()
-		}
-		return true, nil
-	case "f3":
-		if len(m.localPending) > 0 || m.localPolicyStatus == "hash_mismatch" || m.localPolicyStatus == "corrupt" {
-			m.openLocalApprovalModal()
-			return true, fetchLocalApprovalsCmd()
-		}
-		return true, m.openApprovalsStatusPanel()
-	case "f4":
-		m.openJobManager()
-		return true, jobsCmd()
 	case "!":
 		// Bash mode: ! on an empty input switches the prompt glyph to !;
 		// the ! itself is not part of the command.

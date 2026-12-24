@@ -28,7 +28,6 @@ import (
 
 	"muse/internal/config"
 	"muse/internal/i18n"
-	"muse/internal/session"
 )
 
 // textSelection is an inclusive cell range in content coordinates.
@@ -270,10 +269,9 @@ func (m *tuiModel) copySelection() bool {
 }
 
 // setNotice shows a one-line result/error in the footer instead
-// of appending it to the conversation.
+// of appending it to the conversation (buffered via the toast queue).
 func (m *tuiModel) setNotice(s string) {
-	m.notice = session.SanitizeDisplayText(strings.TrimSpace(s))
-	m.noticeTicks = 4 // ~8s at the 2s tick; long enough to read
+	m.enqueueNotice(s, defaultNoticeTicks)
 }
 
 func (m *tuiModel) clearSelection() {

@@ -71,9 +71,11 @@ func initialTUIModel(sender *session.GatewaySender) tuiModel {
 	cb := newComposerBuffer()
 	cb.placeholder = placeholderFor(false, 0, 0, false, 0)
 	cb.Focus()
+	kb, kbWarnings := loadDefaultKeybindings()
 	m := tuiModel{
-		sender:   sender,
-		composer: cb,
+		sender:      sender,
+		composer:    cb,
+		keybindings: kb,
 		tuiScrollState: tuiScrollState{
 			followBottom: true,
 		},
@@ -83,6 +85,9 @@ func initialTUIModel(sender *session.GatewaySender) tuiModel {
 			seen:         map[string]bool{},
 			renderedFP:   map[string]bool{},
 		},
+	}
+	if len(kbWarnings) > 0 {
+		m.setNotice(i18n.Tf("kb.warn_ignored", len(kbWarnings)))
 	}
 	m.lines = welcomeLines(m.sess, false, m.hc)
 	m.updateBanner = mcp.UpdateBannerText(config.BuildVersion, mcp.DiskVersion(config.ExeDir()))
@@ -340,8 +345,7 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.lines = append(m.lines, toolStyle.Render(i18n.T("編輯器失敗: ")+msg.err.Error()))
 		} else {
 			m.composer.SetValue(msg.text)
-			m.notice = i18n.T("已從編輯器載入草稿")
-			m.noticeTicks = 6
+			m.enqueueNotice(i18n.T("已從編輯器載入草稿"), 6)
 		}
 		m.layout()
 		m.refresh()

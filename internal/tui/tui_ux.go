@@ -290,29 +290,35 @@ func shortcutRow(key, desc string) string {
 	return "  " + keycapStyle.Render(key) + pad + "  " + statusStyle.Render(desc)
 }
 
-// shortcutLines is the ? / F1 overlay content.
+// shortcutLines is the ? / F1 overlay content using default keybindings.
 func shortcutLines() []string {
+	return shortcutLinesFor(defaultKeybindings())
+}
+
+// shortcutLinesFor renders the ? / F1 overlay reflecting active keybindings.
+func shortcutLinesFor(kb keybindingsConfig) []string {
 	return []string{
 		brandBadgeStyle.Render(i18n.T("✦ 快捷鍵指南")) + subtleStyle.Render(i18n.T("  ↑↓/j/k/PgUp/PgDn/Space 捲動 · g/G 首尾 · Esc/q/?/F1 關閉")),
 		"",
 		sectionHeadStyle.Render(i18n.T("▸ 輸入與編輯")),
 		shortcutRow("Enter", i18n.T("送出訊息 / 補完選取項（回覆中送出 = 排入佇列）")),
-		shortcutRow("Shift+Enter", i18n.T("多行輸入換行（Ctrl+J / Alt+Enter 亦可；Enter 送出整段）")),
-		shortcutRow("Ctrl+O", i18n.T("展開游標最近的摺疊貼上區塊（paste chip）")),
+		shortcutRow(kb.display("newline"), i18n.T("多行輸入換行（Ctrl+J / Alt+Enter 亦可；Enter 送出整段）")),
+		shortcutRow(kb.display("expand_paste"), i18n.T("展開游標最近的摺疊貼上區塊（paste chip）")),
+		shortcutRow(kb.display("draft_stash"), i18n.T("kb.draft_stash")),
 		shortcutRow("Ctrl+A / E", i18n.T("移到行首 / 行尾")),
 		shortcutRow("Alt+B / F", i18n.T("向左 / 向右移動一個詞彙（Ctrl+←/→ 亦可）")),
 		shortcutRow("Ctrl+U/K/W", i18n.T("刪到行首 / 刪到行尾 / 刪左側一個詞彙")),
-		shortcutRow("Ctrl+R", i18n.T("搜尋輸入歷史（打字篩選，↑↓/Ctrl+R 找，PgUp/PgDn 跳，Enter 選取）")),
-		shortcutRow("Ctrl+G", i18n.T("用外部編輯器（$EDITOR）編輯草稿")),
+		shortcutRow(kb.display("history_search"), i18n.T("搜尋輸入歷史（打字篩選，↑↓/Ctrl+R 找，PgUp/PgDn 跳，Enter 選取）")),
+		shortcutRow(kb.display("external_editor"), i18n.T("用外部編輯器（$EDITOR）編輯草稿")),
 		shortcutRow("!", i18n.T("本機指令模式：提示符號變 !，Enter 在專案目錄執行（Esc 或刪掉 ! 離開）")),
 		"",
 		sectionHeadStyle.Render(i18n.T("▸ 選單與工作區")),
 		shortcutRow("/", i18n.T("指令選單（↑↓/Ctrl+P/N 選擇，→ 進子選單，Tab 填入，Enter 確認，←/Esc 返回）")),
-		shortcutRow("Ctrl+P", i18n.T("指令面板（開啟全部 slash 指令）")),
+		shortcutRow(kb.display("command_palette"), i18n.T("指令面板（開啟全部 slash 指令）")),
 		shortcutRow("@", i18n.T("附加檔案選單（模糊搜尋專案檔案，← 回上層目錄）")),
-		shortcutRow("Ctrl+B", i18n.T("開關右側即時狀態欄（寬螢幕 >= 116 欄；或輸入 /settings sidebar）")),
-		shortcutRow("F4", i18n.T("開關 /jobs 背景任務管理面板")),
-		shortcutRow("F1 / ?", i18n.T("開關快捷鍵說明（? 僅限輸入框空白時）")),
+		shortcutRow(kb.display("sidebar_toggle"), i18n.T("開關右側即時狀態欄（寬螢幕 >= 116 欄；或輸入 /settings sidebar）")),
+		shortcutRow(kb.display("jobs_manager"), i18n.T("開關 /jobs 背景任務管理面板")),
+		shortcutRow(kb.display("help_shortcuts")+" / ?", i18n.T("開關快捷鍵說明（? 僅限輸入框空白時）")),
 		shortcutRow(i18n.T("子選單"), i18n.T("/project /session /settings /help /export /approvals /jobs /skills /agents（打字篩選，←/Esc 回上層）")),
 		"",
 		sectionHeadStyle.Render(i18n.T("▸ 捲動與選取")),
@@ -329,9 +335,10 @@ func shortcutLines() []string {
 		"",
 		sectionHeadStyle.Render(i18n.T("▸ 核准與中斷")),
 		shortcutRow("Esc", i18n.T("逐層返回：確認 → 細節/更多 → 浮層/選單 · 中斷回覆 · 退出 ! · 收回佇列 · 清草稿")),
-		shortcutRow("F2", i18n.T("重開官方雲端核准選單（付款／帳密／對外連線）")),
-		shortcutRow("F3", i18n.T("重開本機授權選單／無待辦時開狀態面板")),
+		shortcutRow(kb.display("approval_cloud"), i18n.T("重開官方雲端核准選單（付款／帳密／對外連線）")),
+		shortcutRow(kb.display("approval_local"), i18n.T("重開本機授權選單／無待辦時開狀態面板")),
 		shortcutRow("[/] · PgUp/Dn", i18n.T("多筆核准切換（F2/F3 皆支援，切換時重設選項與防誤按鎖）")),
+		shortcutRow("Shift+↑ / ↓", i18n.T("kb.approval_bg_scroll")),
 		shortcutRow("←/→/Tab/1-9", i18n.T("核准選項移動與直選（Home/End 首尾，i/d 展開官方細節，M 本機更多選項）")),
 		"",
 		sectionHeadStyle.Render(i18n.T("▸ /jobs 任務管理（F4）")),

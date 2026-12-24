@@ -232,6 +232,11 @@ var Locales = map[string]Locale{
 			"sidebar.mcp.stopped":         "MCP 未啟動",
 			"sidebar.mcp.idle":            "MCP 尚未啟動",
 
+			// Keybindings guide & warnings
+			"kb.draft_stash":        "暫存 / 交換 / 還原目前草稿（送出後空白自動還原）",
+			"kb.approval_bg_scroll": "審批卡開啟時捲動背景對話（不切換待審筆數）",
+			"kb.warn_ignored":       "keybindings.yml 含 %d 項無效或衝突設定，已保留預設鍵位",
+
 			// Lang command
 			"lang.usage":   "用法: /settings lang %s",
 			"lang.applied": "語言: %s（已套用）",
@@ -346,6 +351,11 @@ var Locales = map[string]Locale{
 			"sidebar.mcp.busy":            "MCP :8765 (in use)",
 			"sidebar.mcp.stopped":         "MCP not started",
 			"sidebar.mcp.idle":            "MCP idle",
+
+			// Keybindings guide & warnings
+			"kb.draft_stash":        "Stash / swap / restore draft (auto-restores after send)",
+			"kb.approval_bg_scroll": "Scroll background chat while approval modal is open",
+			"kb.warn_ignored":       "keybindings.yml ignored %d invalid/conflicting entry(ies); kept defaults",
 
 			// Lang command
 			"lang.usage":   "Usage: /settings lang %s",

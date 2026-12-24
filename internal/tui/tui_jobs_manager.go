@@ -435,6 +435,10 @@ func (m *tuiModel) handleJobManagerKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	if key != "r" && key != "R" && key != "x" && key != "K" && key != "c" && key != "C" {
 		m.jobMgr.statusMsg = ""
 	}
+	if m.effectiveKeybindings().matches("jobs_manager", key) {
+		m.closeJobManager()
+		return true, nil
+	}
 	switch key {
 	case "esc":
 		if m.jobMgr.searchQuery != "" {
@@ -450,7 +454,7 @@ func (m *tuiModel) handleJobManagerKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		}
 		m.closeJobManager()
 		return true, nil
-	case "q", "Q", "f4":
+	case "q", "Q":
 		m.closeJobManager()
 		return true, nil
 	case "left", "h":
