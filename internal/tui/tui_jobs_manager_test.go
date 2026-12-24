@@ -277,3 +277,79 @@ func TestSlashShutdownSetsFlagAndQuits(t *testing.T) {
 		t.Fatal("expected m.shutdownRequested = true")
 	}
 }
+
+func TestJobManagerMouseHitTestingWideAndNarrow(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "job.log")
+	logContent := strings.Repeat("log line\n", 30)
+	if err := os.WriteFile(logPath, []byte(logContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := initialTUIModel(nil)
+	m.ready = true
+	now := time.Now()
+	m.jobs = []tuiJob{
+		{ID: "job-1", Label: "first", Status: "running", StartedAt: now, LogPath: logPath},
+		{ID: "job-2", Label: "second", Status: "done", StartedAt: now, LogPath: logPath},
+		{ID: "job-3", Label: "third", Status: "done", StartedAt: now, LogPath: logPath},
+	}
+	m.jobMgr.open = true
+	m.jobMgr.selectedID = "job-1"
+	m.jobMgr.listIdx = 0
+	m.reloadSelectedJobLog()
+
+	// Wide mode: listStart is bodyTop()+3 (title, hint, divider).
+	m.width, m.height = 100, 20
+	m.layout()
+	bodyStart := m.bodyTop() + 2
+	listStart := bodyStart + 1
+	bodyH := max(max(m.view.Height(), 4)-3, 1)
+	// Click on divider row should NOT change selection.
+	m.handleJobManagerMouse(tea.MouseClickMsg{Button: tea.MouseLeft, X: 2, Y: bodyStart})
+	if m.jobMgr.listIdx != 0 {
+		t.Fatalf("click on wide divider changed listIdx to %d", m.jobMgr.listIdx)
+	}
+	// Click on row 1 selects job-2.
+	m.handleJobManagerMouse(tea.MouseClickMsg{Button: tea.MouseLeft, X: 2, Y: listStart + 1})
+	if m.jobMgr.listIdx != 1 || m.jobMgr.focus != jobPaneList {
+		t.Fatalf("click on wide row 1 got idx=%d focus=%v", m.jobMgr.listIdx, m.jobMgr.focus)
+	}
+	// Click below bodyH stays ignored.
+	m.handleJobManagerMouse(tea.MouseClickMsg{Button: tea.MouseLeft, X: 2, Y: listStart + bodyH + 2})
+	if m.jobMgr.listIdx != 1 {
+		t.Fatalf("click below wide bodyH changed listIdx to %d", m.jobMgr.listIdx)
+	}
+
+	// Narrow mode: verify click on list rows, log divider/pane focus, and wheel boundary.
+	m.width, m.height = 70, 20
+	m.layout()
+	bodyH = max(max(m.view.Height(), 4)-3, 1)
+	listH := max(bodyH*2/5, 2)
+	bodyStart = m.bodyTop() + 2
+	listStart = bodyStart + 1
+
+	m.jobMgr.listIdx = 0
+	m.jobMgr.selectedID = "job-1"
+	m.jobMgr.focus = jobPaneList
+	m.handleJobManagerMouse(tea.MouseClickMsg{Button: tea.MouseLeft, X: 2, Y: listStart + 1})
+	if m.jobMgr.listIdx != 1 || m.jobMgr.focus != jobPaneList {
+		t.Fatalf("click on narrow row 1 got idx=%d focus=%v", m.jobMgr.listIdx, m.jobMgr.focus)
+	}
+	// Click on narrow log divider focuses log pane instead of changing list selection.
+	m.handleJobManagerMouse(tea.MouseClickMsg{Button: tea.MouseLeft, X: 2, Y: listStart + listH})
+	if m.jobMgr.focus != jobPaneLog || m.jobMgr.listIdx != 1 {
+		t.Fatalf("click on narrow log divider got idx=%d focus=%v", m.jobMgr.listIdx, m.jobMgr.focus)
+	}
+	// Wheel right above log divider scrolls list (follow remains true); wheel on log divider scrolls log.
+	m.jobMgr.follow = true
+	m.handleJobManagerMouse(tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: 2, Y: listStart + listH - 1})
+	if m.jobMgr.listIdx != 2 || !m.jobMgr.follow {
+		t.Fatalf("wheel on narrow list boundary got idx=%d follow=%v logOffset=%d", m.jobMgr.listIdx, m.jobMgr.follow, m.jobMgr.logOffset)
+	}
+	m.jobMgr.follow = true
+	m.jobMgr.logOffset = 0
+	m.handleJobManagerMouse(tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: 2, Y: listStart + listH})
+	if m.jobMgr.follow || m.jobMgr.logOffset == 0 {
+		t.Fatalf("wheel on narrow log boundary should scroll log, got follow=%v logOffset=%d", m.jobMgr.follow, m.jobMgr.logOffset)
+	}
+}

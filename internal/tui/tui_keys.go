@@ -753,7 +753,7 @@ func (m *tuiModel) interruptActiveTurn() tea.Cmd {
 	m.resetScrollToBottom()
 	if m.stream != "" {
 		start := len(m.lines)
-		m.lines = append(m.lines, museStyle.Render("Muse"), m.stream,
+		m.lines = append(m.lines, renderMuseHeader(false), m.stream,
 			toolStyle.Render(i18n.T("（已中斷顯示；回覆完成後會取代這段）")), "")
 		m.pendingPartial = &partialBlock{
 			start: start, count: 4,

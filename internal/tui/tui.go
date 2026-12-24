@@ -69,7 +69,7 @@ func WireSessionHooks() {
 func initialTUIModel(sender *session.GatewaySender) tuiModel {
 	i18n.InitFromConfig(config.LoadConfig().Lang)
 	cb := newComposerBuffer()
-	cb.placeholder = placeholderFor(false, 0, false, 0)
+	cb.placeholder = placeholderFor(false, 0, 0, false, 0)
 	cb.Focus()
 	m := tuiModel{
 		sender:   sender,
@@ -346,7 +346,7 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.enterPending = false
 		return m, m.handleSubmitEnter()
 	case tea.PasteMsg:
-		if m.approvalActive() || m.editor.open || m.panel.Open || m.showShortcuts || m.histSearch {
+		if m.approvalActive() || m.editor.open || m.jobMgr.open || m.panel.Open || m.showShortcuts || m.histSearch {
 			return m, nil
 		}
 		_, cmd := m.handlePaste(msg)

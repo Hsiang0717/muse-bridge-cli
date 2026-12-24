@@ -628,7 +628,10 @@ func (m *tuiModel) handleJobManagerMouse(msg tea.MouseMsg) (bool, tea.Cmd) {
 	w := m.jobManagerWidth()
 	wide := w >= 84 && !m.jobMgr.zoomed
 	leftW := max(min(w*38/100, 44), 28)
+	bodyH := max(max(m.view.Height(), 4)-3, 1)
+	listH := max(bodyH*2/5, 2)
 	bodyStart := m.bodyTop() + 2
+	listStart := bodyStart + 1
 
 	switch ev.Button {
 	case tea.MouseWheelUp, tea.MouseWheelDown:
@@ -639,7 +642,7 @@ func (m *tuiModel) handleJobManagerMouse(msg tea.MouseMsg) (bool, tea.Cmd) {
 		if ev.Button == tea.MouseWheelUp {
 			dir = -1
 		}
-		inLog := m.jobMgr.zoomed || (wide && ev.X > leftW) || (!wide && ev.Y >= bodyStart+max((m.view.Height()-3)*2/5, 3))
+		inLog := m.jobMgr.zoomed || (wide && ev.X > leftW) || (!wide && ev.Y >= listStart+listH)
 		if inLog {
 			m.jobMgr.follow = false
 			maxOff := max(len(m.jobMgr.logLines)-m.jobManagerLogBodyRows(), 0)
@@ -653,16 +656,27 @@ func (m *tuiModel) handleJobManagerMouse(msg tea.MouseMsg) (bool, tea.Cmd) {
 		if !isClick {
 			return true, nil
 		}
-		if !m.jobMgr.zoomed && ev.Y >= bodyStart {
-			if !wide || ev.X <= leftW {
-				row := ev.Y - bodyStart
-				list := m.filteredJobs()
-				if row >= 0 && row < len(list) {
-					m.jobMgr.focus = jobPaneList
-					m.selectJobAt(row)
+		if !m.jobMgr.zoomed && ev.Y >= listStart {
+			if wide {
+				if ev.X <= leftW {
+					row := ev.Y - listStart
+					list := m.filteredJobs()
+					if row >= 0 && row < len(list) && row < bodyH {
+						m.jobMgr.focus = jobPaneList
+						m.selectJobAt(row)
+					}
+				} else {
+					m.jobMgr.focus = jobPaneLog
 				}
 			} else {
-				m.jobMgr.focus = jobPaneLog
+				row := ev.Y - listStart
+				list := m.filteredJobs()
+				if row >= 0 && row < listH && row < len(list) {
+					m.jobMgr.focus = jobPaneList
+					m.selectJobAt(row)
+				} else if ev.Y >= listStart+listH {
+					m.jobMgr.focus = jobPaneLog
+				}
 			}
 		}
 		m.refresh()

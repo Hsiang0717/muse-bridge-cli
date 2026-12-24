@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"muse/internal/session"
 )
@@ -165,6 +166,33 @@ func TestPanelNarrowLayout(t *testing.T) {
 	for _, l := range strings.Split(view, "\n") {
 		if len([]rune(stripANSI(l))) > 44 {
 			t.Fatalf("panel line too wide: %q", stripANSI(l))
+		}
+	}
+}
+
+func TestPanelAndShortcutsRespectSidebarWidth(t *testing.T) {
+	m := testModel(t)
+	m2, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 28})
+	m = m2.(tuiModel)
+	m.sidebarOpen = true
+	m.layout()
+	maxW := m.chatAreaWidth()
+	if maxW >= m.width {
+		t.Fatalf("expected sidebar to reduce chatAreaWidth: maxW=%d width=%d", maxW, m.width)
+	}
+
+	m.slash("/help")
+	for _, l := range strings.Split(m.panelView(), "\n") {
+		if got := lipgloss.Width(stripANSI(l)); got > maxW {
+			t.Fatalf("panel line width %d > chatAreaWidth %d: %q", got, maxW, stripANSI(l))
+		}
+	}
+
+	m.closePanel()
+	m.showShortcuts = true
+	for _, l := range strings.Split(m.renderShortcutsBody(), "\n") {
+		if got := lipgloss.Width(stripANSI(l)); got > maxW {
+			t.Fatalf("shortcuts line width %d > chatAreaWidth %d: %q", got, maxW, stripANSI(l))
 		}
 	}
 }

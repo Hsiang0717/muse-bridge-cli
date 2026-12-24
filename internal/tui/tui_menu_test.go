@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"muse/internal/config"
+	"muse/internal/i18n"
 	"muse/internal/protocol"
 	"muse/internal/session"
 )
@@ -451,5 +452,24 @@ func TestShortcutOverlayHomeEnd(t *testing.T) {
 	m = pressKey(m, tea.KeyRight)
 	if m.shortcutsOffset == 0 {
 		t.Fatal("right should page down")
+	}
+}
+
+func TestCompletionMenuCompactTranslatesCategory(t *testing.T) {
+	i18n.ApplyLang("en")
+	t.Cleanup(func() { i18n.ApplyLang("zh-TW") })
+	m := testModel(t)
+	m.width = 60
+	m.height = 12
+	m.comp = completionState{
+		Open: true,
+		Kind: compSlash,
+		Items: []completionItem{
+			{Label: "/jobs", Category: "tools", Desc: "jobs"},
+		},
+	}
+	out := stripANSI(m.completionMenuCompact())
+	if !strings.Contains(out, i18n.Category("tools")) {
+		t.Fatalf("expected translated category %q in compact menu:\n%s", i18n.Category("tools"), out)
 	}
 }

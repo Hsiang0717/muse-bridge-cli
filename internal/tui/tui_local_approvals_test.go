@@ -233,3 +233,50 @@ func TestLocalApprovalMultiPendingSwitcher(t *testing.T) {
 		t.Fatalf("expected closed modal after last decision, got open=%v len=%d id=%q", m.localPickerOpen, len(m.localPending), m.localSelectedID)
 	}
 }
+
+func TestLocalApprovalStatusANSIAndSlashStatus(t *testing.T) {
+	m := initialTUIModel(nil)
+	m.width, m.height, m.ready = 100, 30, true
+	m.layout()
+
+	// Paused/locked buildStatusText must not embed ANSI resets before the outer style wraps it.
+	m.localPausedUntil = "12:30"
+	pausedText := m.buildStatusText()
+	if !strings.Contains(pausedText, i18n.T("[授權暫停中]")) || strings.Contains(pausedText, "\x1b") {
+		t.Fatalf("paused buildStatusText should be plain without ANSI escapes, got %q", pausedText)
+	}
+	m.localPausedUntil = ""
+	m.localLocked = true
+	lockedText := m.buildStatusText()
+	if !strings.Contains(lockedText, i18n.T("[授權已鎖定]")) || strings.Contains(lockedText, "\x1b") {
+		t.Fatalf("locked buildStatusText should be plain without ANSI escapes, got %q", lockedText)
+	}
+	m.localLocked = false
+
+	// localPending (even when picker is dismissed) activates warning status & approval divider.
+	m.localPending = []mcp.PendingApproval{{ID: "apr-1", Nonce: "n1", Tool: "muse.exec", CommandOrPath: "echo hi"}}
+	m.localPickerOpen = false
+	if status := stripANSI(m.renderStatusLeft(m.buildStatusText())); !strings.Contains(status, "⚠ ") {
+		t.Fatalf("expected warning prefix for dismissed localPending, got %q", status)
+	}
+	if view := stripANSI(m.View().Content); !strings.Contains(view, i18n.T("mode.approval")) {
+		t.Fatalf("expected approval composer divider mode for localPending, got:\n%s", view)
+	}
+
+	// /status keeps hc send muse and adds local pending/paused/locked line.
+	m.localPausedUntil = "12:30"
+	_ = m.slash("/status")
+	pv := stripANSI(m.panelView())
+	for _, want := range []string{"hc send muse", i18n.Tf("待確認：官方 %d 件 / 本機 %d 件", 0, 1), i18n.T("[授權暫停中]"), "12:30"} {
+		if !strings.Contains(pv, want) {
+			t.Fatalf("/status panel missing %q:\n%s", want, pv)
+		}
+	}
+	m.localPausedUntil = ""
+	m.localLocked = true
+	_ = m.slash("/status")
+	pv = stripANSI(m.panelView())
+	if !strings.Contains(pv, i18n.T("[授權已鎖定]")) {
+		t.Fatalf("/status panel missing locked tag:\n%s", pv)
+	}
+}

@@ -290,3 +290,32 @@ func TestShiftEnterAndDeclarativeCursor(t *testing.T) {
 		t.Fatal("expected declarative cursor on focused input")
 	}
 }
+
+func TestOverlayGuardsJobMgrHistSearchAndInterruptHeader(t *testing.T) {
+	m := testModel(t)
+	m.jobMgr.open = true
+	if v := m.View(); v.Cursor != nil {
+		t.Fatalf("expected cursor hidden when jobMgr.open, got %+v", v.Cursor)
+	}
+	before := m.expandedDraft()
+	m2, _ := m.Update(tea.PasteMsg{Content: "should not paste"})
+	m = m2.(tuiModel)
+	if m.expandedDraft() != before {
+		t.Fatalf("paste should be ignored when jobMgr.open, got %q", m.expandedDraft())
+	}
+
+	m.jobMgr.open = false
+	m.histSearch = true
+	if v := m.View(); v.Cursor != nil {
+		t.Fatalf("expected cursor hidden when histSearch, got %+v", v.Cursor)
+	}
+
+	m.histSearch = false
+	m.busy = true
+	m.stream = "partial output"
+	m.lines = nil
+	_ = m.interruptActiveTurn()
+	if len(m.lines) == 0 || m.lines[0] != renderMuseHeader(false) {
+		t.Fatalf("interruptActiveTurn header = %q, want %q", m.lines[0], renderMuseHeader(false))
+	}
+}

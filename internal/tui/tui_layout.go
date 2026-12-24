@@ -5,6 +5,7 @@ package tui
 
 import (
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/glamour/v2"
@@ -183,6 +184,16 @@ func (m *tuiModel) compVisibleCount() int {
 	return n
 }
 
+type glamourCacheKey struct {
+	style string
+	width int
+}
+
+var (
+	glamourCacheMu sync.Mutex
+	glamourCache   = map[glamourCacheKey]*glamour.TermRenderer{}
+)
+
 // renderMarkdown renders assistant markdown wrapped to the
 // viewport width (glamour defaults to 80, which truncates on
 // narrow terminals and wastes wide ones).
@@ -191,12 +202,23 @@ func (m *tuiModel) renderMarkdown(text string) string {
 	if width <= 0 {
 		width = max(m.width-scrollbarCols, 20)
 	}
-	r, err := glamour.NewTermRenderer(
-		glamour.WithStylePath(glamourStyle),
-		glamour.WithWordWrap(max(width-2, 20)),
-	)
-	if err != nil {
-		return text
+	key := glamourCacheKey{
+		style: glamourStyle,
+		width: max(width-2, 20),
+	}
+	glamourCacheMu.Lock()
+	defer glamourCacheMu.Unlock()
+	r := glamourCache[key]
+	if r == nil {
+		var err error
+		r, err = glamour.NewTermRenderer(
+			glamour.WithStylePath(key.style),
+			glamour.WithWordWrap(key.width),
+		)
+		if err != nil {
+			return text
+		}
+		glamourCache[key] = r
 	}
 	out, err := r.Render(text)
 	if err != nil {
@@ -206,7 +228,7 @@ func (m *tuiModel) renderMarkdown(text string) string {
 }
 
 func (m *tuiModel) updatePlaceholder() {
-	ph := placeholderFor(m.busy, len(m.pending), m.sessReady, m.placeholderTick)
+	ph := placeholderFor(m.busy, len(m.pending), len(m.localPending), m.sessReady, m.placeholderTick)
 	if m.shellMode {
 		ph = i18n.T("輸入本機指令，Enter 執行 · Esc 離開本機指令模式")
 	}

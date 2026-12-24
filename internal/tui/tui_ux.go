@@ -32,10 +32,12 @@ var placeholderHints = []string{
 
 // placeholderFor picks contextual hints first (busy, approval,
 // connecting), otherwise rotates through placeholderHints.
-func placeholderFor(busy bool, pendingApprovals int, sessReady bool, tick int) string {
+func placeholderFor(busy bool, pendingApprovals, pendingLocalApprovals int, sessReady bool, tick int) string {
 	switch {
 	case pendingApprovals > 0:
 		return i18n.T("有核准請求待處理，按 F2 開啟")
+	case pendingLocalApprovals > 0:
+		return i18n.Tf("%d 個本機授權待處理，按 F3 開啟", pendingLocalApprovals)
 	case busy:
 		return i18n.T("Muse 回覆中…（Esc 中斷）")
 	case !sessReady:

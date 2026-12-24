@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"muse/internal/mcp"
 	"muse/internal/protocol"
 	"muse/internal/session"
 )
@@ -41,6 +42,7 @@ func TestDesiredTUIHerdrState(t *testing.T) {
 		{"startup", tuiModel{}, "idle", ""},
 		{"busy", tuiModel{busy: true}, "working", ""},
 		{"approval", tuiModel{busy: true, tuiApprovalState: tuiApprovalState{pending: []protocol.Approval{{}}}}, "blocked", "permission"},
+		{"local approval", tuiModel{busy: true, tuiLocalApprovalState: tuiLocalApprovalState{localPending: []mcp.PendingApproval{{}}}}, "blocked", "permission"},
 		{"after working", tuiModel{herdrState: "working"}, "done", ""},
 		{"after blocked", tuiModel{herdrState: "blocked"}, "done", ""},
 		{"done persists", tuiModel{herdrState: "done"}, "done", ""},

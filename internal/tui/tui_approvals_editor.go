@@ -664,7 +664,7 @@ func (m *tuiModel) cycleEditorCurrentCell(dir int) {
 
 func (m tuiModel) approvalEditorView() string {
 	h := max(m.view.Height(), 1)
-	w := max(m.width, 40)
+	w := max(m.chatAreaWidth(), 20)
 	title := brandBadgeStyle.Render("✦ " + i18n.T("/approvals 政策編輯器"))
 	if m.editor.dirtyFlag() {
 		title += " " + warnStyle.Render(i18n.T("[未儲存]"))

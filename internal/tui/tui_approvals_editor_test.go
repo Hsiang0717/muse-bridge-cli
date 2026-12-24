@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"muse/internal/i18n"
 	"muse/internal/mcp"
@@ -214,5 +215,21 @@ func TestApprovalsDiffJobsSubmenus(t *testing.T) {
 	jobsCtx := menuContext{jobs: []tuiJob{{ID: "job-1", Label: "build", Status: "running"}, {ID: "job-2", Label: "test", Status: "done"}}}
 	if st := detectArgMenu("/jobs job-1", 11, nil, nil, jobsCtx); len(st.Items) != 1 || st.Items[0].Action != "/jobs job-1" || !strings.Contains(st.Items[0].Desc, "running") {
 		t.Fatalf("jobs submenu filter: %+v", st)
+	}
+}
+
+func TestApprovalsEditorRespectsSidebarWidth(t *testing.T) {
+	m := newTestPolicyEditorModel(t)
+	m.width, m.height = 120, 32
+	m.sidebarOpen = true
+	m.layout()
+	maxW := m.chatAreaWidth()
+	if maxW >= m.width {
+		t.Fatalf("expected sidebar to reduce chatAreaWidth: maxW=%d width=%d", maxW, m.width)
+	}
+	for _, l := range strings.Split(m.approvalEditorView(), "\n") {
+		if got := lipgloss.Width(stripANSI(l)); got > maxW {
+			t.Fatalf("editor line width %d > chatAreaWidth %d: %q", got, maxW, stripANSI(l))
+		}
 	}
 }

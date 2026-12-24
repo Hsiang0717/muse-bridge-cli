@@ -51,12 +51,19 @@ func (m *tuiModel) slash(text string) tea.Cmd {
 		m.setNotice(i18n.T("已清除畫面"))
 	case "/status":
 		projects, current := config.ListProjects()
+		localStatus := i18n.Tf("待確認：官方 %d 件 / 本機 %d 件", len(m.pending), len(m.localPending))
+		if m.localPausedUntil != "" {
+			localStatus += " · " + i18n.T("[授權暫停中]") + " (" + m.localPausedUntil + ")"
+		} else if m.localLocked || m.localPolicyStatus == "corrupt" || m.localPolicyStatus == "hash_mismatch" {
+			localStatus += " · " + i18n.T("[授權已鎖定]")
+		}
 		m.openPanel(i18n.T("/status 狀態"), []string{
 			fmt.Sprintf(i18n.T("專案: %s（%s，共 %d 個）"), projectDisplayName(current), current, len(projects)),
 			"Session: " + m.sess.Label(),
 			mcp.FileMCPStatusText(true),
 			"Herdr/" + m.hc.Text(true),
 			fmt.Sprintf(i18n.T("待核准: %d · 其他 agent: hc send muse \"...\""), len(m.pending)),
+			localStatus,
 		}, nil, 0)
 	case "/search":
 		m.slashSearch(parts)

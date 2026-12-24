@@ -199,7 +199,7 @@ func (m tuiModel) completionMenuCompact() string {
 	colW := menuLabelColumnWidth(labels)
 	for i := start; i < end; i++ {
 		item := m.comp.Items[i]
-		b.WriteString(renderAlignedMenuRowRich(item.Label, item.Category, item.Desc, m.comp.Query, colW, i == m.comp.Idx, false, m.width) + "\n")
+		b.WriteString(renderAlignedMenuRowRich(item.Label, i18n.Category(item.Category), item.Desc, m.comp.Query, colW, i == m.comp.Idx, false, m.width) + "\n")
 	}
 	b.WriteString(truncateLine(subtleStyle.Render(menuHint(m.comp, m.width)), m.width))
 	return b.String()
@@ -210,9 +210,10 @@ func (m tuiModel) renderShortcutsBody() string {
 	h := max(m.view.Height(), 1)
 	off := min(max(m.shortcutsOffset, 0), max(len(lines)-h, 0))
 	end := min(off+h, len(lines))
+	w := m.chatAreaWidth()
 	shown := make([]string, 0, h)
 	for _, l := range lines[off:end] {
-		shown = append(shown, truncateLine(l, m.width))
+		shown = append(shown, truncateLine(l, w))
 	}
 	for len(shown) < h {
 		shown = append(shown, "")
@@ -243,9 +244,9 @@ func (m tuiModel) buildStatusText() string {
 		status = i18n.Tf("%d 個本機授權待處理，按 F3 開啟", len(m.localPending))
 	}
 	if m.localPausedUntil != "" {
-		status = warnStyle.Render(i18n.T("[授權暫停中]")) + " · " + status
+		status = i18n.T("[授權暫停中]") + " · " + status
 	} else if m.localLocked || m.localPolicyStatus == "corrupt" || m.localPolicyStatus == "hash_mismatch" {
-		status = warnStyle.Render(i18n.T("[授權已鎖定]")) + " · " + status
+		status = i18n.T("[授權已鎖定]") + " · " + status
 	}
 	if agents := activeAgentsSummary(m.hc.Agents, os.Getenv("HC_TERMINAL_ID")); agents != "" {
 		status += " · " + agents
@@ -288,10 +289,12 @@ func (m tuiModel) renderStatusLeft(status string) string {
 		return "  " + cleanStatus
 	case m.notice != "":
 		return "  " + noticeStyle.Render("● "+cleanStatus)
-	case len(m.pending) > 0:
+	case len(m.pending) > 0 || len(m.localPending) > 0 || m.localApprovalActive():
 		return "  " + warnStyle.Render("⚠ "+cleanStatus)
 	case m.busy:
 		return "  " + titleStyle.Render(cleanStatus)
+	case m.localPausedUntil != "" || m.localLocked || m.localPolicyStatus == "corrupt" || m.localPolicyStatus == "hash_mismatch":
+		return "  " + warnStyle.Render(cleanStatus)
 	case m.newBelow:
 		return "  " + noticeStyle.Render(cleanStatus)
 	default:
@@ -434,7 +437,7 @@ func (m tuiModel) View() tea.View {
 	switch {
 	case m.shellMode:
 		dividerMode = "shell"
-	case len(m.pending) > 0:
+	case len(m.pending) > 0 || len(m.localPending) > 0 || m.localApprovalActive():
 		dividerMode = "approval"
 	case m.busy:
 		dividerMode = "busy"
@@ -471,7 +474,7 @@ func (m tuiModel) View() tea.View {
 	v := tea.NewView(fitFrame(parts, m.width, m.height))
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
-	if m.composer.Focused() && !m.editor.open && !m.panel.Open && !m.showShortcuts && !m.approvalActive() && !m.localApprovalActive() {
+	if m.composer.Focused() && !m.editor.open && !m.jobMgr.open && !m.panel.Open && !m.showShortcuts && !m.histSearch && !m.approvalActive() && !m.localApprovalActive() {
 		firstInputRow := m.height - 1 - len(cr.Rows)
 		offsetX := lipgloss.Width(m.promptGlyph())
 		if m.composerFramed() {

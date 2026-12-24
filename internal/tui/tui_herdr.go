@@ -11,7 +11,7 @@ import (
 // done (and keep it, like other agents) until the next turn.
 func desiredTUIHerdrState(m tuiModel) (string, string) {
 	switch {
-	case len(m.pending) > 0:
+	case len(m.pending) > 0 || len(m.localPending) > 0:
 		return "blocked", "permission"
 	case m.busy:
 		return "working", ""

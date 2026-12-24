@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/glamour/v2"
 	"charm.land/lipgloss/v2"
 
 	"muse/internal/config"
@@ -177,5 +178,57 @@ func TestTruncateAndShorten(t *testing.T) {
 		if lipgloss.Width(l) > 20 {
 			t.Errorf("wrapLine overflow: %q", l)
 		}
+	}
+}
+
+func TestRenderMarkdownCachesRendererByStyleAndWidth(t *testing.T) {
+	origStyle := glamourStyle
+	glamourCacheMu.Lock()
+	glamourCache = map[glamourCacheKey]*glamour.TermRenderer{}
+	glamourCacheMu.Unlock()
+	t.Cleanup(func() {
+		glamourStyle = origStyle
+	})
+
+	m := testModel(t)
+	m.view.SetWidth(60)
+	_ = m.renderMarkdown("# hello")
+	k1 := glamourCacheKey{style: glamourStyle, width: 58}
+	glamourCacheMu.Lock()
+	r1 := glamourCache[k1]
+	glamourCacheMu.Unlock()
+	if r1 == nil {
+		t.Fatalf("expected cached renderer for %+v", k1)
+	}
+
+	_ = m.renderMarkdown("## world")
+	glamourCacheMu.Lock()
+	r2 := glamourCache[k1]
+	glamourCacheMu.Unlock()
+	if r2 != r1 {
+		t.Fatal("expected renderMarkdown to reuse cached renderer for same style and width")
+	}
+
+	m.view.SetWidth(40)
+	_ = m.renderMarkdown("# narrower")
+	k2 := glamourCacheKey{style: glamourStyle, width: 38}
+	glamourCacheMu.Lock()
+	r3 := glamourCache[k2]
+	glamourCacheMu.Unlock()
+	if r3 == nil || r3 == r1 {
+		t.Fatalf("expected distinct cached renderer for width change %+v", k2)
+	}
+
+	glamourStyle = "light"
+	if origStyle == "light" {
+		glamourStyle = "dark"
+	}
+	_ = m.renderMarkdown("# themed")
+	k3 := glamourCacheKey{style: glamourStyle, width: 38}
+	glamourCacheMu.Lock()
+	r4 := glamourCache[k3]
+	glamourCacheMu.Unlock()
+	if r4 == nil || r4 == r3 {
+		t.Fatalf("expected distinct cached renderer for style change %+v", k3)
 	}
 }

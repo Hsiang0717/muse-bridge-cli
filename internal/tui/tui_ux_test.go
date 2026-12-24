@@ -179,18 +179,21 @@ func TestParseHCList(t *testing.T) {
 }
 
 func TestPlaceholderFor(t *testing.T) {
-	if p := placeholderFor(true, 0, true, 0); !strings.Contains(p, "Esc") {
+	if p := placeholderFor(true, 0, 0, true, 0); !strings.Contains(p, "Esc") {
 		t.Fatalf("busy placeholder: %s", p)
 	}
-	if p := placeholderFor(false, 1, true, 0); !strings.Contains(p, "F2") {
+	if p := placeholderFor(false, 1, 0, true, 0); !strings.Contains(p, "F2") {
 		t.Fatalf("approval placeholder: %s", p)
 	}
-	if p := placeholderFor(false, 0, false, 0); !strings.Contains(p, "連接") {
+	if p := placeholderFor(false, 0, 1, true, 0); !strings.Contains(p, "F3") {
+		t.Fatalf("local approval placeholder: %s", p)
+	}
+	if p := placeholderFor(false, 0, 0, false, 0); !strings.Contains(p, "連接") {
 		t.Fatalf("connecting placeholder: %s", p)
 	}
 	seen := map[string]bool{}
 	for tick := 0; tick < 3*len(placeholderHints); tick += 3 {
-		seen[placeholderFor(false, 0, true, tick)] = true
+		seen[placeholderFor(false, 0, 0, true, tick)] = true
 	}
 	if len(seen) != len(placeholderHints) {
 		t.Fatalf("rotation did not cover hints: %v", seen)

@@ -87,6 +87,7 @@ func (m tuiModel) panelContentRows() int {
 
 func (m tuiModel) panelView() string {
 	h := max(m.view.Height(), 1)
+	w := m.chatAreaWidth()
 	items := m.panelVisibleItems()
 	pos := ""
 	if len(items) > 0 {
@@ -96,7 +97,7 @@ func (m tuiModel) panelView() string {
 	if len(m.panel.Items) > 0 {
 		hint = i18n.T("↑↓/Ctrl+P/Ctrl+N 選擇 · Enter 確認 · 打字篩選 · PgUp/PgDn 跳頁 · Esc 取消")
 	}
-	if m.width > 0 && m.width < 56 {
+	if w > 0 && w < 56 {
 		hint = i18n.T("↑↓ 選擇 · Enter 確認 · Esc 取消")
 	}
 	titleLine := brandBadgeStyle.Render("✦ " + session.SanitizeDisplayText(m.panel.Title))
@@ -108,8 +109,8 @@ func (m tuiModel) panelView() string {
 		hintLine = "  " + noticeStyle.Render(i18n.T("篩選: ")+m.panel.Query) + subtleStyle.Render(" · "+hint)
 	}
 	rows := []string{
-		truncateLine(titleLine, m.width),
-		truncateLine(hintLine, m.width),
+		truncateLine(titleLine, w),
+		truncateLine(hintLine, w),
 	}
 	contentRows := m.panelContentRows()
 	if len(m.panel.Items) > 0 {
@@ -131,18 +132,18 @@ func (m tuiModel) panelView() string {
 		colW := menuLabelColumnWidth(labels)
 		for i := start; i < endIdx; i++ {
 			it := items[i]
-			rows = append(rows, renderAlignedMenuRow(it.Label, it.Desc, colW, i == m.panel.Idx, it.Current, m.width))
+			rows = append(rows, renderAlignedMenuRow(it.Label, it.Desc, colW, i == m.panel.Idx, it.Current, w))
 		}
 	} else {
 		lines := m.panel.Lines
 		off := min(max(m.panel.Offset, 0), max(len(lines)-contentRows, 0))
 		end := min(off+contentRows, len(lines))
 		for _, l := range lines[off:end] {
-			rows = append(rows, truncateLine(session.SanitizeDisplayText(l), m.width))
+			rows = append(rows, truncateLine(session.SanitizeDisplayText(l), w))
 		}
 		if len(lines) > contentRows {
 			rows = append(rows, truncateLine(statusStyle.Render(
-				fmt.Sprintf(i18n.T("  … %d-%d / %d 行"), off+1, end, len(lines))), m.width))
+				fmt.Sprintf(i18n.T("  … %d-%d / %d 行"), off+1, end, len(lines))), w))
 		}
 	}
 	for len(rows) < h {
