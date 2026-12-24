@@ -101,6 +101,8 @@ type tuiComposeState struct {
 	history     []string
 	histIdx     int
 	queue              []string  // messages queued while busy
+	stashedDraft       string    // Ctrl+S stashed draft (expanded raw text)
+	stashedShell       bool      // shellMode saved alongside stashedDraft
 	histSearch         bool      // Ctrl+R reverse history search active
 	histQuery          string
 	histMatch          int

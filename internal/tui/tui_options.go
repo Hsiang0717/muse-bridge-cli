@@ -50,7 +50,7 @@ func (m *tuiModel) optionVisibleCount() int {
 	}
 	n := min(len(m.activeOptions.options), optionVisibleMax)
 	chrome := 2 + m.composerChromeRows() + m.bannerRows()
-	if maxRows := m.height - chrome - m.draftRowCount() - 2; n > maxRows {
+	if maxRows := m.height - chrome - m.queueDockRows() - m.draftRowCount() - 2; n > maxRows {
 		n = max(maxRows, 1)
 	}
 	return n
@@ -199,8 +199,7 @@ func (m *tuiModel) sendActiveOption() tea.Cmd {
 	m.histIdx = len(m.history)
 	if m.busy {
 		m.queue = append(m.queue, text)
-		m.lines = append(m.lines, toolStyle.Render(
-			fmt.Sprintf(i18n.T("（已排入佇列 #%d）%s"), len(m.queue), session.FirstLine(session.SanitizeDisplayText(text)))))
+		m.layout()
 		m.refresh()
 		return nil
 	}

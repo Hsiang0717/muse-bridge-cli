@@ -73,6 +73,7 @@ func (m *tuiModel) invokeSkill(sk session.AgentSkill, args string) tea.Cmd {
 		m.expireActiveOptions()
 		m.queue = append(m.queue, msg)
 		m.setNotice(fmt.Sprintf(i18n.T("已排入佇列 #%d：skill %s"), len(m.queue), display))
+		m.layout()
 		m.refresh()
 		return nil
 	}

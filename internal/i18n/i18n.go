@@ -162,6 +162,13 @@ var Locales = map[string]Locale{
 			"hint.shortcuts": "快捷鍵",
 			"hint.help":      "說明",
 			"hint.interrupt": "中斷",
+			"hint.exec":      "執行",
+			"hint.exitShell": "離開 !",
+			"hint.queue":     "排入佇列",
+			"hint.expand":    "展開貼上",
+			"hint.retract":   "收回佇列",
+			"hint.stash":     "暫存草稿",
+			"hint.restore":   "還原草稿",
 
 			// Composer modes
 			"mode.shell":      " ! 本機指令模式 ",
@@ -264,6 +271,13 @@ var Locales = map[string]Locale{
 			"hint.shortcuts": "keys",
 			"hint.help":      "help",
 			"hint.interrupt": "stop",
+			"hint.exec":      "run",
+			"hint.exitShell": "exit !",
+			"hint.queue":     "queue",
+			"hint.expand":    "expand",
+			"hint.retract":   "retract",
+			"hint.stash":     "stash",
+			"hint.restore":   "restore",
 
 			// Composer modes
 			"mode.shell":      " ! Local Shell Mode ",

@@ -155,7 +155,7 @@ func (m *tuiModel) layout() {
 		return
 	}
 	chrome := 2 + m.composerChromeRows() + m.bannerRows()
-	h := m.height - chrome - m.compMenuRows() - m.optionMenuRows() - m.draftRowCount()
+	h := m.height - chrome - m.compMenuRows() - m.optionMenuRows() - m.queueDockRows() - m.draftRowCount()
 	if h < 1 {
 		h = 1
 	}
@@ -178,7 +178,7 @@ func (m *tuiModel) compVisibleCount() int {
 	if m.compFramed() {
 		borderRows = 2
 	}
-	if maxMenu := m.height - chrome - m.optionMenuRows() - m.draftRowCount() - borderRows - 1; n > maxMenu {
+	if maxMenu := m.height - chrome - m.optionMenuRows() - m.queueDockRows() - m.draftRowCount() - borderRows - 1; n > maxMenu {
 		n = max(maxMenu, 1)
 	}
 	return n

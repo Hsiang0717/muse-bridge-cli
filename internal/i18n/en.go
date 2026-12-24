@@ -769,4 +769,11 @@ var EnBySource = map[string]string{
 	"執行=":                                                                                           "X=",
 	"授權=":                                                                                           "grant=",
 	"持續=":                                                                                           "persist=",
+	"佇列 %d":                                                                                         "Queue %d",
+	"佇列 %d（+%d）":                                                                                    "Queue %d (+%d)",
+	"Esc 收回":                                                                                        "Esc retract",
+	"執行後自動送出":                                                                                       "auto-send when done",
+	"已暫存草稿（Ctrl+S 或送出後還原）":                                                                         "Draft stashed (Ctrl+S or submit to restore)",
+	"已交換暫存草稿":                                                                                       "Swapped stashed draft",
+	"已還原暫存草稿":                                                                                       "Restored stashed draft",
 }

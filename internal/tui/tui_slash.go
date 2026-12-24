@@ -339,6 +339,7 @@ func (m *tuiModel) slashDynamic(text string, parts []string) (tea.Cmd, bool) {
 				m.expireActiveOptions()
 				m.queue = append(m.queue, expanded)
 				m.setNotice(i18n.T("已排入佇列（/") + cc.Name + i18n.T("）"))
+				m.layout()
 				m.refresh()
 				return nil, true
 			}

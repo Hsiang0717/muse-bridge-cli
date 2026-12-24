@@ -420,6 +420,32 @@ func (m *tuiModel) handleGlobalComposeShortcut(msg tea.KeyPressMsg) (bool, tea.C
 			return true, m.refreshCompletion()
 		}
 		return true, nil
+	case "ctrl+s":
+		draft := m.expandedDraft()
+		if m.composer.HasVisibleContent() {
+			prev, prevShell := m.stashedDraft, m.stashedShell
+			m.stashedDraft = draft
+			m.stashedShell = m.shellMode
+			if prev != "" {
+				m.composer.SetValue(prev)
+				m.setShellMode(prevShell)
+				m.comp = completionState{}
+				m.compDismissed = ""
+				m.setNotice(i18n.T("已交換暫存草稿"))
+			} else {
+				m.composer.Reset()
+				m.setShellMode(false)
+				m.comp = completionState{}
+				m.compDismissed = ""
+				m.setNotice(i18n.T("已暫存草稿（Ctrl+S 或送出後還原）"))
+			}
+			m.layout()
+			return true, m.refreshCompletion()
+		}
+		if m.stashedDraft != "" {
+			return true, m.restoreStashIfAny()
+		}
+		return true, nil
 	case "ctrl+b":
 		m.toggleSidebar()
 		return true, nil
@@ -791,42 +817,67 @@ func (m *tuiModel) scheduleOrSubmitEnter() tea.Cmd {
 	})
 }
 
+func (m *tuiModel) restoreStashIfAny() tea.Cmd {
+	if m.stashedDraft == "" {
+		return nil
+	}
+	m.composer.SetValue(m.stashedDraft)
+	m.setShellMode(m.stashedShell)
+	m.stashedDraft = ""
+	m.stashedShell = false
+	m.setNotice(i18n.T("已還原暫存草稿"))
+	m.layout()
+	return m.refreshCompletion()
+}
+
 func (m *tuiModel) handleSubmitEnter() tea.Cmd {
 	m.foldActivePasteBurst()
 	text := strings.TrimSpace(m.expandedDraft())
 	if text == "" && len(m.pendingAttachments) == 0 {
 		return nil
 	}
+	wasShell := m.shellMode
 	m.composer.Reset()
 	m.comp = completionState{}
 	m.compDismissed = ""
-	m.layout()
-	if m.shellMode {
+	if wasShell {
 		// Execute locally, then back to normal mode with an empty input.
 		// History keeps the ! prefix so recall re-enters bash mode.
 		m.setShellMode(false)
+	}
+	m.layout()
+	var cmd tea.Cmd
+	if wasShell {
 		m.history = append(m.history, "!"+text)
 		m.histIdx = len(m.history)
-		return shellCmd(text, config.CurrentProject())
+		cmd = shellCmd(text, config.CurrentProject())
+	} else {
+		m.history = append(m.history, text)
+		m.histIdx = len(m.history)
+		switch {
+		case strings.HasPrefix(text, "/") && !strings.Contains(text, "\n"):
+			cmd = m.slash(text)
+		case strings.HasPrefix(text, "!") && !strings.Contains(text, "\n"):
+			cmd = shellCmd(strings.TrimSpace(text[1:]), config.CurrentProject())
+		case m.busy:
+			// Queue like mainstream CLIs: sends automatically when the
+			// current reply finishes. Queueing a real message answers any
+			// pending option prompt.
+			m.expireActiveOptions()
+			m.queue = append(m.queue, text)
+			m.layout()
+			m.refresh()
+		default:
+			cmd = m.submitText(text)
+		}
 	}
-	m.history = append(m.history, text)
-	m.histIdx = len(m.history)
-	if strings.HasPrefix(text, "/") && !strings.Contains(text, "\n") {
-		return m.slash(text)
+	if !m.restartRequested && !m.shutdownRequested && m.composer.IsEmpty() {
+		if rc := m.restoreStashIfAny(); rc != nil {
+			if cmd == nil {
+				return rc
+			}
+			return tea.Batch(cmd, rc)
+		}
 	}
-	if strings.HasPrefix(text, "!") && !strings.Contains(text, "\n") {
-		return shellCmd(strings.TrimSpace(text[1:]), config.CurrentProject())
-	}
-	if m.busy {
-		// Queue like mainstream CLIs: sends automatically when the
-		// current reply finishes. Queueing a real message answers any
-		// pending option prompt.
-		m.expireActiveOptions()
-		m.queue = append(m.queue, text)
-		m.lines = append(m.lines, toolStyle.Render(
-			fmt.Sprintf(i18n.T("（已排入佇列 #%d）%s"), len(m.queue), session.FirstLine(text))))
-		m.refresh()
-		return nil
-	}
-	return m.submitText(text)
+	return cmd
 }

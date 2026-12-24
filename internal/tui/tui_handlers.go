@@ -678,6 +678,7 @@ func (m *tuiModel) handleReplyMsg(msg replyMsg) tea.Cmd {
 	if len(m.queue) > 0 {
 		next := m.queue[0]
 		m.queue = m.queue[1:]
+		m.layout()
 		if c := m.submitText(next); c != nil {
 			cmds = append(cmds, c)
 		}

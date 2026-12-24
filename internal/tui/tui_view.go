@@ -433,6 +433,9 @@ func (m tuiModel) View() tea.View {
 	if menu := m.optionMenu(); menu != "" {
 		parts = append(parts, menu)
 	}
+	if dock := m.renderQueueDock(m.width); dock != "" {
+		parts = append(parts, dock)
+	}
 	dividerMode := "idle"
 	switch {
 	case m.shellMode:
@@ -445,13 +448,7 @@ func (m tuiModel) View() tea.View {
 	compRows := m.composerRows()
 	cr := m.composer.Render(m.composerInputWidth(), compRows)
 	statusLeft := m.renderStatusLeft(m.buildStatusText())
-	keyHints := renderKeyHint("?", i18n.T("hint.shortcuts")) + subtleStyle.Render(" · ") +
-		renderKeyHint("/", i18n.T("hint.slash")) + subtleStyle.Render(" · ") +
-		renderKeyHint("@", i18n.T("hint.files"))
-	if m.width >= sidebarMinTerminalWidth {
-		keyHints += subtleStyle.Render(" · ") + renderKeyHint("Ctrl+B", i18n.T("hint.sidebar"))
-	}
-	keyHints += subtleStyle.Render(" · ") + renderKeyHint("Esc", i18n.T("hint.interrupt"))
+	keyHints := renderFooterHints(m)
 	if m.composerFramed() {
 		parts = append(parts, m.renderFramedComposer(dividerMode, cr)...)
 		parts = append(parts, renderFooterBar(statusLeft, keyHints, m.width))
@@ -486,4 +483,44 @@ func (m tuiModel) View() tea.View {
 		v.Cursor = tea.NewCursor(cx, cy)
 	}
 	return v
+}
+
+func renderFooterHints(m tuiModel) string {
+	sep := subtleStyle.Render(" · ")
+	switch {
+	case m.shellMode:
+		keyHints := renderKeyHint("Enter", i18n.T("hint.exec")) + sep +
+			renderKeyHint("Esc", i18n.T("hint.exitShell")) + sep +
+			renderKeyHint("F1", i18n.T("hint.shortcuts"))
+		if m.width >= sidebarMinTerminalWidth {
+			keyHints += sep + renderKeyHint("Ctrl+B", i18n.T("hint.sidebar"))
+		}
+		return keyHints
+	case m.busy:
+		keyHints := renderKeyHint("Esc", i18n.T("hint.interrupt")) + sep +
+			renderKeyHint("Enter", i18n.T("hint.queue"))
+		if m.width >= sidebarMinTerminalWidth {
+			keyHints += sep + renderKeyHint("Ctrl+B", i18n.T("hint.sidebar"))
+		}
+		return keyHints
+	case m.composer.HasPaste():
+		return renderKeyHint("Ctrl+O", i18n.T("hint.expand")) + sep +
+			renderKeyHint("Ctrl+S", i18n.T("hint.stash"))
+	case !m.composer.HasVisibleContent() && len(m.queue) > 0:
+		return renderKeyHint("Esc", i18n.T("hint.retract")) + sep +
+			renderKeyHint("?", i18n.T("hint.shortcuts")) + sep +
+			renderKeyHint("@", i18n.T("hint.files"))
+	case !m.composer.HasVisibleContent() && m.stashedDraft != "":
+		return renderKeyHint("Ctrl+S", i18n.T("hint.restore")) + sep +
+			renderKeyHint("?", i18n.T("hint.shortcuts")) + sep +
+			renderKeyHint("@", i18n.T("hint.files"))
+	default:
+		keyHints := renderKeyHint("?", i18n.T("hint.shortcuts")) + sep +
+			renderKeyHint("/", i18n.T("hint.slash")) + sep +
+			renderKeyHint("@", i18n.T("hint.files"))
+		if m.width >= sidebarMinTerminalWidth {
+			keyHints += sep + renderKeyHint("Ctrl+B", i18n.T("hint.sidebar"))
+		}
+		return keyHints + sep + renderKeyHint("Esc", i18n.T("hint.interrupt"))
+	}
 }
