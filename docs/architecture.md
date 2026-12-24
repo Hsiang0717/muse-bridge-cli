@@ -55,9 +55,9 @@ internal/i18n ➔ internal/config ➔ internal/protocol ➔ internal/session ➔
 ### File MCP Server、長任務與 Daemon（`internal/mcp`）
 | 檔案 | 職責 |
 |---|---|
-| `internal/mcp/serve.go` / `tools.go` / `exec.go` / `batch.go` | `127.0.0.1:8765` HTTP JSON-RPC、Bearer 認證、路徑沙箱、受控命令執行、合併後工具（`muse.job` / `muse.job_draft`）與批次工具（`parallel: true` 僅允許 `muse.read` 與 `muse.job` `list\|status\|read`） |
-| `internal/mcp/jobs.go` / `jobs_store.go` / `closed_jobs.go` / `proc_*.go` | 本機長任務 Harness、`MUSE_HOME/jobs/jobs.json` 原子持久化、Closed Jobs 模式、job kill API、跨平台行程樹控制與終態喚醒 |
-| `internal/mcp/approval_*.go` / `admin_transport*.go` / `admin_peercred_*.go` | Approval Gate 策略引擎（含 action-aware 風險分類與動態暴露閘控：`herdr.hc` 依 `PATH` 偵測 `hc`、`muse.job_templates`/`muse.job_run` 依 `closed_jobs.enabled` 或 `sealed`、`muse.exec`/`muse.job_start` 依 `deny_raw_exec`）、稽核紀錄、CAS 管理端點、peercred/ACL 分離 Admin IPC（`NewAdminMux()`）、`muse approvals` CLI（`trust` 更新基準 hash，不同於 TUI `/approvals unlock`）與核准後自動執行 |
+| `internal/mcp/serve.go` / `tools.go` / `hashline.go` / `exec.go` | `127.0.0.1:8765` HTTP JSON-RPC、Bearer 認證、路徑沙箱、hashline 原子編輯、受控命令執行與 6 工具介面（`muse.read` / `muse.write` / `muse.edit` / `muse.exec` / `muse.job` / `herdr.hc`） |
+| `internal/mcp/jobs.go` / `jobs_store.go` / `jobs_admin.go` / `proc_*.go` | 本機長任務 Harness、`MUSE_HOME/jobs/jobs.json` 原子持久化、job kill/clear API、跨平台行程樹控制與終態喚醒 |
+| `internal/mcp/approval_*.go` / `admin_transport*.go` / `admin_peercred_*.go` | Approval Gate 策略引擎（含三檔安全預設 `ApplyProfilePreset`、5 階風險分類、`categories.exec.background` 策略 `by_risk`/`ask`/`deny` 與 `herdr.hc` 動態暴露閘控）、稽核紀錄、CAS 管理端點、peercred/ACL 分離 Admin IPC（`NewAdminMux()`）、`muse approvals` CLI（`trust` 更新基準 hash，不同於 TUI `/approvals unlock`）與核准後自動執行 |
 | `internal/mcp/shutdown.go` | `muse shutdown`（無 `stop` 別名）與 `/shutdown` 優雅關閉協調 |
 | `internal/mcp/daemon*.go` / `watchdog.go` / `autostart_*.go` / `update.go` | 背景 daemon 管理、breakaway 重啟、Windows 開機自啟與安全換版 |
 | `internal/mcp/diff.go` | 本地 `muse.edit`/`muse.write` 變更 diff 記錄與純文字統計（零 UI 依賴） |
@@ -71,7 +71,7 @@ internal/i18n ➔ internal/config ➔ internal/protocol ➔ internal/session ➔
 | 套件 / 檔案 | 職責 |
 |---|---|
 | `internal/terminal/terminal.go` | Herdr `hc` headless 終端模式（`<<<MUSE-RECEIVED>>>` / `<<<MUSE-REPLY-BEGIN/END>>>` 與 OSC 7501） |
-| `internal/tui/` | Bubble Tea v2 互動 TUI：Editorial Studio 版面、漸層 ASCII Hero、寬螢幕側欄、多主題與 i18n、可編輯多行 Composer 與 paste chip（`tui_composer.go`）、本機核准 modal（`tui_local_approvals.go`）、`/approvals` 策略編輯器（`tui_approvals_editor.go`，Tab 4 為 `4: Closed Jobs` 共 7 項切換）、雙欄 `/jobs` 管理器（`tui_jobs_manager.go`）、16 個內建 slash 指令與兩層 `/settings` 子選單、統一 keymap、浮動 Slash 選單、13 層鍵盤分派鏈與滑鼠選字（透過 `tui.Run` 提供入口） |
+| `internal/tui/` | Bubble Tea v2 互動 TUI：Editorial Studio 版面、漸層 ASCII Hero、寬螢幕側欄、多主題與 i18n、可編輯多行 Composer 與 paste chip（`tui_composer.go`）、本機核准 modal（`tui_local_approvals.go`）、白話 `/approvals` 策略編輯器（`tui_approvals_editor.go`，含分類與風險 / 目錄白名單 / 6 工具分頁、安全預設檔套用與即時高風險警告）、雙欄 `/jobs` 管理器（`tui_jobs_manager.go`）、16 個內建 slash 指令與兩層 `/settings` 子選單、統一 keymap、浮動 Slash 選單、13 層鍵盤分派鏈與滑鼠選字（透過 `tui.Run` 提供入口） |
 
 ---
 
@@ -94,7 +94,7 @@ internal/i18n ➔ internal/config ➔ internal/protocol ➔ internal/session ➔
 
 1. `handleApprovalKey`（遠端核准 picker modal，最高優先）
 2. `handleLocalApprovalKey`（本機 Approval Gate modal，支援多筆切換，`F3` 開啟）
-3. `handleApprovalEditorKey`（`/approvals` 策略與 Closed Jobs 編輯器）
+3. `handleApprovalEditorKey`（`/approvals` 白話策略編輯器）
 4. `handleJobManagerKey`（雙欄 `/jobs` 管理器）
 5. `handlePanelKey`（覆蓋面板，見 `internal/tui/tui_panel.go`）
 6. `handleShortcutsKey`（`?` 快捷鍵說明）
@@ -113,7 +113,7 @@ internal/i18n ➔ internal/config ➔ internal/protocol ➔ internal/session ➔
 - **路徑與 Symlink 沙箱**（`internal/mcp/exec.go`）：所有檔案讀寫編輯皆先經 `resolveProjectRoot` 驗證專案白名單，再經 `resolveInRoot` + `evalSymlinksOrAncestor` 阻止 `..` 穿越與不存在路徑的祖先 symlink 逃逸。
 - **Git Worktree 雙向驗證**（`internal/config/isolation.go`）：外部目錄必須同時滿足 `.git` 指向白名單專案 `.git/worktrees/<name>` 且其 `gitdir` 反向指向該目錄，防止偽造 `.git` 檔越權。
 - **Bearer Token 執行緒安全與 Admin 通道分離**（`internal/mcp/serve.go`、`internal/mcp/admin_transport.go`）：`/mcp` 使用 `serveToken`（`muse-token.txt`），一律經 `GetServeToken`/`setServeToken`（由 `serveRootMu` 保護）存取並經 `requireBearerAuth` 常數時間比較。所有 `/admin/*` 端點僅掛載於獨立的 `NewAdminMux()`（Windows 預設 `127.0.0.1:8766` + `admin.addr`；Unix 使用 `0o600` socket + peer UID 驗證），永不掛載於 `:8765`，一律經 `requireAdminAuth` 驗證獨立 `admin-token.txt` 並拒絕 `Origin`、proxy/`Tailscale-*`/`X-Forwarded-*` 標頭與非 loopback `Host`。
-  - 現行路由：`/admin/root`、`/admin/status`、`/admin/jobs`、`/admin/jobs/audit`、`/admin/jobs/`（kill）、`/admin/closed-jobs`、`/admin/closed-jobs/draft`、`/admin/closed-jobs/seal`、`/admin/closed-jobs/unseal`、`/admin/closed-jobs/run`、`/admin/outbox`、`/admin/outbox/`（ack/retry）、`/admin/shutdown`、`/admin/approvals/pending`、`/admin/approvals/decide`、`/admin/approvals/grants`（含 `/`）、`/admin/approvals/policy`、`/admin/approvals/policy/ack-reload`、`/admin/approvals/mode`、`/admin/approvals/heartbeat`。
+  - 現行路由：`/admin/root`、`/admin/status`、`/admin/jobs`、`/admin/jobs/clear`、`/admin/jobs/`（kill）、`/admin/shutdown`、`/admin/approvals/pending`、`/admin/approvals/decide`、`/admin/approvals/grants`（含 `/`）、`/admin/approvals/policy`、`/admin/approvals/policy/ack-reload`、`/admin/approvals/mode`、`/admin/approvals/heartbeat`。
 - **多進程設定合併與鎖範圍**（`internal/config/config.go`）：寫回 `muse-config.json` 前經 `mergeDiskConfigLocked` 合併磁碟變更，其中 `AgentsInjected` 以磁碟紀錄為共享真相，避免背景/前景進程互蓋注入紀錄；`SetProject` 在釋放 `cfgMu` 後才呼叫 `OnProjectChanged`，避免 HTTP 同步 root 或 callback 重入造成 deadlock。
 - **測試隔離**（`internal/{mcp,tui,session}/test_helpers_test.go`）：測試禁止直接裸改 `cfgVal`/`serveToken`；請使用 `withTempConfig`（自動將 `configPathOverride` 隔離至 `t.TempDir()`）、`withServeToken`、`withServeRoot`、`withFileMCPState`。
 

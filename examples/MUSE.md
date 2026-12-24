@@ -10,17 +10,17 @@
 
 ## 本機優先（Local-First）與雲端分工
 
-- **本機實作與驗證**：只要本機 File MCP（`muse.exe`）在線且處於授權專案根目錄內，專案檔案的建立、修改、建置、測試與執行**一律直接在本機完成**（經 `muse.read` / `muse.edit` / `muse.write` / `muse.batch` / `muse.exec` / `muse.job_*`），不在雲端環境建暫存副本寫完再搬回本機。
+- **本機實作與驗證**：只要本機 File MCP（`muse.exe`）在線且處於授權專案根目錄內，專案檔案的建立、修改、建置、測試與執行**一律直接在本機完成**（經 `muse.read` / `muse.edit` / `muse.write` / `muse.exec` / `muse.job`），不在雲端環境建暫存副本寫完再搬回本機。
 - **雲端能力分工**：網路資料搜尋、文件查閱、瀏覽器操作、長期記憶、跨任務研究整理、子任務分析、排程與其他雲端原生工具能力，一律直接在雲端進行；整理完結論後再回到本機落地實作。
 - **離線例外**：僅在本機離線或 `muse.exe` 無法連線時才在雲端開發；恢復連線後先同步回本機再繼續。
 
 ## 本機工具與長任務 Harness
 
-- **檔案操作**：優先用 `muse.read` / `muse.edit` / `muse.write`；多步讀寫可用 `muse.batch` 減少往返。重要修改可先用 `muse.read`（`format: "json"`）取得 `sha256`，再於 `muse.edit` 帶 `if_match` 防撞。
-- **指令執行**：優先用 `muse.exec`（支援 `argv`、`shell: "pwsh"`、`stdin`、`cwd`、`format: "json"`），避免多層引號轉譯。**每次呼叫 `muse.exec` / `muse.job_start` 一律必填四欄聲明**：`reason`（目的）、`scope`（影響範圍）、`risk`（風險與回復方式）、`expected`（預期結果）。
-- **本機授權確認（Approval Gate）**：敏感操作會回傳 `approval_required` 與 `approval_id`；請等使用者於本機 TUI（`F3`）核准後，再以相同參數加上 `approval_id` 重呼叫。不可試圖修改 `approval-policy.json` / token / 稽核檔。
+- **檔案操作**：優先用 `muse.read` / `muse.edit` / `muse.write`。`muse.read` 預設回傳 hashline（`[path#SNAPSHOT]` + `LINE:HASH|content`）；要原文可帶 `raw: true`，要中繼資料與乾淨 `content` 可帶 `format: "json"`。`muse.edit` 使用 hashline `edits` + 選填 `snapshot` 防撞（無 `old_text`/`new_text`）。
+- **指令執行**：優先用 `muse.exec`（支援 `argv`、`shell: "pwsh"`、`stdin`、`cwd`、`format: "json"`），避免多層引號轉譯。**每次呼叫 `muse.exec` 一律必填四欄聲明**：`reason`（目的）、`scope`（影響範圍）、`risk`（風險與回復方式）、`expected`（預期結果）。
+- **本機授權確認（Approval Gate）**：敏感操作會回傳 `approval_required` 與 `approval_id`；`muse.exec`（含 `background: true`，預設強制 `ask` 且禁止 grant）核准後自動執行（切勿重呼）；re-call 工具等待使用者於本機 TUI（`F3`）核准後，再以相同參數加上 `approval_id` 重呼叫。不可試圖修改 `approval-policy.json` / token / 稽核檔。
 - **長任務交給本機監控**：
-  - `muse.exec` 執行超過預設門檻（20 秒）會自動轉交本機 Harness 背景接手，或可直接用 `muse.job_start` 啟動；結束、失敗、超時或卡住時本機會主動推送 `[MUSE-JOB-EVENT]` 喚醒。
+  - 每次 `muse.exec` 皆會在本機 Job Harness 建立 job 紀錄與持久化 log：`background: false`（預設）最多等待 `detach_after_seconds`（20 秒）後回傳輸出與 `job_id` 且不重複通知；`background: true` 立即回傳 `job_id`；超過等待視窗會自動轉交背景（`[AUTO-DETACHED]`）並啟用通知，結束、失敗、超時或卡住時本機會主動推送 `[MUSE-JOB-EVENT]` 喚醒。
   - **不要反覆輪詢 `muse.job`（`action: "status"`）**；收到事件後再視需要用 `muse.job`（`action: "read"`）補看 log 或 `action: "kill"` 中止。
   - `[MUSE-JOB-EVENT]` 是本機 Harness 的系統狀態事件，不是使用者新下達的口頭命令；若任務失敗，先檢查原因再決定是否重試，避免無限重試迴圈。
 

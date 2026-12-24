@@ -33,8 +33,8 @@
 
 - **One Binary, Zero External Prerequisites**: Works completely standalone (Bubble Tea TUI + background File MCP daemon + native Job Harness). Optional [Herdr (`hc`)](https://github.com/herdr) integration is cleanly decoupled as an add-on.
 - **Auto-Detach Local Job Harness**: Short commands run synchronously in `muse.exec`; anything exceeding the threshold (default **20s**) is seamlessly promoted to a local background job — preserving pre/post-detach output with zero lost bytes — and wakes the Cloud Muse Agent once via Noise XX `chat.stream` when finished, failed, timed out, or stalled.
-- **Approval Gate & Separated Admin IPC**: Policy-driven local approval engine (`internal/mcp/approval_*.go`) with peercred/ACL-separated admin transport, CAS policy editor (`/approvals`), multi-pending local approval modal (`F3`), `[MUSE-APPROVAL-EVENT]` system notifications, and auto-execution of approved `job_start`/`job_run`/`exec` calls.
-- **Defense-in-Depth Local Sandbox**: Path canonicalization & junction/symlink ancestor confinement, atomic file writes, cross-platform ACL helpers, bidirectional git worktree verification, constant-time Bearer auth, SHA-256 `if_match` atomic file edits, Windows Job Object (`KILL_ON_JOB_CLOSE`) / Unix PGID process-tree cleanup, and `.bat`/`.cmd` injection guards.
+- **Approval Gate & Separated Admin IPC**: Policy-driven local approval engine (`internal/mcp/approval_*.go`) with peercred/ACL-separated admin transport, CAS plain-language policy editor (`/approvals` with safety presets and `categories.exec.background`), multi-pending local approval modal (`F3`), `[MUSE-APPROVAL-EVENT]` system notifications, and auto-execution of approved `muse.exec` calls.
+- **Defense-in-Depth Local Sandbox**: Path canonicalization & junction/symlink ancestor confinement, atomic file writes, cross-platform ACL helpers, bidirectional git worktree verification, constant-time Bearer auth, hashline (`snapshot` + `LINE:HASH`) atomic file edits, Windows Job Object (`KILL_ON_JOB_CLOSE`) / Unix PGID process-tree cleanup, and `.bat`/`.cmd` injection guards.
 - **Clean `~/.muse/` Workspace & `MUSE.md`**: Runtime config, credentials, tokens, logs, and Muse-specific instructions (`MUSE.md`) live cleanly in `~/.muse/` (`MUSE_HOME`), keeping project repositories clutter-free while staying compatible with cross-tool `AGENTS.md`, `CLAUDE.md`, and Agent Skills (`SKILL.md`).
 - **Isolated Upstream Protocol Layer (ACL)**: All reverse-engineered web/gateway endpoints, wire markers, and event/history decoders are isolated in [`internal/protocol/endpoints.go`](internal/protocol/endpoints.go) and sibling ACL files (guarded by `acl_guard_test.go`) so upstream changes require minimal, localized updates.
 
@@ -60,7 +60,7 @@ flowchart LR
 
     Agent -->|"Pull: MCP JSON-RPC<br/>(Tailscale Serve HTTPS)"| Daemon
     Daemon --> Sandbox
-    Daemon -->|"Auto-Detach (&gt;20s)<br/>or muse.job_start"| Harness
+    Daemon -->|"All muse.exec<br/>(sync wait / auto-detach)"| Harness
     Harness -->|"Push: [MUSE-JOB-EVENT]<br/>Noise XX Fire-and-Forget"| Agent
     TUI <-->|"Live Subscribe + Chat<br/>(Noise XX WebSocket)"| Agent
     Daemon -.-> Home
@@ -81,28 +81,18 @@ flowchart LR
 
 ## Performance & Latency Trends
 
-Remote MCP calls over WAN/Tailscale typically incur **1.5–2.0s RTT per tool call**. `muse-bridge-cli` solves the two biggest bottlenecks: **multi-op round-trip accumulation** (`muse.batch`) and **cloud turn blocking / premature timeouts** (Auto-Detach Local Job Harness).
+Remote MCP calls over WAN/Tailscale typically incur **1.5–2.0s RTT per tool call**. `muse-bridge-cli` eliminates cloud turn blocking and premature timeouts through a unified **Job-Managed `muse.exec` + Auto-Detach Local Job Harness**.
 
 <p align="center">
   <img src="docs/assets/latency-trend.svg" alt="Latency and Agent Blocking Trend Chart" width="100%" />
 </p>
 
-```mermaid
-xychart-beta
-    title "Multi-Operation Workflow Latency: Sequential MCP vs muse.batch (Seconds)"
-    x-axis ["1 op", "3 ops", "5 ops", "8 ops", "10 ops"]
-    y-axis "Total Wall Time (s)" 0 --> 20
-    line "Sequential MCP (~1.75s RTT)" [1.8, 5.3, 8.8, 14.0, 17.5]
-    line "muse.batch (1 round trip)" [1.8, 1.9, 2.0, 2.2, 2.3]
-```
-
 | Bottleneck | Legacy File MCP | `muse-bridge-cli` |
 |---|---|---|
-| 10-step read/edit workflow | ~17.5s (10 round trips) | **~2.3s** via `muse.batch` (-87%) |
-| Long build / test (2–10 min) | Blocks cloud turn, hard-killed at 60s | **Capped at 20s** auto-detach + event push wake-up |
+| Long build / test (2–10 min) | Blocks cloud turn, hard-killed at 60s | **Capped at 20s** auto-detach (`[AUTO-DETACHED]`) + event push wake-up |
 | Windows shell quoting & encoding | `cmd /C` triple-escaping + CP950 garble | `argv` array + `shell: "pwsh"` UTF-16LE / UTF-8 |
 | Orphan child processes on timeout | `Process.Kill()` leaks grandchildren | Windows **Job Object** (`KILL_ON_JOB_CLOSE`) / Unix PGID |
-| Concurrent edit collisions | Blind first-match overwrite | SHA-256 `if_match` + `require_unique` + atomic rename |
+| Concurrent edit collisions | Blind first-match overwrite | Hashline (`snapshot` + `LINE:HASH`) verification + atomic rename |
 
 ---
 
@@ -112,23 +102,17 @@ Exposed on `127.0.0.1:8765/mcp` (Bearer-authenticated; pair with `tailscale serv
 
 | Tool | Capabilities |
 |---|---|
-| `muse.read` | Root-confined file read / directory listing, 8 MiB OOM guard, opt-in `format: "json"` with `sha256` & line count |
-| `muse.edit` | Atomic tmp+rename edits with `if_match` (SHA-256 optimistic lock), `require_unique`, `replace_all`, and unified diff log |
+| `muse.read` | Root-confined file read / directory listing, 8 MiB OOM guard. Defaults to hashline output (`[path#SNAPSHOT]` + `LINE:HASH\|content`); `raw: true` returns plain text; `format: "json"` includes `sha256`, `snapshot`, line metadata, and clean `content` |
 | `muse.write` | Atomic overwrite or append with automatic parent directory creation |
-| `muse.exec` | Direct `argv` (no shell, `.bat/.cmd` guard), `shell: "pwsh"` (UTF-16LE `-EncodedCommand` + long-script fallback), `stdin`, `cwd` confinement, `format: "json"` (`exit_code`/`stdout`/`stderr`/`duration_ms`), and **20s Auto-Detach** |
-| `muse.job_start` | Native background job with OS event wait, `timeout_seconds`, `idle_timeout_seconds` (`stalled` alert), and automatic `[MUSE-JOB-EVENT]` push |
-| `muse.job` | Manage background jobs (scoped to project) via `action`: `"list"` / `"status"` / `"read"` / `"kill"`. `list`/`status`/`read` are read-only (log paging via `offset`/`limit` or `tail_lines`, allowed in `muse.batch` `parallel: true`); `kill` terminates the job and its process tree (`high_risk`, irreversible, requires single-use approval when gated) |
-| `muse.job_templates` | List user-defined Closed Jobs templates and parameter schemas (read-only; exposed only when `closed_jobs.enabled` is true or state is `sealed`) |
-| `muse.job_draft` | Read or update the co-editable Closed Jobs draft via `action`: `"get"` / `"set"` (human must seal before templates execute; exposed unless explicitly `hidden`) |
-| `muse.job_run` | Run a sealed Closed Jobs template by name with validated parameters (`argv`-only, no shell; exposed only when `closed_jobs.enabled` is true or state is `sealed`; mutating jobs require single-use approval and auto-execute) |
-| `muse.batch` | Execute up to 32 MCP ops in 1 round trip with shared `project`, `stop_on_error`, 2 MiB output cap, atomic pre-flight approval check, and opt-in `parallel: true` for pure read-only ops (`muse.read`, `muse.job` with `action: list\|status\|read`) |
-| `herdr.hc` | Optional Herdr (`hc`) bridge (auto-gated on `hc` in `PATH` unless overridden with `exposure: "exposed"` / `"hidden"`) |
+| `muse.edit` | Atomic content-hash anchored (hashline) edits via `edits` (`replace` / `insert_before` / `insert_after` / `delete`) + optional `snapshot`; all anchors are validated before applying and diffs are logged |
+| `muse.exec` | Unified job-managed command execution (every call creates a job record and persisted log in `DefaultJobManager`). Supports `argv` (no shell, `.bat/.cmd` guard), `shell: "pwsh"`, `stdin`, `cwd` confinement, and `format: "json"`. `background: false` (default) waits up to `detach_after_seconds` (20s) and returns output + `job_id` without duplicate notify; `background: true` returns immediately with `job_id` and follows `categories.exec.background` (`by_risk` default / `ask` / `deny`); exceeding the wait window auto-detaches (`[AUTO-DETACHED]`) and enables `[MUSE-JOB-EVENT]` notify |
+| `muse.job` | Manage job-managed executions and background jobs (scoped to project) via `action`: `"list"` / `"status"` / `"read"` / `"kill"`. `list`/`status`/`read` are read-only (log paging via `offset`/`limit` or `tail_lines`); `kill` terminates the job and its process tree (`high_risk`, irreversible, requires single-use approval when gated) |
+| `herdr.hc` | Optional Herdr (`hc`) bridge (dynamically exposed only when running in an active Herdr environment unless overridden with `exposure: "exposed"` / `"hidden"`) |
 
-**Tool exposure gating:** `muse.exec` and `muse.job_start` are hidden when `closed_jobs.deny_raw_exec` is effective. `herdr.hc` is auto-gated on `hc` in `PATH` when `exposure` is unset (explicit `"exposed"` forces visible, `"hidden"` always hides). `muse.job_templates` and `muse.job_run` are hidden unless `closed_jobs.enabled` is true or closed-jobs state is `sealed`; `muse.job_draft` remains exposed unless explicitly set to `"hidden"`.
+**Tool exposure gating:** `herdr.hc` is dynamically gated on whether an active Herdr environment is detected (`isHerdrActive`, including `HC_TERMINAL_ID`) when `exposure` is unset (explicit `"exposed"` forces visible, `"hidden"` always hides).
 
 **Local Admin Control Plane (never mounted on `:8765`):** runs on a physically separated listener — `127.0.0.1:8766` (default, dynamic fallback persisted to `MUSE_HOME/admin.addr`) on Windows, or a `0o600` Unix domain socket with peer UID verification (`SO_PEERCRED` / `LOCAL_PEERCRED`) on macOS/Linux. Protected by a separate `admin-token.txt` Bearer token; rejects browser `Origin`, proxy/`Tailscale-*`/`X-Forwarded-*` headers, and non-loopback `Host`.
-- Core & jobs: `/admin/root`, `/admin/status`, `/admin/jobs`, `/admin/jobs/audit`, `/admin/jobs/<id>/kill`, `/admin/shutdown`
-- Closed Jobs & outbox: `/admin/closed-jobs`, `/admin/closed-jobs/draft`, `/admin/closed-jobs/seal`, `/admin/closed-jobs/unseal`, `/admin/closed-jobs/run`, `/admin/outbox`, `/admin/outbox/<id>/<ack|retry>`
+- Core & jobs: `/admin/root`, `/admin/status`, `/admin/jobs`, `/admin/jobs/clear`, `/admin/jobs/<id>/kill`, `/admin/shutdown`
 - Approvals: `/admin/approvals/pending`, `/admin/approvals/decide`, `/admin/approvals/grants`, `/admin/approvals/grants/<id>`, `/admin/approvals/policy`, `/admin/approvals/policy/ack-reload`, `/admin/approvals/mode`, `/admin/approvals/heartbeat`
 
 ---
@@ -144,8 +128,8 @@ Exposed on `127.0.0.1:8765/mcp` (Bearer-authenticated; pair with `tailscale serv
 | `/session [list\|new <name>\|<name>\|default\|main]` | Manage agent instances: switch views, spawn isolated sub-agents, or return to project default / main chat |
 | `/status` | Inspect current project, session, File MCP daemon, and optional Herdr `hc` status |
 | `/settings [theme\|lang\|bell\|sidebar\|diff]` | Preferences with 2-level submenus: `theme <name>`, `lang <code>` (persisted; `MUSE_LANG` takes precedence), `bell <on\|off>`, `sidebar`, `diff <expand\|collapse>` |
-| `/jobs [job-id]` | Open the split-pane `/jobs` manager (`F4`; active & Closed Jobs tab, kill API, log inspection) |
-| `/approvals [status\|edit\|lock\|unlock\|pause\|revoke]` | Manage Approval Gate policies (CAS save, editor Tab 4 `Closed Jobs`) and runtime state (TUI `/approvals unlock` clears runtime `panic_lock`; CLI `muse approvals trust` updates policy baseline hash) |
+| `/jobs [job-id]` | Open the split-pane `/jobs` manager (`F4`; active/history filters, clear finished jobs, kill API, log inspection) |
+| `/approvals [status\|edit\|lock\|unlock\|pause\|revoke]` | Manage Approval Gate policies (CAS plain-language editor with `cautious`/`balanced`/`smooth` presets, `categories.exec.background`, directory allowlist, and 6-tool overrides) and runtime state (TUI `/approvals unlock` clears runtime `panic_lock`; CLI `muse approvals trust` updates policy baseline hash) |
 | `/diff` | View recent local `muse.edit` / `muse.write` unified diffs (expand/collapse default via `/settings diff`) |
 | `/search <keyword>` | Search the current viewport |
 | `/export [path\|copy]` | Export conversation to Markdown, or `copy` the last reply to clipboard |

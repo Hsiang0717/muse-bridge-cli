@@ -33,8 +33,8 @@
 
 - **單一執行檔獨立運作（零外部必備依賴）**：內建 Bubble Tea TUI、背景 File MCP daemon 與原生本機 Job Harness；Herdr（`hc`）整合完全解耦為選用附加功能。
 - **自動計時轉交 Harness（Auto-Detach）**：`muse.exec` 短指令直接同步回傳；一旦超過預設門檻（**20 秒**），不殺行程直接無縫轉交本機 Harness 背景接管（輸出零遺失），完成、失敗、逾時或卡住（`stalled`）時再透過 Noise XX `chat.stream` 主動推送 `[MUSE-JOB-EVENT]` 喚醒雲端 Muse Agent。
-- **Approval Gate 核准閘門與分離 Admin IPC**：策略驅動的本機核准引擎（`internal/mcp/approval_*.go`）、具 peercred / ACL 隔離的 admin 通道、支援 CAS 存檔的 `/approvals` 策略編輯器、可多筆切換的本機核准視窗（`F3`）、`[MUSE-APPROVAL-EVENT]` 系統事件通知，以及核准後自動執行 `job_start`/`job_run`/`exec`。
-- **多層本機安全防護**：路徑正規化與 junction / symlink 祖先沙箱、原子寫入、跨平台 ACL helper、git worktree 雙向驗證、常數時間 Bearer Token 認證、SHA-256 `if_match` 原子寫入防撞、Windows Job Object（`KILL_ON_JOB_CLOSE`）/ Unix PGID 整樹清理，以及 `.bat`/`.cmd` 參數安全檢查。
+- **Approval Gate 核准閘門與分離 Admin IPC**：策略驅動的本機核准引擎（`internal/mcp/approval_*.go`）、具 peercred / ACL 隔離的 admin 通道、支援 CAS 存檔與白話預設檔的 `/approvals` 策略編輯器（含 `categories.exec.background`）、可多筆切換的本機核准視窗（`F3`）、`[MUSE-APPROVAL-EVENT]` 系統事件通知，以及核准後自動執行 `muse.exec`。
+- **多層本機安全防護**：路徑正規化與 junction / symlink 祖先沙箱、原子寫入、跨平台 ACL helper、git worktree 雙向驗證、常數時間 Bearer Token 認證、hashline（`snapshot` + `LINE:HASH`）原子寫入防撞、Windows Job Object（`KILL_ON_JOB_CLOSE`）/ Unix PGID 整樹清理，以及 `.bat`/`.cmd` 參數安全檢查。
 - **乾淨的 `~/.muse/` 目錄與 `MUSE.md`**：設定檔、憑證、token、日誌與 Muse 專用常駐指令（`MUSE.md`）集中管理於 `~/.muse/`（支援 `MUSE_HOME` 覆寫），專案內維持通用的 `AGENTS.md` / `CLAUDE.md` 與 Agent Skills（`SKILL.md`）。
 - **逆向協議層獨立收口（ACL）**：所有官方 Web / Gateway 端點常數、wire 標記與事件／歷史解碼集中於 [`internal/protocol/endpoints.go`](internal/protocol/endpoints.go) 及同套件 ACL 模組（由 `acl_guard_test.go` 守衛），官方更新時只需維護極少數協議層程式碼。
 
@@ -60,7 +60,7 @@ flowchart LR
 
     Agent -->|"Pull：MCP JSON-RPC<br/>(Tailscale Serve HTTPS)"| Daemon
     Daemon --> Sandbox
-    Daemon -->|"超過 20s 自動轉交<br/>或 muse.job_start"| Harness
+    Daemon -->|"所有 muse.exec<br/>(同步等待 / 自動轉交)"| Harness
     Harness -->|"Push：[MUSE-JOB-EVENT]<br/>Noise XX Fire-and-Forget 喚醒"| Agent
     TUI <-->|"即時事件訂閱 + 對話<br/>(Noise XX WebSocket)"| Agent
     Daemon -.-> Home
@@ -81,28 +81,18 @@ flowchart LR
 
 ## 延遲與長任務趨勢對照
 
-遠端經由 WAN / Tailscale 呼叫本機 MCP 每通約有 **1.5–2.0 秒 RTT**。透過 `muse.batch` 批次執行與 **Auto-Detach 本機長任務 Harness**，能大幅壓低多步操作總延遲，並徹底消除長任務卡死或 60 秒逾時硬殺問題：
+遠端經由 WAN / Tailscale 呼叫本機 MCP 每通約有 **1.5–2.0 秒 RTT**。透過統一的 **Job-Managed `muse.exec` 與 Auto-Detach 本機長任務 Harness**，能徹底消除長任務卡死或 60 秒逾時硬殺問題：
 
 <p align="center">
   <img src="docs/assets/latency-trend.svg" alt="延遲與長任務阻塞趨勢圖" width="100%" />
 </p>
 
-```mermaid
-xychart-beta
-    title "多步讀寫流程總耗時：逐筆 MCP vs muse.batch（秒）"
-    x-axis ["1 步", "3 步", "5 步", "8 步", "10 步"]
-    y-axis "總耗時 (秒)" 0 --> 20
-    line "逐筆呼叫 MCP (~1.75s RTT)" [1.8, 5.3, 8.8, 14.0, 17.5]
-    line "muse.batch（單次往返）" [1.8, 1.9, 2.0, 2.2, 2.3]
-```
-
 | 痛點場景 | 傳統 File MCP | `muse-bridge-cli` |
 |---|---|---|
-| 10 步連續讀檔/改檔 | ~17.5 秒（10 次往返） | **`muse.batch` ~2.3 秒（降幅 87%）** |
-| 2–10 分鐘建置 / 測試 | 卡死雲端回合、60 秒逾時硬殺 | **20 秒自動轉交背景 + 完成主動推回喚醒** |
+| 2–10 分鐘建置 / 測試 | 卡死雲端回合、60 秒逾時硬殺 | **20 秒自動轉交背景（`[AUTO-DETACHED]`）+ 完成主動推回喚醒** |
 | Windows 引號與編碼 | `cmd /C` 三層轉譯 + CP950 亂碼 | `argv` 陣列 + `shell: "pwsh"` UTF-16LE / UTF-8 |
 | 逾時殘留孫進程 | `Process.Kill()` 留孤兒 | Windows **Job Object**（`KILL_ON_JOB_CLOSE`）/ Unix PGID |
-| 雙邊協作改檔互蓋 | 盲目替換第一處 | SHA-256 `if_match` + `require_unique` + 原子寫入 |
+| 雙邊協作改檔互蓋 | 盲目替換第一處 | Hashline（`snapshot` + `LINE:HASH`）校驗 + 原子寫入 |
 
 ---
 
@@ -112,23 +102,17 @@ xychart-beta
 
 | 工具 | 說明 |
 |---|---|
-| `muse.read` | 根目錄受控讀檔 / 列目錄、8 MiB 防 OOM 上限、`format: "json"` 回傳 `sha256` 與行數 |
-| `muse.edit` | 同目錄 tmp+rename 原子寫入，支援 `if_match`（SHA-256 防撞）、`require_unique`、`replace_all` 與 diff 記錄 |
+| `muse.read` | 根目錄受控讀檔 / 列目錄、8 MiB 防 OOM 上限。預設回傳 hashline（`[path#SNAPSHOT]` + `LINE:HASH\|content`）；`raw: true` 回傳純文字；`format: "json"` 含 `sha256`、`snapshot`、行數與乾淨 `content` |
 | `muse.write` | 原子覆寫或附加寫入，自動建立父目錄 |
-| `muse.exec` | 支援 `argv` 陣列（無 shell + `.bat/.cmd` 防呆）、`shell: "pwsh"`（UTF-16LE `-EncodedCommand` + 長腳本回退）、`stdin`、`cwd` 沙箱、`format: "json"` 與 **20 秒自動轉交** |
-| `muse.job_start` | 原生背景長任務，OS 事件阻塞等待、`timeout_seconds`、`idle_timeout_seconds`（無輸出 `stalled` 警告）與終態 `[MUSE-JOB-EVENT]` 主動喚醒 |
-| `muse.job` | 管理背景任務（依專案範圍），必填 `action`：`"list"` / `"status"` / `"read"` / `"kill"`。`list`/`status`/`read` 為唯讀（支援 `offset`/`limit` 或 `tail_lines` 分段讀 log，可用於 `muse.batch` `parallel: true`）；`kill` 中止整棵行程樹（`high_risk`、不可逆，需單次核准） |
-| `muse.job_templates` | 列出使用者定義的 Closed Jobs 範本與參數結構（唯讀；僅於 `closed_jobs.enabled` 為 true 或狀態為 `sealed` 時暴露） |
-| `muse.job_draft` | 讀取或更新協作編輯中的 Closed Jobs 草稿，必填 `action`：`"get"` / `"set"`（須由人類封存後才可執行範本；除非明確設為 `hidden` 否則保持暴露） |
-| `muse.job_run` | 依名稱與驗證參數執行已封存的 Closed Jobs 範本（純 `argv` 無 shell；僅於 `closed_jobs.enabled` 為 true 或狀態為 `sealed` 時暴露；異動型需單次核准並自動執行） |
-| `muse.batch` | 單次往返執行最多 32 個 MCP 操作（共享 `project`、`stop_on_error`、2 MiB 輸出上限、原子 pre-flight 核准檢查；純唯讀操作可設 `parallel: true`：`muse.read`、`muse.job` 的 `action: list\|status\|read`） |
-| `herdr.hc` | 選用 Herdr（`hc`）整合介面（未設 `exposure` 時依 `PATH` 是否有 `hc` 自動開關；明確設 `"exposed"` / `"hidden"` 可覆寫） |
+| `muse.edit` | 同目錄 tmp+rename 原子寫入，透過 hashline `edits`（`replace` / `insert_before` / `insert_after` / `delete`）與選填 `snapshot` 驗證所有錨點後再套用並記錄 diff |
+| `muse.exec` | 統一由本機 Job Harness 託管（每次呼叫皆建立 `DefaultJobManager` job 紀錄與持久化 log）。支援 `argv` 陣列（無 shell + `.bat/.cmd` 防呆）、`shell: "pwsh"`、`stdin`、`cwd` 沙箱與 `format: "json"`。`background: false`（預設）最多等待 `detach_after_seconds`（20 秒）後回傳輸出與 `job_id` 且不重複通知；`background: true` 立即回傳 `job_id` 並依 `categories.exec.background` 處理（預設 `by_risk` / `ask` / `deny`）；超過等待視窗自動轉交背景（`[AUTO-DETACHED]`）並啟用 `[MUSE-JOB-EVENT]` 通知 |
+| `muse.job` | 管理背景任務（依專案範圍），必填 `action`：`"list"` / `"status"` / `"read"` / `"kill"`。`list`/`status`/`read` 為唯讀（支援 `offset`/`limit` 或 `tail_lines` 分段讀 log）；`kill` 中止整棵行程樹（`high_risk`、不可逆，需單次核准） |
+| `herdr.hc` | 選用 Herdr（`hc`）整合介面（未設 `exposure` 時僅於作用中 Herdr 環境動態暴露；明確設 `"exposed"` / `"hidden"` 可覆寫） |
 
-**工具暴露閘控（Exposure Gating）：** `closed_jobs.deny_raw_exec` 生效時會隱藏 `muse.exec` 與 `muse.job_start`。`herdr.hc` 在 `exposure` 未設定時會依 `PATH` 是否有 `hc` 自動隱藏或暴露（明確 `"exposed"` 強制顯示，`"hidden"` 一律隱藏）。`muse.job_templates` 與 `muse.job_run` 僅在 `closed_jobs.enabled` 為 true 或狀態為 `sealed` 時暴露；`muse.job_draft` 除非明確設為 `"hidden"` 否則保持暴露。
+**工具暴露閘控（Exposure Gating）：** `herdr.hc` 在 `exposure` 未設定時依是否處於作用中 Herdr 環境（`isHerdrActive`，含 `HC_TERMINAL_ID`）自動隱藏或暴露（明確 `"exposed"` 強制顯示，`"hidden"` 一律隱藏）。
 
 **本機 Admin 控制通道（永不掛載於 `:8765`）：** 獨立實體隔離的 listener — Windows 預設 `127.0.0.1:8766`（動態 fallback 並寫入 `MUSE_HOME/admin.addr`），macOS/Linux 使用 `0o600` Unix domain socket 並驗證 peer UID（`SO_PEERCRED` / `LOCAL_PEERCRED`）。統一以獨立 `admin-token.txt` Bearer Token 驗證，拒絕瀏覽器 `Origin`、`Forwarded` / `Tailscale-*` / `X-Forwarded-*` 標頭與非 loopback `Host`。
-- 核心與任務：`/admin/root`、`/admin/status`、`/admin/jobs`、`/admin/jobs/audit`、`/admin/jobs/<id>/kill`、`/admin/shutdown`
-- Closed Jobs 與 Outbox：`/admin/closed-jobs`、`/admin/closed-jobs/draft`、`/admin/closed-jobs/seal`、`/admin/closed-jobs/unseal`、`/admin/closed-jobs/run`、`/admin/outbox`、`/admin/outbox/<id>/<ack|retry>`
+- 核心與任務：`/admin/root`、`/admin/status`、`/admin/jobs`、`/admin/jobs/clear`、`/admin/jobs/<id>/kill`、`/admin/shutdown`
 - 核准管理：`/admin/approvals/pending`、`/admin/approvals/decide`、`/admin/approvals/grants`、`/admin/approvals/grants/<id>`、`/admin/approvals/policy`、`/admin/approvals/policy/ack-reload`、`/admin/approvals/mode`、`/admin/approvals/heartbeat`
 
 ---
@@ -144,8 +128,8 @@ xychart-beta
 | `/session [list\|new <名稱>\|<名稱>\|default\|main]` | 管理 Agent 實例：列出、切換檢視、開隔離 sub-agent、回專案預設或主對話 |
 | `/status` | 查看目前專案、Session、File MCP daemon 與選用 `hc` 狀態 |
 | `/settings [theme\|lang\|bell\|sidebar\|diff]` | 偏好設定（兩層子選單）：`theme <名稱>`、`lang <代碼>`（會持久化；`MUSE_LANG` 優先）、`bell <on\|off>`、`sidebar`、`diff <expand\|collapse>` |
-| `/jobs [job-id]` | 開啟雙欄 `/jobs` 管理介面（`F4`；進行中與 Closed Jobs 分頁、中止任務與 log 檢視） |
-| `/approvals [status\|edit\|lock\|unlock\|pause\|revoke]` | 管理 Approval Gate 策略（CAS 編輯器分頁 4：`Closed Jobs`）與執行期狀態（TUI `/approvals unlock` 解除執行期 `panic_lock`，不同於 CLI `muse approvals trust` 更新政策基準 hash） |
+| `/jobs [job-id]` | 開啟雙欄 `/jobs` 管理介面（`F4`；進行中與歷史篩選、清除已結束任務、中止任務與 log 檢視） |
+| `/approvals [status\|edit\|lock\|unlock\|pause\|revoke]` | 管理 Approval Gate 策略（CAS 白話編輯器、三檔安全預設 `cautious`/`balanced`/`smooth`、`categories.exec.background`、目錄白名單與 6 工具覆寫）與執行期狀態（TUI `/approvals unlock` 解除執行期 `panic_lock`，不同於 CLI `muse approvals trust` 更新政策基準 hash） |
 | `/diff` | 檢視近期本機 `muse.edit` / `muse.write` 修改 diff（預設展開/摺疊改由 `/settings diff` 控制） |
 | `/search <關鍵字>` | 搜尋目前畫面內容 |
 | `/export [路徑\|copy]` | 匯出對話為 Markdown 檔，或 `copy` 複製上一則回覆到剪貼簿 |
