@@ -58,7 +58,7 @@ clusters:
         effect: Wraps sanitized conversation lines to m.view.Width and stores m.contentLines so viewport YOffset and selection extraction share one wrapped coordinate space.
       - node: internal/tui/tui_view.go#L3-97
         symbol: View
-        effect: Renders header(2) -> updateBanner? -> body(highlight -> padBodyLeft -> scrollbar -> sidebar?) -> completionMenu? -> optionMenu? -> composer -> footer.
+        effect: Renders header(2) -> updateBanner? -> body(highlight -> padBodyLeft -> scrollbar -> sidebar?) -> completionMenu? -> optionMenu? -> queueDock? -> composer -> footer.
       - node: internal/tui/tui_scroll.go#L167-273
         symbol: handleMouse
         effect: Hit-tests panel, selection, scrollbarX(), menuRowRange(), optionRowRange(), composerStart, and footerRow directly from layout chrome heights.
@@ -72,7 +72,7 @@ clusters:
       - "internal/tui/tui_view.go:View() vertical stacking order and row counts MUST exactly match internal/tui/tui_layout.go:layout(), bodyTop(), composerChromeRows(), internal/tui/tui_scroll.go:menuRowRange(), and internal/tui/tui_options.go:optionRowRange()."
       - "internal/tui/tui_layout.go:refresh() MUST wrap lines to m.view.Width into m.contentLines; mutating viewport content without updating m.contentLines desynchronizes mouse drag selection and clipboard extraction."
       - "applySelectionHighlight MUST run before padBodyLeft in internal/tui/tui_view.go:View(), and screenToContent MUST subtract chatLeftOffset(), or wide-terminal selections shift horizontally."
-      - "Any state change affecting updateBanner, activeOptions, comp.Open, composer, or sidebarVisible MUST invoke m.layout() before rendering; composerRows() MUST NOT call compMenuRows()/optionMenuRows() (cycle)."
+      - "Any state change affecting updateBanner, activeOptions, comp.Open, queue, composer, or sidebarVisible MUST invoke m.layout() before rendering; composerRows() MUST NOT call compMenuRows()/optionMenuRows()/queueDockRows() (cycle), and queueDockRows() MUST clamp strictly against chrome + draftRowCount() + 1."
       - "All outbound composer exits (submitText, queue, history, shellCmd, Ctrl+G editor, /restart RestartState) MUST route through expandedDraft()/ExpandAll() — never read DisplayText() for submission."
 
   - cluster_id: flow_background_jobs_and_notify_routing
