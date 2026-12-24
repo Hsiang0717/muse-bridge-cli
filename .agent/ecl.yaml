@@ -31,7 +31,7 @@ clusters:
       - node: internal/tui/tui_handlers.go#L22-159
         symbol: renderSync
         effect: Combines SanitizeDisplay metadata with session.HCSentSender(text) to render agent/hc headers and one-line AGENTS.md indicators.
-      - node: internal/tui/tui_layout.go#L3-20
+      - node: internal/tui/tui_layout.go#L3-21
         symbol: refresh
         effect: Enforces session.SanitizeDisplayText as last-line defense over the full composed viewport buffer before wrapping into m.contentLines.
     rules:
@@ -46,14 +46,14 @@ clusters:
       wrapping, and mouse hit-testing (scroll wheel, scrollbar drag, text selection,
       completion menu, and pinned option prompts).
     entrypoint:
-      id: internal/tui/tui_layout.go#L73-84
+      id: internal/tui/tui_layout.go#L74-85
       symbol: layout
       anchor: "func (m *tuiModel) layout()"
     chain:
-      - node: internal/tui/tui_layout.go#L91-99
+      - node: internal/tui/tui_layout.go#L92-100
         symbol: chatLeftOffset
         effect: Computes centered reading-column horizontal margin on wide terminals, shared by rendering and mouse selection column mapping.
-      - node: internal/tui/tui_layout.go#L3-20
+      - node: internal/tui/tui_layout.go#L3-21
         symbol: refresh
         effect: Wraps sanitized conversation lines to m.view.Width and stores m.contentLines so viewport YOffset and selection extraction share one wrapped coordinate space.
       - node: internal/tui/tui_view.go#L3-97
