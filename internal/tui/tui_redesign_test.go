@@ -231,10 +231,10 @@ func TestApprovalEventSystemRenderingNotBlankYou(t *testing.T) {
 	m.renderSync([]session.SyncMessage{
 		{Seq: 1, ID: "a0", Role: "user", Source: "hatch-web", Text: "real user message"},
 		{Seq: 2, ID: "a1", Role: "user", Source: "hatch-web", Text: "[MUSE-APPROVAL-EVENT] id=apr-1 state=expired decision=expired tool=muse.exec risk=destructive project=muse | Approval request expired before user decision."},
-		{Seq: 3, ID: "a2", Role: "user", Source: "hatch-web", Text: "[MUSE-APPROVAL-EVENT] id=apr-2 state=executing decision=approve_once tool=muse.job_start risk=normal project=muse job_id=job-abc123 | Auto-started as background job."},
+		{Seq: 3, ID: "a2", Role: "user", Source: "hatch-web", Text: "[MUSE-APPROVAL-EVENT] id=apr-2 state=executing decision=approve_once tool=muse.exec risk=normal project=muse job_id=job-abc123 | Auto-started as background job."},
 		{Seq: 4, ID: "a3", Role: "user", Source: "hatch-web", Text: "[MUSE-APPROVAL-EVENT] id=apr-3 state=denied decision=deny_once tool=muse.write risk=routine_change project=muse | User denied."},
 		{Seq: 5, ID: "a4", Role: "user", Source: "hatch-web", Text: "[MUSE-APPROVAL-EVENT] id=apr-4 state=approved_once decision=approve_once tool=muse.edit risk=routine_change project=muse | Re-call with approval_id."},
-		{Seq: 6, ID: "a5", Role: "user", Source: "hatch-web", Text: "[MUSE-APPROVAL-EVENT] id=apr-5 state=exec_failed decision=approve_once tool=muse.job_run risk=routine_change project=muse error=sha256 mismatch for tool.py | Approved, but auto-execution did not start."},
+		{Seq: 6, ID: "a5", Role: "user", Source: "hatch-web", Text: "[MUSE-APPROVAL-EVENT] id=apr-5 state=exec_failed decision=approve_once tool=muse.exec risk=routine_change project=muse error=sha256 mismatch for tool.py | Approved, but auto-execution did not start."},
 		{Seq: 7, ID: "a6", Role: "user", Source: "hatch-web", Text: "[AGENTS.md 已載入: 1 檔]\n[MUSE-APPROVAL-EVENT] id=apr-6 state=expired decision=exec_window_expired tool=muse.write risk=routine_change project=muse | Expired."},
 	})
 

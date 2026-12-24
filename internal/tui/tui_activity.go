@@ -193,6 +193,7 @@ func auditToolLabel(tool, target string) string {
 		"muse.edit":  i18n.T("修改檔案"),
 		"muse.write": i18n.T("寫入檔案"),
 		"muse.exec":  i18n.T("執行指令"),
+		"muse.job":   i18n.T("管理任務"),
 		"herdr.hc":   i18n.T("hc 傳訊"),
 	}[tool]
 	if verb == "" {

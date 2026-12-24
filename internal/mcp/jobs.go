@@ -35,18 +35,101 @@ const (
 	MaxJobTimeout         = 24 * time.Hour
 	maxJobLogBytes        = 16 << 20 // 16 MiB cap per job log file
 	jobReadDefaultBytes   = 64 << 10 // 64 KiB per segmented read
-	jobReadMaxBytes       = 512 << 10
-	jobRetainDuration     = 24 * time.Hour
-	jobMaxRetained        = 64
+	jobReadMaxBytes       = maxCmdOutputBytes
+	syncJobRetainDuration = 2 * time.Hour
+	syncJobMaxRetained    = 40
+	bgJobRetainDuration   = 7 * 24 * time.Hour
+	bgJobMaxRetained      = 64
 	defaultJobNotifyTTL   = 20 * time.Minute
 	jobTailPreviewLines   = 6
 	jobTailPreviewMaxRune = 400
+	jobContextMaxRunes    = 500
+
+	JobModeSync         = "sync"
+	JobModeAutoDetached = "auto_detached"
+	JobModeBackground   = "background"
+
+	JobFilterBG      = "bg"
+	JobFilterAll     = "all"
+	JobFilterRunning = "running"
+	JobFilterFailed  = "failed"
+	JobFilterDone    = "done"
 )
+
+func sanitizeJobContext(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	s = cfg.RedactSensitiveOutput(s)
+	if r := []rune(s); len(r) > jobContextMaxRunes {
+		s = string(r[:jobContextMaxRunes])
+	}
+	return s
+}
+
+func deriveJobCommand(spec ExecSpec) string {
+	if spec.Command != "" {
+		return sanitizeJobContext(strings.Join(strings.Fields(spec.Command), " "))
+	}
+	if len(spec.Argv) > 0 {
+		return sanitizeJobContext(strings.Join(spec.Argv, " "))
+	}
+	return ""
+}
+
+func effectiveJobMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case JobModeSync:
+		return JobModeSync
+	case JobModeAutoDetached:
+		return JobModeAutoDetached
+	case JobModeBackground:
+		return JobModeBackground
+	default:
+		// Treat empty/legacy persisted jobs as background so they remain visible and retained.
+		return JobModeBackground
+	}
+}
+
+func isFailedJobStatus(status string) bool {
+	switch status {
+	case "failed", "timeout", "killed", "interrupted":
+		return true
+	default:
+		return false
+	}
+}
+
+// MatchesJobFilter evaluates whether a job matches a shared TUI/admin filter:
+// "bg" | "all" | "running" | "failed" | "done".
+func MatchesJobFilter(status, mode string, stalled bool, filter string) bool {
+	switch strings.ToLower(strings.TrimSpace(filter)) {
+	case "", JobFilterAll:
+		return true
+	case JobFilterBG:
+		return status == "running" || effectiveJobMode(mode) != JobModeSync || isFailedJobStatus(status) || stalled
+	case JobFilterRunning:
+		return status == "running"
+	case JobFilterFailed:
+		return isFailedJobStatus(status) || stalled
+	case JobFilterDone:
+		return status == "done"
+	default:
+		return false
+	}
+}
 
 type JobSpec struct {
 	Exec          ExecSpec
 	ProjectRoot   string
+	Mode          string
 	Label         string
+	Command       string
+	Reason        string
+	Scope         string
+	Risk          string
+	Expected      string
 	JobName       string
 	Params        map[string]string
 	Cwd           string
@@ -64,7 +147,13 @@ type JobSpec struct {
 
 type JobSnapshot struct {
 	JobID         string            `json:"job_id"`
+	Mode          string            `json:"mode,omitempty"`
 	Label         string            `json:"label,omitempty"`
+	Command       string            `json:"command,omitempty"`
+	Reason        string            `json:"reason,omitempty"`
+	Scope         string            `json:"scope,omitempty"`
+	Risk          string            `json:"risk,omitempty"`
+	Expected      string            `json:"expected,omitempty"`
 	JobName       string            `json:"job_name,omitempty"`
 	Params        map[string]string `json:"params,omitempty"`
 	Cwd           string            `json:"cwd,omitempty"`
@@ -74,7 +163,7 @@ type JobSnapshot struct {
 	OpHash        string            `json:"op_hash,omitempty"`
 	TriggerSource string            `json:"trigger_source,omitempty"`
 	Project       string            `json:"project"`
-	Status        string            `json:"status"` // queued, running, done, failed, timeout, killed, interrupted
+	Status        string            `json:"status"` // running, done, failed, timeout, killed, interrupted
 	PID           int    `json:"pid"`
 	ExitCode      *int   `json:"exit_code,omitempty"`
 	StartedAt     string `json:"started_at"`
@@ -158,7 +247,13 @@ func (w *cappedLogWriter) Close() {
 type managedJob struct {
 	mu               sync.Mutex
 	id               string
+	mode             string
 	label            string
+	command          string
+	reason           string
+	scope            string
+	risk             string
+	expected         string
 	jobName          string
 	params           map[string]string
 	cwd              string
@@ -188,6 +283,14 @@ type managedJob struct {
 	notifyWarning    string
 	terminalNotified bool
 	doneCh           chan struct{}
+	doneClosed       bool
+}
+
+func (j *managedJob) closeDoneLocked() {
+	if j.doneCh != nil && !j.doneClosed {
+		close(j.doneCh)
+		j.doneClosed = true
+	}
 }
 
 func (j *managedJob) snapshot() JobSnapshot {
@@ -203,7 +306,13 @@ func (j *managedJob) snapshot() JobSnapshot {
 	}
 	snap := JobSnapshot{
 		JobID:         j.id,
+		Mode:          j.mode,
 		Label:         j.label,
+		Command:       j.command,
+		Reason:        j.reason,
+		Scope:         j.scope,
+		Risk:          j.risk,
+		Expected:      j.expected,
 		JobName:       j.jobName,
 		Params:        copyStringMap(j.params),
 		Cwd:           j.cwd,
@@ -250,8 +359,6 @@ type JobManager struct {
 	retryDelays    []time.Duration
 	retainDuration time.Duration
 	maxRetained    int
-	maxConcurrent  int
-	queue          []QueuedJobEntry
 	outbox         *OutboxStore
 	senderMu       sync.Mutex
 	sender      *sess.GatewaySender
@@ -327,12 +434,26 @@ func (m *JobManager) Start(spec JobSpec) (JobSnapshot, error) {
 	if spec.Notify {
 		notifyStatus = "pending"
 	}
+	cmdSummary := sanitizeJobContext(spec.Command)
+	if cmdSummary == "" {
+		cmdSummary = deriveJobCommand(spec.Exec)
+	}
+	cwd := strings.TrimSpace(spec.Cwd)
+	if cwd == "" {
+		cwd = strings.TrimSpace(spec.Exec.Dir)
+	}
 	job := &managedJob{
 		id:            id,
+		mode:          strings.TrimSpace(spec.Mode),
 		label:         strings.TrimSpace(spec.Label),
+		command:       cmdSummary,
+		reason:        sanitizeJobContext(spec.Reason),
+		scope:         sanitizeJobContext(spec.Scope),
+		risk:          sanitizeJobContext(spec.Risk),
+		expected:      sanitizeJobContext(spec.Expected),
 		jobName:       strings.TrimSpace(spec.JobName),
 		params:        copyStringMap(spec.Params),
-		cwd:           strings.TrimSpace(spec.Cwd),
+		cwd:           cwd,
 		policyHash:    strings.TrimSpace(spec.PolicyHash),
 		sealedSHA256:  strings.TrimSpace(spec.SealedSHA256),
 		approvalID:    strings.TrimSpace(spec.ApprovalID),
@@ -502,7 +623,11 @@ func (m *JobManager) Adopt(a adoptSpec) (JobSnapshot, error) {
 
 func (m *JobManager) watchJob(job *managedJob, waitCh <-chan error, cleanup func(), timeout, idleTimeout time.Duration) {
 	defer m.wg.Done()
-	defer close(job.doneCh)
+	defer func() {
+		job.mu.Lock()
+		job.closeDoneLocked()
+		job.mu.Unlock()
+	}()
 	defer cleanup()
 
 	timeoutTimer := time.NewTimer(timeout)
@@ -564,15 +689,15 @@ func (m *JobManager) watchJob(job *managedJob, waitCh <-chan error, cleanup func
 			if shouldNotify {
 				job.terminalNotified = true
 			}
+			job.closeDoneLocked()
 			job.mu.Unlock()
 			m.save()
 
 			if shouldNotify {
 				evt := m.enqueueOutboxForJob(job)
 				m.wg.Add(1)
-				go m.deliverOutboxEvent(job, evt)
+				go m.deliverOutboxEvent(job, evt, time.Now().Add(m.notifyTTL))
 			}
-			m.drainQueue()
 			return
 
 		case <-timeoutTimer.C:
@@ -606,15 +731,15 @@ func (m *JobManager) watchJob(job *managedJob, waitCh <-chan error, cleanup func
 			if shouldNotify {
 				job.terminalNotified = true
 			}
+			job.closeDoneLocked()
 			job.mu.Unlock()
 			m.save()
 
 			if shouldNotify {
 				evt := m.enqueueOutboxForJob(job)
 				m.wg.Add(1)
-				go m.deliverOutboxEvent(job, evt)
+				go m.deliverOutboxEvent(job, evt, time.Now().Add(m.notifyTTL))
 			}
-			m.drainQueue()
 			return
 
 		case <-idleCh:
@@ -649,7 +774,87 @@ func (m *JobManager) Get(id string) (JobSnapshot, bool) {
 	return job.snapshot(), true
 }
 
+// Wait blocks until the job transitions to a terminal state (done, failed,
+// timeout, killed, interrupted) or timeout elapses. When timeout <= 0, it
+// checks immediately without blocking. Returns (snapshot, finished).
+func (m *JobManager) Wait(id string, timeout time.Duration) (JobSnapshot, bool) {
+	m.ensureLoaded()
+	m.mu.Lock()
+	job, ok := m.jobs[id]
+	m.mu.Unlock()
+	if !ok {
+		return JobSnapshot{}, false
+	}
+	if job.doneCh == nil {
+		snap := job.snapshot()
+		return snap, snap.Status != "running"
+	}
+	select {
+	case <-job.doneCh:
+		return job.snapshot(), true
+	default:
+	}
+	if timeout <= 0 {
+		snap := job.snapshot()
+		return snap, snap.Status != "running"
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-job.doneCh:
+		return job.snapshot(), true
+	case <-timer.C:
+		select {
+		case <-job.doneCh:
+			return job.snapshot(), true
+		default:
+			return job.snapshot(), false
+		}
+	}
+}
+
+// MarkAutoDetached atomically transitions a still-running sync job to
+// mode="auto_detached" and sets completion notification preferences. If the
+// job already transitioned to a terminal state before the lock was acquired,
+// it returns (snapshot, false) without modifying mode or notification state —
+// preventing duplicate or lost notifications during muse.exec auto-detach.
+func (m *JobManager) MarkAutoDetached(id string, notify bool) (JobSnapshot, bool) {
+	m.ensureLoaded()
+	m.mu.Lock()
+	job, ok := m.jobs[id]
+	m.mu.Unlock()
+	if !ok {
+		return JobSnapshot{}, false
+	}
+	job.mu.Lock()
+	if job.status != "running" {
+		job.mu.Unlock()
+		return job.snapshot(), false
+	}
+	job.mode = JobModeAutoDetached
+	job.notify = notify
+	if notify {
+		if job.notifyStatus == "" || job.notifyStatus == "disabled" {
+			job.notifyStatus = "pending"
+		}
+		job.notifyWarning = sess.NotifyWarningFor(true, job.notifySession)
+	} else {
+		job.notifyStatus = "disabled"
+		job.notifyWarning = ""
+	}
+	job.mu.Unlock()
+	m.save()
+	if notify {
+		m.validateNotifyTargetAsync(job)
+	}
+	return job.snapshot(), true
+}
+
 func (m *JobManager) List(projectFilter, statusFilter string) []JobSnapshot {
+	return m.ListFiltered(projectFilter, statusFilter, "")
+}
+
+func (m *JobManager) ListFiltered(projectFilter, statusFilter, modeFilter string) []JobSnapshot {
 	m.ensureLoaded()
 	m.mu.Lock()
 	jobs := make([]*managedJob, 0, len(m.jobs))
@@ -658,6 +863,7 @@ func (m *JobManager) List(projectFilter, statusFilter string) []JobSnapshot {
 	}
 	m.mu.Unlock()
 
+	modeFilter = strings.TrimSpace(modeFilter)
 	var out []JobSnapshot
 	for _, j := range jobs {
 		snap := j.snapshot()
@@ -667,10 +873,58 @@ func (m *JobManager) List(projectFilter, statusFilter string) []JobSnapshot {
 		if statusFilter != "" && !strings.EqualFold(snap.Status, statusFilter) {
 			continue
 		}
+		if modeFilter != "" && !strings.EqualFold(effectiveJobMode(snap.Mode), modeFilter) {
+			continue
+		}
 		out = append(out, snap)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].StartedAt > out[j].StartedAt })
 	return out
+}
+
+// ClearFinished deletes finished jobs (status != "running") matching project
+// and filter ("bg"|"all"|"running"|"failed"|"done"), removes their log files,
+// and atomically persists jobs.json.
+func (m *JobManager) ClearFinished(project, filter string) int {
+	m.ensureLoaded()
+	f := strings.ToLower(strings.TrimSpace(filter))
+	if f == JobFilterRunning {
+		return 0
+	}
+	m.mu.Lock()
+	cleared := 0
+	var logPaths []string
+	for id, j := range m.jobs {
+		j.mu.Lock()
+		status := j.status
+		mode := j.mode
+		stalled := j.stalled
+		proj := j.projectRoot
+		logPath := j.logPath
+		j.mu.Unlock()
+		if status == "running" {
+			continue
+		}
+		if project != "" && !cfg.SamePath(proj, project) {
+			continue
+		}
+		if !MatchesJobFilter(status, mode, stalled, f) {
+			continue
+		}
+		delete(m.jobs, id)
+		if logPath != "" {
+			logPaths = append(logPaths, logPath)
+		}
+		cleared++
+	}
+	m.mu.Unlock()
+	if cleared > 0 {
+		for _, p := range logPaths {
+			_ = os.Remove(p)
+		}
+		m.save()
+	}
+	return cleared
 }
 
 // RunningCount returns the number of currently running jobs.
@@ -702,9 +956,6 @@ func (m *JobManager) KillWithOutcome(id string) (JobSnapshot, string, error) {
 	job, ok := m.jobs[id]
 	m.mu.Unlock()
 	if !ok {
-		if snap, cancelled := m.CancelQueued(id); cancelled {
-			return snap, "cancelled_queued", nil
-		}
 		return JobSnapshot{}, "", fmt.Errorf("job not found: %s", id)
 	}
 	job.mu.Lock()
@@ -870,8 +1121,9 @@ func (m *JobManager) StopAll() {
 	}
 }
 
-// SetRetention configures finished-job retention duration and max retained count.
-// Zero or negative values fall back to jobRetainDuration / jobMaxRetained.
+// SetRetention configures an override for finished-job retention duration and
+// max retained count. Zero or negative values fall back to split bucket
+// defaults (sync: 2h/40, background/auto_detached/legacy: 7d/64).
 func (m *JobManager) SetRetention(dur time.Duration, maxRetained int) {
 	m.mu.Lock()
 	m.retainDuration = dur
@@ -880,52 +1132,66 @@ func (m *JobManager) SetRetention(dur time.Duration, maxRetained int) {
 }
 
 func (m *JobManager) pruneLocked(now time.Time) bool {
-	retainDur := m.retainDuration
-	if retainDur <= 0 {
-		retainDur = jobRetainDuration
+	syncDur, syncMax := syncJobRetainDuration, syncJobMaxRetained
+	bgDur, bgMax := bgJobRetainDuration, bgJobMaxRetained
+	if m.retainDuration > 0 {
+		syncDur, bgDur = m.retainDuration, m.retainDuration
 	}
-	maxRet := m.maxRetained
-	if maxRet <= 0 {
-		maxRet = jobMaxRetained
+	if m.maxRetained > 0 {
+		syncMax, bgMax = m.maxRetained, m.maxRetained
 	}
 	type fin struct {
-		id string
-		at time.Time
+		id      string
+		at      time.Time
+		logPath string
 	}
 	pruned := false
-	var finished []fin
+	pruneBucket := func(items []fin, maxAge time.Duration, maxRet int) {
+		var kept []fin
+		for _, it := range items {
+			if now.Sub(it.at) > maxAge {
+				delete(m.jobs, it.id)
+				if it.logPath != "" {
+					_ = os.Remove(it.logPath)
+				}
+				pruned = true
+				continue
+			}
+			kept = append(kept, it)
+		}
+		if len(kept) <= maxRet {
+			return
+		}
+		sort.Slice(kept, func(i, j int) bool { return kept[i].at.Before(kept[j].at) })
+		for i := 0; i < len(kept)-maxRet; i++ {
+			delete(m.jobs, kept[i].id)
+			if kept[i].logPath != "" {
+				_ = os.Remove(kept[i].logPath)
+			}
+			pruned = true
+		}
+	}
+
+	var syncFin, bgFin []fin
 	for id, j := range m.jobs {
 		j.mu.Lock()
 		done := j.status != "running" && !j.finishedAt.IsZero()
 		finAt := j.finishedAt
 		logPath := j.logPath
+		mode := j.mode
 		j.mu.Unlock()
 		if !done {
 			continue
 		}
-		// Never prune finished jobs or delete logs while an outbox event is unacked.
-		if m.outbox != nil && m.outbox.HasUnackedForJob(id) {
-			continue
-		}
-		if now.Sub(finAt) > retainDur {
-			delete(m.jobs, id)
-			_ = os.Remove(logPath)
-			pruned = true
-			continue
-		}
-		finished = append(finished, fin{id: id, at: finAt})
-	}
-	if len(finished) <= maxRet {
-		return pruned
-	}
-	sort.Slice(finished, func(i, j int) bool { return finished[i].at.Before(finished[j].at) })
-	for i := 0; i < len(finished)-maxRet; i++ {
-		if j, ok := m.jobs[finished[i].id]; ok {
-			delete(m.jobs, finished[i].id)
-			_ = os.Remove(j.logPath)
-			pruned = true
+		it := fin{id: id, at: finAt, logPath: logPath}
+		if effectiveJobMode(mode) == JobModeSync {
+			syncFin = append(syncFin, it)
+		} else {
+			bgFin = append(bgFin, it)
 		}
 	}
+	pruneBucket(syncFin, syncDur, syncMax)
+	pruneBucket(bgFin, bgDur, bgMax)
 	return pruned
 }
 
@@ -1166,7 +1432,7 @@ func HandleAdminJobs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":   true,
-		"jobs": DefaultJobManager.List(r.URL.Query().Get("project"), r.URL.Query().Get("status")),
+		"jobs": DefaultJobManager.ListFiltered(r.URL.Query().Get("project"), r.URL.Query().Get("status"), r.URL.Query().Get("mode")),
 	})
 }
 

@@ -207,13 +207,11 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.handleTickMsg()
 	case jobsMsg:
 		m.applyJobsMsg(msg)
-		m.refreshJobsControlFromDisk()
 		return m, nil
 	case jobKilledMsg:
 		return m, m.handleJobKilledMsg(msg)
-	case jobsControlDataMsg:
-		m.handleJobsControlDataMsg(msg)
-		return m, nil
+	case jobClearedMsg:
+		return m, m.handleJobClearedMsg(msg)
 	case activityTickMsg:
 		m.activityTick++
 		if m.busy {

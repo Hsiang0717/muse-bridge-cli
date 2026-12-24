@@ -25,7 +25,13 @@ import (
 
 type tuiJob struct {
 	ID            string
+	Mode          string
 	Label         string
+	Command       string
+	Reason        string
+	Scope         string
+	Risk          string
+	Expected      string
 	JobName       string
 	Params        map[string]string
 	Cwd           string
@@ -43,6 +49,7 @@ type tuiJob struct {
 	Truncated     bool
 	Stalled       bool
 	NotifyStatus  string
+	NotifyError   string
 	NotifySession string
 }
 
@@ -67,12 +74,14 @@ func readTUIJobs(home string) []tuiJob {
 	jobs := make([]tuiJob, 0, len(store.Jobs))
 	for _, p := range store.Jobs {
 		j := tuiJob{
-			ID: p.JobID, Label: p.Label, JobName: p.JobName, Params: p.Params,
+			ID: p.JobID, Mode: p.Mode, Label: p.Label,
+			Command: p.Command, Reason: p.Reason, Scope: p.Scope, Risk: p.Risk, Expected: p.Expected,
+			JobName: p.JobName, Params: p.Params,
 			Cwd: p.Cwd, PolicyHash: p.PolicyHash, ApprovalID: p.ApprovalID, OpHash: p.OpHash,
 			Project: p.Project, Status: p.Status, PID: p.PID,
 			ExitCode: p.ExitCode, LogPath: p.LogPath, LogBytes: p.LogBytes,
 			Truncated: p.Truncated, Stalled: p.Stalled,
-			NotifyStatus: p.NotifyStatus, NotifySession: p.NotifySession,
+			NotifyStatus: p.NotifyStatus, NotifyError: p.NotifyError, NotifySession: p.NotifySession,
 		}
 		j.StartedAt, _ = time.Parse(time.RFC3339, p.StartedAt)
 		j.FinishedAt, _ = time.Parse(time.RFC3339, p.FinishedAt)

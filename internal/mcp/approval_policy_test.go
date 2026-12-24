@@ -66,12 +66,11 @@ func TestValidatePolicyErrorsAndWarnings(t *testing.T) {
 func TestValidatePolicyLegacyMergedToolHint(t *testing.T) {
 	dir := t.TempDir()
 	cases := map[string]string{
-		"muse.job_list":      "muse.job",
-		"muse.job_status":    "muse.job",
-		"muse.job_read":      "muse.job",
-		"muse.job_kill":      "muse.job",
-		"muse.job_draft_get": "muse.job_draft",
-		"muse.job_draft_set": "muse.job_draft",
+		"muse.job_list":   "muse.job",
+		"muse.job_status": "muse.job",
+		"muse.job_read":   "muse.job",
+		"muse.job_kill":   "muse.job",
+		"muse.job_start":  "muse.exec",
 	}
 	for oldName, replacement := range cases {
 		def := DefaultApprovalPolicy([]cfg.Project{{Name: "p", Path: dir}}, dir)
@@ -125,6 +124,7 @@ func TestDiffPoliciesCoversAllEditableFields(t *testing.T) {
 	b.Categories.JobRead = ModeDeny
 	b.Categories.Herdr.ReadOnly = ModeAsk
 	b.Categories.Herdr.Default = ModeAllow
+	b.Categories.Exec.Background = BgExecAsk
 	b.Tools["muse.read"] = ToolOverride{
 		AllowGrant:      boolPtr(true),
 		AllowPersistent: boolPtr(true),
@@ -139,6 +139,7 @@ func TestDiffPoliciesCoversAllEditableFields(t *testing.T) {
 		"categories.job_read":              "lower",
 		"categories.herdr.read_only":       "lower",
 		"categories.herdr.default":         "higher",
+		"categories.exec.background":       "lower",
 		"tools.muse.read.allow_grant":      "higher",
 		"tools.muse.read.allow_persistent": "higher",
 	}
@@ -248,5 +249,80 @@ func TestApplyPolicyCASAndAdminEndpoint(t *testing.T) {
 	HandleAdminApprovalsPolicy(w2, req2)
 	if w2.Code != http.StatusConflict {
 		t.Fatalf("stale PUT status = %d, want 409 (%s)", w2.Code, w2.Body.String())
+	}
+}
+
+func TestBackgroundExecModeValidationAndSummary(t *testing.T) {
+	dir := t.TempDir()
+	base := DefaultApprovalPolicy([]cfg.Project{{Name: "p", Path: dir}}, dir)
+	if base.Categories.Exec.Background != BgExecByRisk {
+		t.Fatalf("default background mode = %q, want %q", base.Categories.Exec.Background, BgExecByRisk)
+	}
+	for _, valid := range []string{"", BgExecByRisk, BgExecAsk, BgExecDeny} {
+		p := base
+		p.Categories.Exec.Background = valid
+		raw, _ := json.Marshal(p)
+		res := ValidatePolicy(raw, ValidatePolicyOpts{})
+		if res.HasErrors() {
+			t.Errorf("background=%q should be valid, got issues: %+v", valid, res.Issues)
+		}
+	}
+	// Empty background matches by_risk in DiffPolicies (no spurious diff).
+	emptyBg := base
+	emptyBg.Categories.Exec.Background = ""
+	if diffs := DiffPolicies(emptyBg, base); len(diffs) != 0 {
+		t.Fatalf("empty vs by_risk should have no diff, got %+v", diffs)
+	}
+	// Invalid enum rejected.
+	bad := base
+	bad.Categories.Exec.Background = "sometimes"
+	rawBad, _ := json.Marshal(bad)
+	resBad := ValidatePolicy(rawBad, ValidatePolicyOpts{})
+	if !resBad.HasErrors() {
+		t.Fatal("invalid background mode must fail validation")
+	}
+	// Sanitized summary includes exec_background.
+	sum := SanitizedPolicySummary(emptyBg, "ok")
+	if sum["exec_background"] != BgExecByRisk {
+		t.Fatalf("SanitizedPolicySummary exec_background = %v, want %q", sum["exec_background"], BgExecByRisk)
+	}
+}
+
+func TestApplyProfilePresetPreservesUserRulesAndFloors(t *testing.T) {
+	dir := t.TempDir()
+	p := DefaultApprovalPolicy([]cfg.Project{{Name: "p", Path: dir}}, dir)
+	p.CommandRules = []CommandPatternRule{{Action: ModeDeny, Match: "prefix", Pattern: "curl "}}
+	p.Tools["muse.read"] = ToolOverride{Mode: ModeAsk}
+	// Deliberately relax high-risk before applying presets to confirm floors reset to ask.
+	p.Categories.Exec.HighRisk = ModeAllow
+	p.Categories.Exec.Destructive = ModeAllow
+	p.AutoExecConfigWriteMode = ModeAllow
+	p.Categories.Herdr.Default = ModeAllow
+
+	ApplyProfilePreset(&p, ProfileCautious)
+	if p.Profile != ProfileCautious || p.UnlistedDirectoryDefaults.Read != ModeDeny ||
+		p.Categories.Write != ModeAsk || p.Categories.Exec.Normal != ModeAsk ||
+		p.Categories.Exec.Background != BgExecAsk {
+		t.Fatalf("cautious preset mismatch: %+v", p)
+	}
+	ApplyProfilePreset(&p, ProfileSmooth)
+	if p.Profile != ProfileSmooth || p.Categories.Exec.RoutineChange != ModeAllow ||
+		p.Categories.Exec.Background != BgExecByRisk || p.Categories.Write != ModeAllow {
+		t.Fatalf("smooth preset mismatch: %+v", p)
+	}
+	ApplyProfilePreset(&p, ProfileBalanced)
+	if p.Profile != ProfileBalanced || p.UnlistedDirectoryDefaults.Read != ModeAsk ||
+		p.Categories.Exec.Normal != ModeAllow || p.Categories.Exec.RoutineChange != ModeAsk ||
+		p.Categories.Exec.Background != BgExecByRisk {
+		t.Fatalf("balanced preset mismatch: %+v", p)
+	}
+	// Floors stay ask across all presets.
+	if p.Categories.Exec.HighRisk != ModeAsk || p.Categories.Exec.Destructive != ModeAsk ||
+		p.AutoExecConfigWriteMode != ModeAsk || p.Categories.Herdr.Default != ModeAsk {
+		t.Fatalf("preset failed to keep high-risk floors at ask: %+v", p)
+	}
+	// User directories, tool overrides, and command rules preserved.
+	if len(p.Directories) != 1 || p.Tools["muse.read"].Mode != ModeAsk || len(p.CommandRules) != 1 {
+		t.Fatalf("preset wiped user rules: dirs=%d tools=%+v cmd=%+v", len(p.Directories), p.Tools, p.CommandRules)
 	}
 }

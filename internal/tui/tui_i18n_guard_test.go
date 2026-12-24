@@ -29,7 +29,7 @@ var i18nAllowlist = map[string]string{
 	"\n使用者參數/任務:\n%s\n": "prompt injection text",
 	"\n使用者未提供參數，請依 skill 指示執行（需要資訊時先問使用者）。\n":                             "prompt injection text",
 	"你目前所在的 Muse session 的 notify_session 值是 %q。":                         "prompt injection text",
-	"經本機 file MCP 派背景 job 時（muse.job_start，或可能 auto-detach 的 muse.exec），": "prompt injection text",
+	"經本機 file MCP 執行 muse.exec 時（所有 exec 皆為 job 管理，可能背景執行或 auto-detach），": "prompt injection text",
 	"請帶 notify_session: %q，完成事件才會回到這個 session；":                           "prompt injection text",
 	"不帶的話事件會送到專案預設 session，不一定是你。\n%s\n":                                  "prompt injection text",
 	"[選項按鈕，請在 App 點選或直接打字回覆]":                                             "const source text; display sites wrap tr()",

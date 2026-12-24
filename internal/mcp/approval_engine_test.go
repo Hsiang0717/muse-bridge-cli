@@ -107,37 +107,6 @@ func TestApprovalGateStateMachineNonceAndRace(t *testing.T) {
 	}
 }
 
-func TestApprovalGateBatchPreFlightAndMixedEscalation(t *testing.T) {
-	dir := t.TempDir()
-	withTempConfig(t, dir)
-	withServeRoot(t, dir)
-
-	// Sub-op approval_id forbidden.
-	_, err := CallTool("muse.batch", map[string]any{
-		"ops": []any{
-			map[string]any{"tool": "muse.read", "args": map[string]any{"path": "a.txt", "approval_id": "apr-123"}},
-		},
-	})
-	if err == nil || !strings.Contains(err.Error(), "sub-op approval_id") {
-		t.Fatalf("expected sub-op approval_id rejection, got %v", err)
-	}
-
-	// Mixed write + auto-allowed exec must escalate entire batch to ask without writing.
-	sentinel := filepath.Join(dir, "mixed.txt")
-	_, err = CallTool("muse.batch", map[string]any{
-		"ops": []any{
-			map[string]any{"tool": "muse.write", "args": map[string]any{"path": "mixed.txt", "content": "hi"}},
-			map[string]any{"tool": "muse.exec", "args": testExecDecl(map[string]any{"command": "echo ok"})},
-		},
-	})
-	if err == nil || !strings.Contains(err.Error(), "approval_required") {
-		t.Fatalf("expected mixed batch approval_required, got %v", err)
-	}
-	if _, serr := os.Stat(sentinel); !os.IsNotExist(serr) {
-		t.Fatal("mixed batch must not write before approval")
-	}
-}
-
 func TestApprovalGateJobIsolationHerdrHiddenAndPolicyDeny(t *testing.T) {
 	base := t.TempDir()
 	projA := filepath.Join(base, "a")
@@ -212,53 +181,96 @@ func TestMergedJobAndExposureGating(t *testing.T) {
 	withServeRoot(t, dir)
 
 	prevLookPath := lookPathHC
-	t.Cleanup(func() { lookPathHC = prevLookPath })
+	prevHerdrActive := isHerdrActive
+	t.Cleanup(func() {
+		lookPathHC = prevLookPath
+		isHerdrActive = prevHerdrActive
+		ResetHerdrActiveCache()
+	})
 
 	pol := DefaultApprovalPolicy([]cfg.Project{{Name: "p", Path: dir}}, dir)
 	DefaultApprovalGate.SetPolicyForTest(pol)
 
-	// Closed jobs disabled & unsealed: job_templates and job_run hidden, job_draft exposed.
-	if DefaultApprovalGate.IsToolExposed("muse.job_templates") || DefaultApprovalGate.IsToolExposed("muse.job_run") {
-		t.Fatal("muse.job_templates and muse.job_run must be hidden when closed jobs disabled and unsealed")
+	// herdr.hc hidden when not in an active Herdr env (default policy has unset Exposure).
+	t.Setenv("HC_TERMINAL_ID", "")
+	ResetHerdrActiveCache()
+	lookPathHC = func() (string, error) { return "", os.ErrNotExist }
+	isHerdrActive = defaultIsHerdrActive
+	if DefaultApprovalGate.IsToolExposed("herdr.hc") {
+		t.Fatal("herdr.hc must be hidden when not in Herdr env and exposure is unset")
 	}
-	if !DefaultApprovalGate.IsToolExposed("muse.job_draft") {
-		t.Fatal("muse.job_draft must remain exposed so users/agents can co-edit drafts")
+	for _, td := range ToolDefs() {
+		if m, ok := td.(map[string]any); ok && m["name"] == "herdr.hc" {
+			t.Fatal("herdr.hc must be omitted from ToolDefs when not in Herdr env")
+		}
 	}
 
-	// herdr.hc hidden when hc not on PATH (default policy has unset Exposure).
-	lookPathHC = func() (string, error) { return "", os.ErrNotExist }
-	if DefaultApprovalGate.IsToolExposed("herdr.hc") {
-		t.Fatal("herdr.hc must be hidden when hc binary is absent and exposure is unset")
-	}
-	// herdr.hc exposed when hc IS on PATH.
-	lookPathHC = func() (string, error) { return "/usr/local/bin/hc", nil }
+	// herdr.hc exposed when HC_TERMINAL_ID is set (even if hc is not on PATH).
+	t.Setenv("HC_TERMINAL_ID", "t42")
+	ResetHerdrActiveCache()
 	if !DefaultApprovalGate.IsToolExposed("herdr.hc") {
-		t.Fatal("herdr.hc must be exposed when hc binary is present")
+		t.Fatal("herdr.hc must be exposed when HC_TERMINAL_ID is set")
 	}
-	// Explicit ExposureExposed overrides absent hc binary.
-	lookPathHC = func() (string, error) { return "", os.ErrNotExist }
+
+	// herdr.hc exposed when isHerdrActive returns true (with HC_TERMINAL_ID unset).
+	t.Setenv("HC_TERMINAL_ID", "")
+	isHerdrActive = func() bool { return true }
+	if !DefaultApprovalGate.IsToolExposed("herdr.hc") {
+		t.Fatal("herdr.hc must be exposed when isHerdrActive returns true")
+	}
+	foundHerdr := false
+	for _, td := range ToolDefs() {
+		if m, ok := td.(map[string]any); ok && m["name"] == "herdr.hc" {
+			foundHerdr = true
+		}
+	}
+	if !foundHerdr {
+		t.Fatal("herdr.hc must appear in ToolDefs when isHerdrActive returns true")
+	}
+
+	// Explicit ExposureHidden overrides active Herdr env.
 	ov := pol.Tools["herdr.hc"]
+	ov.Exposure = ExposureHidden
+	pol.Tools["herdr.hc"] = ov
+	DefaultApprovalGate.SetPolicyForTest(pol)
+	if DefaultApprovalGate.IsToolExposed("herdr.hc") {
+		t.Fatal("herdr.hc with explicit exposure=hidden must stay hidden even when Herdr is active")
+	}
+
+	// Explicit ExposureExposed overrides inactive Herdr env.
+	isHerdrActive = func() bool { return false }
 	ov.Exposure = ExposureExposed
 	pol.Tools["herdr.hc"] = ov
 	DefaultApprovalGate.SetPolicyForTest(pol)
 	if !DefaultApprovalGate.IsToolExposed("herdr.hc") {
-		t.Fatal("herdr.hc with explicit exposure=exposed must stay exposed even when hc absent")
+		t.Fatal("herdr.hc with explicit exposure=exposed must stay exposed even when Herdr is inactive")
 	}
 
-	// Enabled closed jobs exposes job_templates and job_run.
-	pol.ClosedJobs = &ClosedJobsPolicy{
-		Enabled: true,
-		Jobs: map[string]ClosedJobTemplate{
-			"check": {Argv: []string{"go", "version"}, Effect: ClosedJobEffectReadOnly, Approval: ModeAllow},
-		},
+	// Verify exact 6-tool surface when herdr.hc is exposed.
+	wantTools := []string{"muse.read", "muse.write", "muse.edit", "muse.exec", "muse.job", "herdr.hc"}
+	gotDefs := ToolDefs()
+	if len(gotDefs) != len(wantTools) {
+		t.Fatalf("ToolDefs count = %d, want %d (%+v)", len(gotDefs), len(wantTools), gotDefs)
 	}
-	DefaultApprovalGate.SetPolicyForTest(pol)
-	if !DefaultApprovalGate.IsToolExposed("muse.job_templates") || !DefaultApprovalGate.IsToolExposed("muse.job_run") {
-		t.Fatal("muse.job_templates and muse.job_run must be exposed when closed jobs enabled")
+	gotNames := map[string]bool{}
+	for _, td := range gotDefs {
+		if m, ok := td.(map[string]any); ok {
+			if name, ok := m["name"].(string); ok {
+				gotNames[name] = true
+			}
+		}
+	}
+	for _, name := range wantTools {
+		if !gotNames[name] {
+			t.Fatalf("missing expected tool %q in ToolDefs (%+v)", name, gotNames)
+		}
 	}
 
 	// Unknown or removed tools must fail closed before reaching the approval gate.
-	for _, unknown := range []string{"muse.job_list", "muse.job_kill", "muse.job_draft_set", "muse.nonexistent"} {
+	for _, unknown := range []string{
+		"muse.batch", "muse.job_start", "muse.job_templates", "muse.job_draft", "muse.job_run",
+		"muse.job_list", "muse.job_kill", "muse.job_draft_set", "muse.nonexistent",
+	} {
 		if DefaultApprovalGate.IsToolExposed(unknown) {
 			t.Fatalf("unknown/removed tool %q must not be exposed", unknown)
 		}
@@ -270,7 +282,7 @@ func TestMergedJobAndExposureGating(t *testing.T) {
 		t.Fatalf("unknown tool calls must not enqueue pending approvals, got %d", len(pend))
 	}
 
-	// Action-aware security classification for muse.job and muse.job_draft.
+	// Action-aware security classification for muse.job and background muse.exec.
 	DefaultApprovalGate.mu.Lock()
 	readOut := DefaultApprovalGate.evaluateLocked("muse.job", dir, map[string]any{"action": "list"})
 	statusOut := DefaultApprovalGate.evaluateLocked("muse.job", dir, map[string]any{"action": "status", "job_id": "j1"})
@@ -278,9 +290,7 @@ func TestMergedJobAndExposureGating(t *testing.T) {
 	killOut := DefaultApprovalGate.evaluateLocked("muse.job", dir, map[string]any{"action": "kill", "job_id": "j1"})
 	badJobOut := DefaultApprovalGate.evaluateLocked("muse.job", dir, map[string]any{"action": "unknown"})
 	emptyJobOut := DefaultApprovalGate.evaluateLocked("muse.job", dir, map[string]any{})
-	draftGetOut := DefaultApprovalGate.evaluateLocked("muse.job_draft", dir, map[string]any{"action": "get"})
-	draftSetOut := DefaultApprovalGate.evaluateLocked("muse.job_draft", dir, map[string]any{"action": "set"})
-	badDraftOut := DefaultApprovalGate.evaluateLocked("muse.job_draft", dir, map[string]any{"action": "delete"})
+	bgExecOut := DefaultApprovalGate.evaluateLocked("muse.exec", dir, testExecDecl(map[string]any{"command": "echo hi", "background": true}))
 	DefaultApprovalGate.mu.Unlock()
 
 	for name, out := range map[string]EvalOutcome{"list": readOut, "status": statusOut, "read": logOut} {
@@ -294,14 +304,63 @@ func TestMergedJobAndExposureGating(t *testing.T) {
 	if badJobOut.Mode != ModeDeny || badJobOut.RuleID != "job.invalid_action" || emptyJobOut.Mode != ModeDeny {
 		t.Fatalf("muse.job invalid/empty action must deny: bad=%+v empty=%+v", badJobOut, emptyJobOut)
 	}
-	if draftGetOut.Category != "job_read" || draftGetOut.Risk != RiskSafe || draftGetOut.Mode != ModeAllow {
-		t.Fatalf("muse.job_draft get unexpected outcome: %+v", draftGetOut)
+	if bgExecOut.Mode != ModeAllow || bgExecOut.Risk != RiskSafe {
+		t.Fatalf("muse.exec background=true with default by_risk on safe command unexpected outcome: %+v", bgExecOut)
 	}
-	if draftSetOut.Category != "job" || draftSetOut.Risk != RiskNormal || draftSetOut.Mode != ModeAllow {
-		t.Fatalf("muse.job_draft set unexpected outcome: %+v", draftSetOut)
+	if !strings.HasPrefix(bgExecOut.Summary, "[background] ") {
+		t.Fatalf("muse.exec background=true summary missing [background] prefix: %q", bgExecOut.Summary)
 	}
-	if badDraftOut.Mode != ModeDeny || badDraftOut.RuleID != "job_draft.invalid_action" {
-		t.Fatalf("muse.job_draft invalid action must deny: %+v", badDraftOut)
+
+	// Test all categories.exec.background modes (by_risk, "", ask, deny) + precedence.
+	evalBG := func(modify func(*ApprovalPolicy), args map[string]any) EvalOutcome {
+		t.Helper()
+		p := DefaultApprovalPolicy([]cfg.Project{{Name: "p", Path: dir}}, dir)
+		if modify != nil {
+			modify(&p)
+		}
+		DefaultApprovalGate.SetPolicyForTest(p)
+		DefaultApprovalGate.mu.Lock()
+		defer DefaultApprovalGate.mu.Unlock()
+		return DefaultApprovalGate.evaluateLocked("muse.exec", dir, testExecDecl(args))
+	}
+	// Empty background behaves like by_risk.
+	emptyBG := evalBG(func(p *ApprovalPolicy) { p.Categories.Exec.Background = "" }, map[string]any{"command": "echo ok", "background": true})
+	if emptyBG.Mode != ModeAllow {
+		t.Fatalf("empty background mode should follow by_risk (allow safe), got %+v", emptyBG)
+	}
+	// by_risk allows normal when normal=allow, blocks grant on routine_change+ even when allowed.
+	normalBG := evalBG(nil, map[string]any{"command": "go test ./...", "background": true})
+	if normalBG.Mode != ModeAllow {
+		t.Fatalf("by_risk normal background should allow, got %+v", normalBG)
+	}
+	routineBG := evalBG(func(p *ApprovalPolicy) { ApplyProfilePreset(p, ProfileSmooth) }, map[string]any{"command": "git commit -m hi", "background": true})
+	if routineBG.Mode != ModeAllow || routineBG.AllowGrant || routineBG.AllowPersistent {
+		t.Fatalf("by_risk routine_change background must stay allowed in smooth with no grant, got %+v", routineBG)
+	}
+	// ask forces ask + no grant.
+	askBG := evalBG(func(p *ApprovalPolicy) { p.Categories.Exec.Background = BgExecAsk }, map[string]any{"command": "echo ok", "background": true})
+	if askBG.Mode != ModeAsk || askBG.AllowGrant || askBG.AllowPersistent || askBG.RuleID != "exec.background" {
+		t.Fatalf("background=ask unexpected outcome: %+v", askBG)
+	}
+	// deny rejects background calls.
+	denyBG := evalBG(func(p *ApprovalPolicy) { p.Categories.Exec.Background = BgExecDeny }, map[string]any{"command": "echo ok", "background": true})
+	if denyBG.Mode != ModeDeny || denyBG.AllowGrant || denyBG.AllowPersistent || denyBG.RuleID != "exec.background_deny" {
+		t.Fatalf("background=deny unexpected outcome: %+v", denyBG)
+	}
+	// Explicit command_rules deny & tool mode override take precedence.
+	cmdDenyBG := evalBG(func(p *ApprovalPolicy) {
+		p.Categories.Exec.Background = BgExecAsk
+		p.CommandRules = []CommandPatternRule{{Action: ModeDeny, Match: "prefix", Pattern: "echo "}}
+	}, map[string]any{"command": "echo ok", "background": true})
+	if cmdDenyBG.Mode != ModeDeny || cmdDenyBG.RuleID != "command_rule.deny" {
+		t.Fatalf("command_rule.deny must win over background=ask, got %+v", cmdDenyBG)
+	}
+	toolAskBG := evalBG(func(p *ApprovalPolicy) {
+		p.Categories.Exec.Background = BgExecByRisk
+		p.Tools["muse.exec"] = ToolOverride{Mode: ModeAsk}
+	}, map[string]any{"command": "echo ok", "background": true})
+	if toolAskBG.Mode != ModeAsk || toolAskBG.AllowGrant || toolAskBG.AllowPersistent {
+		t.Fatalf("tools[muse.exec].mode=ask must take precedence, got %+v", toolAskBG)
 	}
 }
 

@@ -1,12 +1,10 @@
 package mcp
 
-// Durable local Outbox & persisted FIFO Queue support for Closed Jobs / Jobs.
+// Durable local Outbox support for Jobs completion notifications:
 //   - outbox.json stores terminal result envelopes with CSPRNG event_id.
-//   - Finished jobs with unacked outbox entries are immune to pruneLocked.
-//   - Delivery runs over existing GatewaySender.SendFireAndForgetIn with
-//     exponential backoff; ack transitions sent -> acked (local API today,
-//     plugs into cloud dedupe/ack endpoint when available).
-//   - queue.json persists FIFO waiting jobs when max_concurrent_jobs is full.
+//   - Delivery runs automatically over existing GatewaySender.SendFireAndForgetIn
+//     with bounded backoff within notifyTTL across daemon restarts.
+//   - Jobs are NOT pinned against pruning by outbox state.
 
 import (
 	"crypto/rand"
@@ -25,14 +23,12 @@ const (
 	OutboxFileName = "outbox.json"
 	OutboxVersion  = 1
 
-	QueueFileName = "queue.json"
-	QueueVersion  = 1
-
 	OutboxStatePending = "pending"
 	OutboxStateSending = "sending"
 	OutboxStateSent    = "sent"
 	OutboxStateAcked   = "acked"
 	OutboxStateFailed  = "failed"
+	OutboxStateExpired = "expired"
 )
 
 // TriggerContext captures who/what started a job for audit and cloud context.
@@ -72,37 +68,6 @@ type OutboxEvent struct {
 type PersistedOutboxStore struct {
 	Version int           `json:"version"`
 	Events  []OutboxEvent `json:"events"`
-}
-
-// QueuedJobEntry represents a job waiting in the persisted FIFO daemon queue.
-type QueuedJobEntry struct {
-	JobID         string            `json:"job_id"`
-	Label         string            `json:"label,omitempty"`
-	JobName       string            `json:"job_name,omitempty"`
-	Argv          []string          `json:"argv,omitempty"`
-	Command       string            `json:"command,omitempty"`
-	Shell         string            `json:"shell,omitempty"`
-	Stdin         string            `json:"stdin,omitempty"`
-	Cwd           string            `json:"cwd,omitempty"`
-	Env           []string          `json:"env,omitempty"`
-	ReplaceEnv    bool              `json:"replace_env,omitempty"`
-	Params        map[string]string `json:"params,omitempty"`
-	Project       string            `json:"project"`
-	PolicyHash    string            `json:"policy_hash,omitempty"`
-	SealedSHA256  string            `json:"sealed_sha256,omitempty"`
-	ApprovalID    string            `json:"approval_id,omitempty"`
-	OpHash        string            `json:"op_hash,omitempty"`
-	TriggerSource string            `json:"trigger_source,omitempty"`
-	TimeoutMs     int64             `json:"timeout_ms,omitempty"`
-	IdleTimeoutMs int64             `json:"idle_timeout_ms,omitempty"`
-	Notify        bool              `json:"notify"`
-	NotifySession string            `json:"notify_session,omitempty"`
-	QueuedAt      string            `json:"queued_at"`
-}
-
-type PersistedQueueStore struct {
-	Version int              `json:"version"`
-	Items   []QueuedJobEntry `json:"items"`
 }
 
 type OutboxStore struct {
@@ -239,22 +204,11 @@ func (s *OutboxStore) List() []OutboxEvent {
 	return out
 }
 
-func (s *OutboxStore) HasUnackedForJob(jobID string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, eid := range s.byJob[jobID] {
-		if ev, ok := s.events[eid]; ok && ev.DeliveryState != OutboxStateAcked {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *OutboxStore) MarkSending(eventID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ev, ok := s.events[eventID]
-	if !ok || ev.DeliveryState == OutboxStateAcked {
+	if !ok || ev.DeliveryState == OutboxStateAcked || ev.DeliveryState == OutboxStateSent || ev.DeliveryState == OutboxStateExpired {
 		return false
 	}
 	ev.DeliveryState = OutboxStateSending
@@ -289,6 +243,21 @@ func (s *OutboxStore) MarkFailed(eventID, errMsg string) (OutboxEvent, bool) {
 	}
 	if ev.DeliveryState != OutboxStateAcked {
 		ev.DeliveryState = OutboxStateFailed
+	}
+	ev.LastError = errMsg
+	_ = s.saveLocked()
+	return *ev, true
+}
+
+func (s *OutboxStore) MarkExpired(eventID, errMsg string) (OutboxEvent, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ev, ok := s.events[eventID]
+	if !ok {
+		return OutboxEvent{}, false
+	}
+	if ev.DeliveryState != OutboxStateAcked && ev.DeliveryState != OutboxStateSent {
+		ev.DeliveryState = OutboxStateExpired
 	}
 	ev.LastError = errMsg
 	_ = s.saveLocked()
@@ -387,34 +356,196 @@ func formatOutboxEventMessage(evt OutboxEvent, tail string) string {
 	return msg
 }
 
-func loadQueueFromDisk(dir string) []QueuedJobEntry {
-	raw, err := os.ReadFile(filepath.Join(dir, QueueFileName))
-	if err != nil {
-		return nil
+func (m *JobManager) outboxStore() *OutboxStore {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.outbox == nil {
+		m.outbox = NewOutboxStore(m.stateDirLocked())
+	} else {
+		m.outbox.SetDir(m.stateDirLocked())
 	}
-	var store PersistedQueueStore
-	if json.Unmarshal(raw, &store) != nil {
-		return nil
-	}
-	return store.Items
+	return m.outbox
 }
 
-func saveQueueToDisk(dir string, items []QueuedJobEntry) error {
-	if dir == "" {
-		return nil
+func (m *JobManager) enqueueOutboxForJob(job *managedJob) OutboxEvent {
+	snap := job.snapshot()
+	tail := readJobTail(snap.LogPath, 4096)
+	evt := OutboxEvent{
+		JobID:      snap.JobID,
+		JobName:    snap.JobName,
+		Label:      snap.Label,
+		Status:     snap.Status,
+		ExitCode:   snap.ExitCode,
+		DurationMs: snap.DurationMs,
+		LogPath:    snap.LogPath,
+		StartedAt:  snap.StartedAt,
+		FinishedAt: snap.FinishedAt,
+		TriggerContext: TriggerContext{
+			Source:        snap.TriggerSource,
+			Project:       snap.Project,
+			NotifySession: snap.NotifySession,
+			ApprovalID:    snap.ApprovalID,
+			PolicyHash:    snap.PolicyHash,
+			SealedSHA256:  snap.SealedSHA256,
+			Params:        copyStringMap(snap.Params),
+		},
+		DeliveryState: OutboxStatePending,
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+	evt.Message = formatOutboxEventMessage(evt, tail)
+	stored := m.outboxStore().Enqueue(evt)
+	if stored.Message == "" {
+		evt.EventID = stored.EventID
+		evt.Message = formatOutboxEventMessage(evt, tail)
+		stored.Message = evt.Message
 	}
-	if items == nil {
-		items = []QueuedJobEntry{}
+	return stored
+}
+
+func outboxEventRefTime(evt OutboxEvent) time.Time {
+	if evt.FinishedAt != "" {
+		if t, err := time.Parse(time.RFC3339, evt.FinishedAt); err == nil {
+			return t
+		}
 	}
-	data, err := json.MarshalIndent(PersistedQueueStore{
-		Version: QueueVersion,
-		Items:   items,
-	}, "", "  ")
-	if err != nil {
-		return err
+	if evt.CreatedAt != "" {
+		if t, err := time.Parse(time.RFC3339, evt.CreatedAt); err == nil {
+			return t
+		}
 	}
-	return writeFileAtomic(filepath.Join(dir, QueueFileName), data, 0o600)
+	return time.Now()
+}
+
+// deliverOutboxEvent automatically delivers an OutboxEvent via notifyFn /
+// SendFireAndForgetIn with bounded backoff until deadline elapses.
+func (m *JobManager) deliverOutboxEvent(job *managedJob, evt OutboxEvent, deadline time.Time) {
+	defer m.wg.Done()
+	select {
+	case <-m.stopCh:
+		return
+	default:
+	}
+	store := m.outboxStore()
+	notify := m.notifyFn
+	if notify == nil {
+		notify = m.defaultNotify
+	}
+	tail := readJobTail(evt.LogPath, 4096)
+	text := formatOutboxEventMessage(evt, tail)
+
+	if deadline.IsZero() {
+		deadline = outboxEventRefTime(evt).Add(m.notifyTTL)
+	}
+	attempt := 0
+	for {
+		select {
+		case <-m.stopCh:
+			return
+		default:
+		}
+		if time.Now().After(deadline) {
+			store.MarkExpired(evt.EventID, "expired before delivery")
+			if job != nil {
+				job.mu.Lock()
+				if job.notifyStatus != "sent" {
+					job.notifyStatus = "expired"
+					job.notifyError = "expired before delivery"
+				}
+				job.mu.Unlock()
+				m.save()
+			}
+			Audit("job.outbox_expired "+evt.EventID+" "+evt.JobID+" "+evt.Status, nil)
+			return
+		}
+		if !store.MarkSending(evt.EventID) {
+			return // already sent, acked, or expired
+		}
+		err := notify(evt.TriggerContext.Project, evt.TriggerContext.NotifySession, text)
+		select {
+		case <-m.stopCh:
+			if err != nil {
+				store.MarkFailed(evt.EventID, err.Error())
+			}
+			return
+		default:
+		}
+		if err == nil {
+			store.MarkSent(evt.EventID)
+			if job != nil {
+				job.mu.Lock()
+				job.notifyStatus = "sent"
+				job.notifyError = ""
+				job.mu.Unlock()
+				m.save()
+			}
+			Audit("job.outbox_sent "+evt.EventID+" "+evt.JobID+" "+evt.Status, nil)
+			return
+		}
+		if time.Now().After(deadline) {
+			store.MarkExpired(evt.EventID, err.Error())
+			if job != nil {
+				job.mu.Lock()
+				job.notifyStatus = "expired"
+				job.notifyError = err.Error()
+				job.mu.Unlock()
+				m.save()
+			}
+			Audit("job.outbox_expired "+evt.EventID+" "+evt.JobID+" "+evt.Status, err)
+			return
+		}
+		store.MarkFailed(evt.EventID, err.Error())
+		if job != nil {
+			job.mu.Lock()
+			job.notifyStatus = "failed"
+			job.notifyError = err.Error()
+			job.mu.Unlock()
+			m.save()
+		}
+		delay := 5 * time.Second
+		if len(m.retryDelays) > 0 {
+			idx := attempt
+			if idx >= len(m.retryDelays) {
+				idx = len(m.retryDelays) - 1
+			}
+			delay = m.retryDelays[idx]
+		}
+		attempt++
+		select {
+		case <-m.stopCh:
+			return
+		case <-time.After(delay):
+		}
+	}
+}
+
+// ResumeOutbox retries pending/failed outbox deliveries within notifyTTL after
+// a daemon restart, expiring any past-TTL entries.
+func (m *JobManager) ResumeOutbox() {
+	m.ensureLoaded()
+	now := time.Now()
+	store := m.outboxStore()
+	pending := store.PendingForRetry()
+	expiredAny := false
+	for _, ev := range pending {
+		m.mu.Lock()
+		job := m.jobs[ev.JobID]
+		m.mu.Unlock()
+		if now.Sub(outboxEventRefTime(ev)) > m.notifyTTL {
+			store.MarkExpired(ev.EventID, "expired across daemon restart")
+			if job != nil {
+				job.mu.Lock()
+				if job.notifyStatus == "pending" || job.notifyStatus == "failed" {
+					job.notifyStatus = "expired"
+					job.notifyError = "expired across daemon restart"
+					expiredAny = true
+				}
+				job.mu.Unlock()
+			}
+			continue
+		}
+		m.wg.Add(1)
+		go m.deliverOutboxEvent(job, ev, outboxEventRefTime(ev).Add(m.notifyTTL))
+	}
+	if expiredAny {
+		m.save()
+	}
 }

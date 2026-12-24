@@ -1,8 +1,6 @@
 package mcp
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -74,7 +72,7 @@ func parseApprovalErr(t *testing.T, err error) ApprovalError {
 	return ae
 }
 
-func TestAutoExecJobStartDeepCopyNoSerializeAndSingleRun(t *testing.T) {
+func TestAutoExecBackgroundExecDeepCopyNoSerializeAndSingleRun(t *testing.T) {
 	dir, jm, events := setupAutoExecTestEnv(t)
 
 	secret := "SUPER_SECRET_STDIN_VALUE_12345"
@@ -82,9 +80,10 @@ func TestAutoExecJobStartDeepCopyNoSerializeAndSingleRun(t *testing.T) {
 	args := testExecDecl(map[string]any{
 		"argv":           []any{"sh", "-c", "cat > " + marker},
 		"stdin":          secret,
+		"background":     true,
 		"notify_session": "sess-auto-1",
 	})
-	_, err := CallTool("muse.job_start", args)
+	_, err := CallTool("muse.exec", args)
 	ae := parseApprovalErr(t, err)
 	if !strings.Contains(ae.Guidance, "automatically start") || !strings.Contains(ae.Guidance, "Do NOT re-call") {
 		t.Fatalf("unexpected auto-exec guidance: %q", ae.Guidance)
@@ -94,11 +93,21 @@ func TestAutoExecJobStartDeepCopyNoSerializeAndSingleRun(t *testing.T) {
 	args["stdin"] = "MUTATED_CALLER_VALUE"
 	args["argv"].([]any)[2] = "echo WRONG > " + marker
 
-	// Admin serialization MUST NOT leak savedArgs, autoExec, or secret stdin.
+	// background=true must refuse timed grants.
 	pend := DefaultApprovalGate.ListPending()
 	if len(pend) != 1 {
 		t.Fatalf("expected 1 pending, got %d", len(pend))
 	}
+	if pend[0].AllowGrant || pend[0].AllowPersistent {
+		t.Fatalf("background exec must disallow grants, got %+v", pend[0])
+	}
+	if grantRes := DefaultApprovalGate.Decide(DecideRequest{
+		ID: ae.ApprovalID, Nonce: pend[0].Nonce, Decision: DecisionApproveGrant, TTL: "1h",
+	}); grantRes.OK {
+		t.Fatal("background exec must reject DecisionApproveGrant")
+	}
+
+	// Admin serialization MUST NOT leak savedArgs, autoExec, or secret stdin.
 	rawJSON, jerr := json.Marshal(pend)
 	if jerr != nil {
 		t.Fatal(jerr)
@@ -140,6 +149,7 @@ func TestAutoExecJobStartDeepCopyNoSerializeAndSingleRun(t *testing.T) {
 	recallArgs := testExecDecl(map[string]any{
 		"argv":           []any{"sh", "-c", "cat > " + marker},
 		"stdin":          secret,
+		"background":     true,
 		"notify_session": "sess-auto-1",
 		"approval_id":    ae.ApprovalID,
 	})
@@ -149,7 +159,7 @@ func TestAutoExecJobStartDeepCopyNoSerializeAndSingleRun(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := DefaultApprovalGate.EvaluateAndGate("muse.job_start", dir, recallArgs); err == nil {
+			if err := DefaultApprovalGate.EvaluateAndGate("muse.exec", dir, recallArgs); err == nil {
 				succeeded.Add(1)
 			}
 		}()
@@ -235,8 +245,9 @@ func TestAutoExecExecRoutesToJobManagerAndRedactsLabel(t *testing.T) {
 func TestAutoExecHardBoundaryReChecksFailClosed(t *testing.T) {
 	t.Run("policy_locked_during_wait", func(t *testing.T) {
 		dir, jm, events := setupAutoExecTestEnv(t)
-		_, err := CallTool("muse.job_start", testExecDecl(map[string]any{
-			"argv": []any{"sh", "-c", "echo should-not-run"},
+		_, err := CallTool("muse.exec", testExecDecl(map[string]any{
+			"argv":       []any{"sh", "-c", "echo should-not-run"},
+			"background": true,
 		}))
 		ae := parseApprovalErr(t, err)
 		pend := DefaultApprovalGate.ListPending()
@@ -258,8 +269,9 @@ func TestAutoExecHardBoundaryReChecksFailClosed(t *testing.T) {
 
 	t.Run("hash_mismatch_during_wait", func(t *testing.T) {
 		dir, jm, events := setupAutoExecTestEnv(t)
-		_, err := CallTool("muse.job_start", testExecDecl(map[string]any{
-			"argv": []any{"sh", "-c", "echo should-not-run"},
+		_, err := CallTool("muse.exec", testExecDecl(map[string]any{
+			"argv":       []any{"sh", "-c", "echo should-not-run"},
+			"background": true,
 		}))
 		ae := parseApprovalErr(t, err)
 		pend := DefaultApprovalGate.ListPending()
@@ -278,85 +290,11 @@ func TestAutoExecHardBoundaryReChecksFailClosed(t *testing.T) {
 		waitForEvent(t, events, "state=exec_failed")
 	})
 
-	t.Run("closed_jobs_enabled_during_wait_denies_raw_job_start", func(t *testing.T) {
-		dir, jm, events := setupAutoExecTestEnv(t)
-		_, err := CallTool("muse.job_start", testExecDecl(map[string]any{
-			"argv": []any{"sh", "-c", "echo should-not-run"},
-		}))
-		ae := parseApprovalErr(t, err)
-		pend := DefaultApprovalGate.ListPending()
-
-		DefaultApprovalGate.mu.Lock()
-		DefaultApprovalGate.policy.ClosedJobs = &ClosedJobsPolicy{Enabled: true}
-		DefaultApprovalGate.mu.Unlock()
-
-		res := DefaultApprovalGate.Decide(DecideRequest{ID: ae.ApprovalID, Nonce: pend[0].Nonce, Decision: DecisionApproveOnce})
-		if !res.OK || res.AutoExecuted || !strings.Contains(res.ExecError, "closed jobs") {
-			t.Fatalf("expected closed jobs denial fail-closed, got %+v", res)
-		}
-		if len(jm.List(dir, "")) != 0 {
-			t.Fatal("no raw job should start after closed_jobs enabled")
-		}
-		waitForEvent(t, events, "state=exec_failed")
-	})
-
-	t.Run("closed_job_script_sha256_tampered_and_grant_revoked", func(t *testing.T) {
-		dir, jm, events := setupAutoExecTestEnv(t)
-		script := filepath.Join(dir, "run.txt")
-		orig := []byte("original-payload\n")
-		if err := os.WriteFile(script, orig, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		sum := sha256.Sum256(orig)
-		goodHash := hex.EncodeToString(sum[:])
-
-		pol := DefaultApprovalPolicy([]cfg.Project{{Name: "p", Path: dir}}, dir)
-		pol.ClosedJobs = &ClosedJobsPolicy{
-			Enabled:       true,
-			DisableGrants: boolP(false),
-			Jobs: map[string]ClosedJobTemplate{
-				"pinned-ro": {
-					Argv:               []string{"cat", "run.txt"},
-					Effect:             ClosedJobEffectReadOnly,
-					Approval:           ModeAsk,
-					AllowGrant:         boolP(true),
-					VerifyScriptSHA256: map[string]string{"run.txt": goodHash},
-				},
-			},
-		}
-		DefaultApprovalGate.SetPolicyForTest(pol)
-
-		_, err := CallTool("muse.job_run", map[string]any{"name": "pinned-ro"})
-		ae := parseApprovalErr(t, err)
-		pend := DefaultApprovalGate.ListPending()
-
-		// Tamper pinned file during pending window.
-		if err := os.WriteFile(script, []byte("tampered-payload\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-
-		res := DefaultApprovalGate.Decide(DecideRequest{
-			ID:       ae.ApprovalID,
-			Nonce:    pend[0].Nonce,
-			Decision: DecisionApproveGrant,
-			TTL:      "1h",
-		})
-		if !res.OK || res.AutoExecuted || !strings.Contains(res.ExecError, "sha256 mismatch") {
-			t.Fatalf("expected sha256 mismatch fail-closed, got %+v", res)
-		}
-		if res.GrantID != "" || len(DefaultApprovalGate.ListGrants()) != 0 {
-			t.Fatalf("minted grant must be revoked when auto-exec fails, got res=%+v grants=%+v", res, DefaultApprovalGate.ListGrants())
-		}
-		if len(jm.List(dir, "")) != 0 {
-			t.Fatal("tampered closed job must not start")
-		}
-		waitForEvent(t, events, "state=exec_failed")
-	})
-
 	t.Run("restart_clears_saved_args", func(t *testing.T) {
 		dir, _, _ := setupAutoExecTestEnv(t)
-		_, err := CallTool("muse.job_start", testExecDecl(map[string]any{
-			"argv": []any{"sh", "-c", "echo hi"},
+		_, err := CallTool("muse.exec", testExecDecl(map[string]any{
+			"argv":       []any{"sh", "-c", "echo hi"},
+			"background": true,
 		}))
 		_ = parseApprovalErr(t, err)
 		if len(DefaultApprovalGate.ListPending()) != 1 {
@@ -368,54 +306,4 @@ func TestAutoExecHardBoundaryReChecksFailClosed(t *testing.T) {
 		}
 		_ = dir
 	})
-}
-
-func TestAutoExecClosedJobRunSuccess(t *testing.T) {
-	dir, jm, events := setupAutoExecTestEnv(t)
-	script := filepath.Join(dir, "cj.txt")
-	content := []byte("cj-ok\n")
-	if err := os.WriteFile(script, content, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	sum := sha256.Sum256(content)
-
-	pol := DefaultApprovalPolicy([]cfg.Project{{Name: "p", Path: dir}}, dir)
-	pol.ClosedJobs = &ClosedJobsPolicy{
-		Enabled: true,
-		Jobs: map[string]ClosedJobTemplate{
-			"mutate-ok": {
-				Argv:               []string{"cat", "cj.txt"},
-				Effect:             ClosedJobEffectMutating,
-				Approval:           ModeAsk,
-				VerifyScriptSHA256: map[string]string{"cj.txt": hex.EncodeToString(sum[:])},
-			},
-		},
-	}
-	DefaultApprovalGate.SetPolicyForTest(pol)
-
-	_, err := CallTool("muse.job_run", map[string]any{"name": "mutate-ok", "notify_session": "sess-cj-1"})
-	ae := parseApprovalErr(t, err)
-	pend := DefaultApprovalGate.ListPending()
-
-	res := DefaultApprovalGate.Decide(DecideRequest{
-		ID:       ae.ApprovalID,
-		Nonce:    pend[0].Nonce,
-		Decision: DecisionApproveOnce,
-	})
-	if !res.OK || !res.AutoExecuted || res.JobID == "" {
-		t.Fatalf("expected closed job auto-exec success, got %+v", res)
-	}
-	waitForEvent(t, events, "state=executing")
-	jobEv := waitForEvent(t, events, "[MUSE-JOB-EVENT]")
-	if !strings.Contains(jobEv, "status=done") {
-		t.Fatalf("unexpected closed job completion event: %q", jobEv)
-	}
-
-	if _, ok := jm.Get(res.JobID); !ok {
-		t.Fatalf("closed job %s missing from JobManager", res.JobID)
-	}
-	logRes, lerr := jm.ReadLog(res.JobID, -1, 0, 10)
-	if lerr != nil || !strings.Contains(logRes.Content, "cj-ok") {
-		t.Fatalf("expected job log to contain cj-ok, got %q err=%v", logRes.Content, lerr)
-	}
 }

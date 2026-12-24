@@ -10,6 +10,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"muse/internal/mcp"
 )
 
 func TestJobManagerInteractions(t *testing.T) {
@@ -37,7 +39,7 @@ func TestJobManagerInteractions(t *testing.T) {
 
 	// Toggle details view (i)
 	m.handleJobManagerKey(tea.KeyPressMsg{Text: "i"})
-	if v := m.jobManagerView(); !strings.Contains(v, "job_id:") || !strings.Contains(v, "closed job") {
+	if v := m.jobManagerView(); !strings.Contains(v, "job_id:") || !strings.Contains(v, "job_name:") {
 		t.Fatalf("details view missing metadata: %s", v)
 	}
 	// Switch back to log & zoom (l, z)
@@ -135,7 +137,17 @@ func TestJobManagerInteractions(t *testing.T) {
 	m.width = 60
 	m.layout()
 	m.openJobManager()
+	if m.jobMgr.filter != jobFilterBG {
+		t.Fatalf("default filter = %q, want %q", m.jobMgr.filter, jobFilterBG)
+	}
+	m.handleJobManagerKey(tea.KeyPressMsg{Text: "f"}) // bg -> all
+	if m.jobMgr.filter != jobFilterAll {
+		t.Fatalf("filter after 1st f = %q, want %q", m.jobMgr.filter, jobFilterAll)
+	}
 	m.handleJobManagerKey(tea.KeyPressMsg{Text: "f"}) // all -> running
+	if m.jobMgr.filter != jobFilterRunning {
+		t.Fatalf("filter after 2nd f = %q, want %q", m.jobMgr.filter, jobFilterRunning)
+	}
 	if got := len(m.filteredJobs()); got != 1 {
 		t.Fatalf("running filter len = %d, want 1", got)
 	}
@@ -143,6 +155,115 @@ func TestJobManagerInteractions(t *testing.T) {
 		if w := lipgloss.Width(raw); w > m.chatAreaWidth() {
 			t.Fatalf("narrow line %d width %d > %d: %q", idx, w, m.chatAreaWidth(), ansi.Strip(raw))
 		}
+	}
+}
+
+func TestJobManagerBGFilterDetailsRedactionAndClear(t *testing.T) {
+	home := t.TempDir()
+	now := time.Now()
+	secret := "ghp_1234567890abcdefghijklmnop"
+
+	writeJobStore(t, home, []mcp.PersistedJob{
+		{
+			JobID: "job-0001", Mode: mcp.JobModeSync, Status: "done", Label: "ls",
+			Command: "ls " + secret, Reason: "inspect " + secret, Scope: "workspace", Risk: "low", Expected: "list files",
+			Cwd: home, NotifyStatus: "disabled", StartedAt: now.Add(-1 * time.Minute).Format(time.RFC3339),
+			FinishedAt: now.Add(-50 * time.Second).Format(time.RFC3339),
+		},
+		{
+			JobID: "job-0002", Mode: mcp.JobModeSync, Status: "failed", Label: "lint",
+			Command: "go vet", Reason: "check", Scope: "repo", Risk: "low", Expected: "pass",
+			Cwd: home, NotifyStatus: "failed", NotifyError: "offline " + secret,
+			StartedAt: now.Add(-2 * time.Minute).Format(time.RFC3339),
+			FinishedAt: now.Add(-110 * time.Second).Format(time.RFC3339),
+		},
+		{
+			JobID: "job-0003", Mode: mcp.JobModeAutoDetached, Status: "done", Label: "build",
+			StartedAt: now.Add(-3 * time.Minute).Format(time.RFC3339),
+			FinishedAt: now.Add(-170 * time.Second).Format(time.RFC3339),
+		},
+		{
+			JobID: "job-0004", Mode: mcp.JobModeBackground, Status: "running", Label: "serve",
+			StartedAt: now.Add(-10 * time.Second).Format(time.RFC3339),
+		},
+		{
+			JobID: "job-0005", Mode: "", Status: "done", Label: "legacy",
+			StartedAt: now.Add(-4 * time.Minute).Format(time.RFC3339),
+			FinishedAt: now.Add(-230 * time.Second).Format(time.RFC3339),
+		},
+	})
+
+	jobs := readTUIJobs(home)
+	if len(jobs) != 5 {
+		t.Fatalf("readTUIJobs len = %d, want 5", len(jobs))
+	}
+	var syncJob tuiJob
+	for _, j := range jobs {
+		if j.ID == "job-0001" {
+			syncJob = j
+		}
+	}
+	if syncJob.Mode != mcp.JobModeSync || syncJob.Command == "" || syncJob.Reason == "" || syncJob.Scope != "workspace" || syncJob.Risk != "low" || syncJob.Expected != "list files" {
+		t.Fatalf("readTUIJobs missing metadata: %+v", syncJob)
+	}
+
+	m := initialTUIModel(nil)
+	m.width, m.height, m.ready = 110, 30, true
+	m.layout()
+	m.jobs = jobs
+	m.openJobManager()
+
+	// Default bg filter hides successful sync (job-0001), keeps running/bg/auto_detached/legacy/failed-sync.
+	if m.jobMgr.filter != jobFilterBG {
+		t.Fatalf("default filter = %q, want %q", m.jobMgr.filter, jobFilterBG)
+	}
+	gotIDs := map[string]bool{}
+	for _, j := range m.filteredJobs() {
+		gotIDs[j.ID] = true
+	}
+	if gotIDs["job-0001"] {
+		t.Fatal("default bg filter must hide successful sync job-0001")
+	}
+	for _, want := range []string{"job-0002", "job-0003", "job-0004", "job-0005"} {
+		if !gotIDs[want] {
+			t.Fatalf("default bg filter missing %s (got=%v)", want, gotIDs)
+		}
+	}
+
+	// Details pane shows metadata fields and redacts secrets.
+	details := strings.Join(m.jobDetailsLines(syncJob, now), "\n")
+	for _, want := range []string{"mode:", "command:", "cwd:", "reason:", "scope:", "risk:", "expected:", "notify_status:"} {
+		if !strings.Contains(details, want) {
+			t.Fatalf("details missing %q:\n%s", want, details)
+		}
+	}
+	if strings.Contains(details, secret) {
+		t.Fatalf("details leaked secret:\n%s", details)
+	}
+
+	// Confirm clear via c -> n cancels; c -> y returns clear cmd.
+	m.handleJobManagerKey(tea.KeyPressMsg{Text: "c"})
+	if m.jobMgr.confirmClearFilter != jobFilterBG {
+		t.Fatalf("confirmClearFilter = %q, want %q", m.jobMgr.confirmClearFilter, jobFilterBG)
+	}
+	if !strings.Contains(m.jobManagerView(), "y/Enter") {
+		t.Fatal("expected clear confirmation prompt")
+	}
+	m.handleJobManagerKey(tea.KeyPressMsg{Text: "n"})
+	if m.jobMgr.confirmClearFilter != "" {
+		t.Fatal("n should cancel clear confirmation")
+	}
+	m.handleJobManagerKey(tea.KeyPressMsg{Text: "c"})
+	_, cmd := m.handleJobManagerKey(tea.KeyPressMsg{Text: "y"})
+	if cmd == nil {
+		t.Fatal("y should return async clear cmd")
+	}
+
+	// Running filter refuses clearing.
+	m.jobMgr.filter = jobFilterRunning
+	m.handleJobManagerKey(tea.KeyPressMsg{Text: "c"})
+	if m.jobMgr.confirmClearFilter != "" || m.jobMgr.statusMsg == "" {
+		t.Fatalf("expected running filter clear refusal, got confirm=%q status=%q", m.jobMgr.confirmClearFilter, m.jobMgr.statusMsg)
 	}
 }
 

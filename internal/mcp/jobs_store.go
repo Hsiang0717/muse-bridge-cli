@@ -29,7 +29,13 @@ type PersistedJobStore struct {
 
 type PersistedJob struct {
 	JobID            string            `json:"job_id"`
+	Mode             string            `json:"mode,omitempty"`
 	Label            string            `json:"label,omitempty"`
+	Command          string            `json:"command,omitempty"`
+	Reason           string            `json:"reason,omitempty"`
+	Scope            string            `json:"scope,omitempty"`
+	Risk             string            `json:"risk,omitempty"`
+	Expected         string            `json:"expected,omitempty"`
 	JobName          string            `json:"job_name,omitempty"`
 	Params           map[string]string `json:"params,omitempty"`
 	Cwd              string            `json:"cwd,omitempty"`
@@ -212,7 +218,13 @@ func (m *JobManager) loadFromDisk(dir string) {
 
 		m.jobs[pj.JobID] = &managedJob{
 			id:               pj.JobID,
+			mode:             pj.Mode,
 			label:            pj.Label,
+			command:          pj.Command,
+			reason:           pj.Reason,
+			scope:            pj.Scope,
+			risk:             pj.Risk,
+			expected:         pj.Expected,
 			jobName:          pj.JobName,
 			params:           copyStringMap(pj.Params),
 			cwd:              pj.Cwd,
@@ -238,12 +250,12 @@ func (m *JobManager) loadFromDisk(dir string) {
 			notifyWarning:    pj.NotifyWarning,
 			terminalNotified: pj.TerminalNotified,
 			doneCh:           doneCh,
+			doneClosed:       true,
 		}
 	}
 
 	m.loadedDir = dir
 	m.outbox = NewOutboxStore(dir)
-	m.loadQueueLocked(dir)
 	pruned := m.pruneLocked(now)
 
 	// Clean up orphaned job-*.log files not tracked in m.jobs.
@@ -286,7 +298,13 @@ func snapshotPersistedJob(j *managedJob) PersistedJob {
 	lw := j.logWriter
 	pj := PersistedJob{
 		JobID:            j.id,
+		Mode:             j.mode,
 		Label:            j.label,
+		Command:          j.command,
+		Reason:           j.reason,
+		Scope:            j.scope,
+		Risk:             j.risk,
+		Expected:         j.expected,
 		JobName:          j.jobName,
 		Params:           copyStringMap(j.params),
 		Cwd:              j.cwd,
@@ -402,9 +420,15 @@ func (m *JobManager) ResumeNotifications() {
 		m.save()
 	}
 	for _, j := range toNotify {
+		j.mu.Lock()
+		ref := j.finishedAt
+		if ref.IsZero() {
+			ref = j.startedAt
+		}
+		j.mu.Unlock()
 		evt := m.enqueueOutboxForJob(j)
 		m.wg.Add(1)
-		go m.deliverOutboxEvent(j, evt)
+		go m.deliverOutboxEvent(j, evt, ref.Add(m.notifyTTL))
 	}
-	m.ResumeOutboxAndQueue()
+	m.ResumeOutbox()
 }

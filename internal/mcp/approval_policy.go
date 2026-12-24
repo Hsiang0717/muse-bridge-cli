@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"sort"
 	"strings"
 	"time"
 
@@ -31,6 +30,10 @@ const (
 	ModeAllow = "allow"
 	ModeAsk   = "ask"
 	ModeDeny  = "deny"
+
+	BgExecByRisk = "by_risk"
+	BgExecAsk    = "ask"
+	BgExecDeny   = "deny"
 
 	ExposureExposed = "exposed"
 	ExposureHidden  = "hidden"
@@ -54,12 +57,7 @@ var AllMCPTools = []string{
 	"muse.edit",
 	"muse.write",
 	"muse.exec",
-	"muse.job_start",
 	"muse.job",
-	"muse.job_templates",
-	"muse.job_draft",
-	"muse.job_run",
-	"muse.batch",
 	"herdr.hc",
 }
 
@@ -76,24 +74,23 @@ func legacyMergedToolReplacement(name string) string {
 	switch name {
 	case "muse.job_list", "muse.job_status", "muse.job_read", "muse.job_kill":
 		return "muse.job"
-	case "muse.job_draft_get", "muse.job_draft_set":
-		return "muse.job_draft"
+	case "muse.job_start":
+		return "muse.exec"
 	default:
 		return ""
 	}
 }
 
 type ApprovalPolicy struct {
-	Version                   int                       `json:"version"`
-	Profile                   string                    `json:"profile"`
-	Defaults                  PolicyDefaults            `json:"defaults"`
-	UnlistedDirectoryDefaults DirectoryPerms            `json:"unlisted_directory_defaults"`
-	Categories                PolicyCategories          `json:"categories"`
-	AutoExecConfigWriteMode   string                    `json:"auto_exec_config_write_mode"`
-	Directories               []DirectoryRule           `json:"directories"`
-	Tools                     map[string]ToolOverride   `json:"tools,omitempty"`
-	CommandRules              []CommandPatternRule      `json:"command_rules,omitempty"`
-	ClosedJobs                *ClosedJobsPolicy         `json:"closed_jobs,omitempty"`
+	Version                   int                     `json:"version"`
+	Profile                   string                  `json:"profile"`
+	Defaults                  PolicyDefaults          `json:"defaults"`
+	UnlistedDirectoryDefaults DirectoryPerms          `json:"unlisted_directory_defaults"`
+	Categories                PolicyCategories        `json:"categories"`
+	AutoExecConfigWriteMode   string                  `json:"auto_exec_config_write_mode"`
+	Directories               []DirectoryRule         `json:"directories"`
+	Tools                     map[string]ToolOverride `json:"tools,omitempty"`
+	CommandRules              []CommandPatternRule    `json:"command_rules,omitempty"`
 }
 
 type PolicyDefaults struct {
@@ -135,6 +132,7 @@ type ExecCategoryModes struct {
 	RoutineChange string `json:"routine_change"`
 	HighRisk      string `json:"high_risk"`
 	Destructive   string `json:"destructive"`
+	Background    string `json:"background,omitempty"`
 }
 
 type HerdrCategoryMode struct {
@@ -225,6 +223,7 @@ func DefaultApprovalPolicy(projects []cfg.Project, current string) ApprovalPolic
 				RoutineChange: ModeAsk,
 				HighRisk:      ModeAsk,
 				Destructive:   ModeAsk,
+				Background:    BgExecByRisk,
 			},
 			Job: ModeAsk,
 			Herdr: HerdrCategoryMode{
@@ -235,11 +234,6 @@ func DefaultApprovalPolicy(projects []cfg.Project, current string) ApprovalPolic
 		AutoExecConfigWriteMode: ModeAsk,
 		Directories:             dirs,
 		Tools: map[string]ToolOverride{
-			"muse.job_start": {
-				Mode:            ModeAsk,
-				AllowGrant:      boolPtr(false),
-				AllowPersistent: boolPtr(false),
-			},
 			"muse.job": {
 				PendingTTL:      "2m",
 				ExecTTL:         "1m",
@@ -253,6 +247,74 @@ func DefaultApprovalPolicy(projects []cfg.Project, current string) ApprovalPolic
 				AllowPersistent: boolPtr(false),
 			},
 		},
+	}
+}
+
+// ApplyProfilePreset applies the named safety preset to directory defaults,
+// category modes, and auto_exec_config_write_mode while preserving user
+// Directories, Tools, CommandRules, and all hard security floors.
+func ApplyProfilePreset(p *ApprovalPolicy, profile string) {
+	if p == nil {
+		return
+	}
+	switch profile {
+	case ProfileCautious:
+		p.Profile = ProfileCautious
+		p.UnlistedDirectoryDefaults = DirectoryPerms{Read: ModeDeny, Write: ModeDeny, ExecCwd: ModeDeny}
+		p.Categories = PolicyCategories{
+			Read:    ModeAllow,
+			JobRead: ModeAllow,
+			Write:   ModeAsk,
+			Exec: ExecCategoryModes{
+				Safe:          ModeAllow,
+				Normal:        ModeAsk,
+				RoutineChange: ModeAsk,
+				HighRisk:      ModeAsk,
+				Destructive:   ModeAsk,
+				Background:    BgExecAsk,
+			},
+			Job:   ModeAsk,
+			Herdr: HerdrCategoryMode{ReadOnly: ModeAllow, Default: ModeAsk},
+		}
+		p.AutoExecConfigWriteMode = ModeAsk
+	case ProfileBalanced:
+		p.Profile = ProfileBalanced
+		p.UnlistedDirectoryDefaults = DirectoryPerms{Read: ModeAsk, Write: ModeDeny, ExecCwd: ModeDeny}
+		p.Categories = PolicyCategories{
+			Read:    ModeAllow,
+			JobRead: ModeAllow,
+			Write:   ModeAllow,
+			Exec: ExecCategoryModes{
+				Safe:          ModeAllow,
+				Normal:        ModeAllow,
+				RoutineChange: ModeAsk,
+				HighRisk:      ModeAsk,
+				Destructive:   ModeAsk,
+				Background:    BgExecByRisk,
+			},
+			Job:   ModeAsk,
+			Herdr: HerdrCategoryMode{ReadOnly: ModeAllow, Default: ModeAsk},
+		}
+		p.AutoExecConfigWriteMode = ModeAsk
+	case ProfileSmooth:
+		p.Profile = ProfileSmooth
+		p.UnlistedDirectoryDefaults = DirectoryPerms{Read: ModeAsk, Write: ModeDeny, ExecCwd: ModeDeny}
+		p.Categories = PolicyCategories{
+			Read:    ModeAllow,
+			JobRead: ModeAllow,
+			Write:   ModeAllow,
+			Exec: ExecCategoryModes{
+				Safe:          ModeAllow,
+				Normal:        ModeAllow,
+				RoutineChange: ModeAllow,
+				HighRisk:      ModeAsk,
+				Destructive:   ModeAsk,
+				Background:    BgExecByRisk,
+			},
+			Job:   ModeAsk,
+			Herdr: HerdrCategoryMode{ReadOnly: ModeAllow, Default: ModeAsk},
+		}
+		p.AutoExecConfigWriteMode = ModeAsk
 	}
 }
 
@@ -307,6 +369,30 @@ func (r PolicyValidationResult) HasWarnings() bool {
 
 func isValidMode(m string) bool {
 	return m == ModeAllow || m == ModeAsk || m == ModeDeny
+}
+
+func bgModeOrDefault(m string) string {
+	if m == "" {
+		return BgExecByRisk
+	}
+	return m
+}
+
+func isValidBgExecMode(m string) bool {
+	return m == "" || m == BgExecByRisk || m == BgExecAsk || m == BgExecDeny
+}
+
+func bgModeRiskDelta(before, after string) string {
+	rank := map[string]int{BgExecDeny: 0, BgExecAsk: 1, BgExecByRisk: 2}
+	b, a := rank[bgModeOrDefault(before)], rank[bgModeOrDefault(after)]
+	switch {
+	case a > b:
+		return "higher"
+	case a < b:
+		return "lower"
+	default:
+		return "neutral"
+	}
 }
 
 func lineFromOffset(data []byte, off int64) int {
@@ -443,6 +529,9 @@ func ValidatePolicy(raw []byte, opts ValidatePolicyOpts) PolicyValidationResult 
 	checkMode("categories.exec.routine_change", p.Categories.Exec.RoutineChange)
 	checkMode("categories.exec.high_risk", p.Categories.Exec.HighRisk)
 	checkMode("categories.exec.destructive", p.Categories.Exec.Destructive)
+	if !isValidBgExecMode(p.Categories.Exec.Background) {
+		addErr("invalid_mode", "categories.exec.background", 0, fmt.Sprintf(i18n.T("無效的背景指令模式 %s=%q（允許 by_risk|ask|deny）"), "categories.exec.background", p.Categories.Exec.Background))
+	}
 	checkMode("categories.job", p.Categories.Job)
 	checkMode("categories.herdr.read_only", p.Categories.Herdr.ReadOnly)
 	checkMode("categories.herdr.default", p.Categories.Herdr.Default)
@@ -568,8 +657,6 @@ func ValidatePolicy(raw []byte, opts ValidatePolicyOpts) PolicyValidationResult 
 		}
 	}
 
-	ValidateClosedJobsPolicy(&p, addErr, addWarn)
-
 	res.Policy = &p
 	return res
 }
@@ -622,6 +709,7 @@ func DiffPolicies(oldP, newP ApprovalPolicy) []PolicyDiffItem {
 	add("categories.exec.routine_change", oldP.Categories.Exec.RoutineChange, newP.Categories.Exec.RoutineChange, modeRiskDelta(oldP.Categories.Exec.RoutineChange, newP.Categories.Exec.RoutineChange))
 	add("categories.exec.high_risk", oldP.Categories.Exec.HighRisk, newP.Categories.Exec.HighRisk, modeRiskDelta(oldP.Categories.Exec.HighRisk, newP.Categories.Exec.HighRisk))
 	add("categories.exec.destructive", oldP.Categories.Exec.Destructive, newP.Categories.Exec.Destructive, modeRiskDelta(oldP.Categories.Exec.Destructive, newP.Categories.Exec.Destructive))
+	add("categories.exec.background", bgModeOrDefault(oldP.Categories.Exec.Background), bgModeOrDefault(newP.Categories.Exec.Background), bgModeRiskDelta(oldP.Categories.Exec.Background, newP.Categories.Exec.Background))
 
 	oldDirs := map[string]DirectoryRule{}
 	for _, d := range oldP.Directories {
@@ -716,120 +804,6 @@ func DiffPolicies(oldP, newP ApprovalPolicy) []PolicyDiffItem {
 	}
 	if len(oldP.CommandRules) != len(newP.CommandRules) {
 		add("command_rules.count", fmt.Sprint(len(oldP.CommandRules)), fmt.Sprint(len(newP.CommandRules)), "neutral")
-	}
-	oldCJ := oldP.ClosedJobs.IsEnabled()
-	newCJ := newP.ClosedJobs.IsEnabled()
-	if oldCJ != newCJ {
-		delta := "lower"
-		if oldCJ && !newCJ {
-			delta = "higher"
-		}
-		add("closed_jobs.enabled", fmt.Sprint(oldCJ), fmt.Sprint(newCJ), delta)
-	}
-	if oldP.ClosedJobs != nil || newP.ClosedJobs != nil {
-		add("closed_jobs.deny_raw_exec", fmt.Sprint(oldP.ClosedJobs.DenyRawExecEffective()), fmt.Sprint(newP.ClosedJobs.DenyRawExecEffective()), "neutral")
-		add("closed_jobs.allow_read_only_tools", fmt.Sprint(oldP.ClosedJobs.AllowReadOnlyEffective()), fmt.Sprint(newP.ClosedJobs.AllowReadOnlyEffective()), "neutral")
-		add("closed_jobs.require_approval_for_writes", fmt.Sprint(oldP.ClosedJobs.RequireApprovalForWritesEffective()), fmt.Sprint(newP.ClosedJobs.RequireApprovalForWritesEffective()), "neutral")
-		add("closed_jobs.disable_grants", fmt.Sprint(oldP.ClosedJobs.DisableGrantsEffective()), fmt.Sprint(newP.ClosedJobs.DisableGrantsEffective()), "neutral")
-		add("closed_jobs.disable_pause", fmt.Sprint(oldP.ClosedJobs.DisablePauseEffective()), fmt.Sprint(newP.ClosedJobs.DisablePauseEffective()), "neutral")
-		add("closed_jobs.herdr_control_mode", oldP.ClosedJobs.HerdrControlModeEffective(), newP.ClosedJobs.HerdrControlModeEffective(), "neutral")
-		var oldRet, newRet string
-		var oldMax, newMax int
-		if oldP.ClosedJobs != nil {
-			oldRet, oldMax = oldP.ClosedJobs.RetainDuration, oldP.ClosedJobs.MaxRetained
-		}
-		if newP.ClosedJobs != nil {
-			newRet, newMax = newP.ClosedJobs.RetainDuration, newP.ClosedJobs.MaxRetained
-		}
-		add("closed_jobs.retain_duration", oldRet, newRet, "neutral")
-		add("closed_jobs.max_retained", fmt.Sprint(oldMax), fmt.Sprint(newMax), "neutral")
-
-		var oldJobs, newJobs map[string]ClosedJobTemplate
-		if oldP.ClosedJobs != nil {
-			oldJobs = oldP.ClosedJobs.Jobs
-		}
-		if newP.ClosedJobs != nil {
-			newJobs = newP.ClosedJobs.Jobs
-		}
-		if len(oldJobs) > 0 || len(newJobs) > 0 {
-			nameSet := make(map[string]struct{}, len(oldJobs)+len(newJobs))
-			for n := range oldJobs {
-				nameSet[n] = struct{}{}
-			}
-			for n := range newJobs {
-				nameSet[n] = struct{}{}
-			}
-			names := make([]string, 0, len(nameSet))
-			for n := range nameSet {
-				names = append(names, n)
-			}
-			sort.Strings(names)
-			tplSummary := func(t ClosedJobTemplate) string {
-				appr := t.Approval
-				if appr == "" {
-					if t.Effect == ClosedJobEffectMutating {
-						appr = ModeAsk
-					} else {
-						appr = ModeAllow
-					}
-				}
-				return fmt.Sprintf("effect=%s approval=%s argv=%s", t.Effect, appr, strings.Join(t.Argv, " "))
-			}
-			for _, n := range names {
-				ot, okO := oldJobs[n]
-				nt, okN := newJobs[n]
-				field := "closed_jobs.jobs." + n
-				switch {
-				case !okO && okN:
-					delta := "neutral"
-					if nt.Effect == ClosedJobEffectMutating || nt.Approval == ModeAllow {
-						delta = "higher"
-					}
-					add(field, "(none)", tplSummary(nt), delta)
-				case okO && !okN:
-					add(field, tplSummary(ot), "(removed)", "lower")
-				default:
-					ob, _ := json.Marshal(ot)
-					nb, _ := json.Marshal(nt)
-					if string(ob) != string(nb) {
-						delta := "neutral"
-						oAppr, nAppr := ot.Approval, nt.Approval
-						if oAppr == "" {
-							if ot.Effect == ClosedJobEffectMutating {
-								oAppr = ModeAsk
-							} else {
-								oAppr = ModeAllow
-							}
-						}
-						if nAppr == "" {
-							if nt.Effect == ClosedJobEffectMutating {
-								nAppr = ModeAsk
-							} else {
-								nAppr = ModeAllow
-							}
-						}
-						if d := modeRiskDelta(oAppr, nAppr); d != "neutral" {
-							delta = d
-						} else if ot.Effect != nt.Effect {
-							if nt.Effect == ClosedJobEffectMutating {
-								delta = "higher"
-							} else {
-								delta = "lower"
-							}
-						} else {
-							delta = "higher"
-						}
-						before := tplSummary(ot)
-						after := tplSummary(nt)
-						if before == after {
-							before = string(ob)
-							after = string(nb)
-						}
-						add(field, before, after, delta)
-					}
-				}
-			}
-		}
 	}
 	return items
 }
@@ -972,6 +946,7 @@ func SanitizedPolicySummary(p ApprovalPolicy, status string) map[string]any {
 		"status":                      status,
 		"profile":                     p.Profile,
 		"unlisted_directory_defaults": p.UnlistedDirectoryDefaults,
+		"exec_background":             bgModeOrDefault(p.Categories.Exec.Background),
 		"auto_exec_config_write_mode": p.AutoExecConfigWriteMode,
 		"directories":                 dirs,
 		"how_to_edit":                 "Use local TUI (F3 or /approvals) or run `muse approvals allow-dir <path>` / `muse approvals lint` locally.",

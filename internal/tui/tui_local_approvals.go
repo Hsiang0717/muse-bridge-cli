@@ -571,7 +571,7 @@ func (m *tuiModel) localApprovalBox() string {
 		}
 	}
 	lines = append(lines, wrapLine(accentStyle.Render(localRiskLabel(p.Risk))+"  "+subtleStyle.Render("("+p.Tool+")"), inner)...)
-	if p.Tool == "muse.exec" || p.Tool == "muse.job_start" || p.Tool == "muse.job_run" {
+	if p.Tool == "muse.exec" {
 		lines = append(lines, wrapLine(subtleStyle.Render(i18n.T("核准後將直接以背景任務自動執行（可於 /jobs 查看日誌或停止）")), inner)...)
 	}
 

@@ -39,7 +39,10 @@ func TestSensitiveFileGuardOnMCPTools(t *testing.T) {
 		if _, err := CallTool("muse.write", map[string]any{"path": sensitive, "content": "x"}); err == nil || !strings.Contains(err.Error(), "access denied") {
 			t.Errorf("muse.write(%q) should be denied, got err=%v", sensitive, err)
 		}
-		if _, err := CallTool("muse.edit", map[string]any{"path": sensitive, "old_text": "a", "new_text": "b"}); err == nil || !strings.Contains(err.Error(), "access denied") {
+		if _, err := CallTool("muse.edit", map[string]any{
+			"path":  sensitive,
+			"edits": []any{map[string]any{"op": "replace", "start": "1:00", "lines": []any{"b"}}},
+		}); err == nil || !strings.Contains(err.Error(), "access denied") {
 			t.Errorf("muse.edit(%q) should be denied, got err=%v", sensitive, err)
 		}
 	}
@@ -136,19 +139,23 @@ func TestResolveProjectRootWhitelistAndBackwardCompat(t *testing.T) {
 	defer SetServeRoot(prevRoot)
 
 	// 1. Omitted project falls back to serveRoot (100% backward compatible).
-	got, err := CallTool("muse.read", map[string]any{"path": "hello.txt"})
+	got, err := CallTool("muse.read", map[string]any{"path": "hello.txt", "raw": true})
 	if err != nil || got != "from-a" {
-		t.Fatalf("default root read: got %q, err %v", got, err)
+		t.Fatalf("default root raw read: got %q, err %v", got, err)
+	}
+	gotHash, err := CallTool("muse.read", map[string]any{"path": "hello.txt"})
+	if err != nil || !strings.HasPrefix(gotHash, "[hello.txt#") || !strings.Contains(gotHash, "|from-a") {
+		t.Fatalf("default root hashline read: got %q, err %v", gotHash, err)
 	}
 
 	// 2. Project by registered name resolves to proj-b.
-	got, err = CallTool("muse.read", map[string]any{"path": "hello.txt", "project": "proj-b"})
+	got, err = CallTool("muse.read", map[string]any{"path": "hello.txt", "project": "proj-b", "raw": true})
 	if err != nil || got != "from-b" {
 		t.Fatalf("named project read: got %q, err %v", got, err)
 	}
 
 	// 3. Project by registered absolute path resolves to proj-b.
-	got, err = CallTool("muse.read", map[string]any{"path": "hello.txt", "project": projB})
+	got, err = CallTool("muse.read", map[string]any{"path": "hello.txt", "project": projB, "raw": true})
 	if err != nil || got != "from-b" {
 		t.Fatalf("path project read: got %q, err %v", got, err)
 	}
@@ -175,11 +182,18 @@ func TestResolveProjectRootWhitelistAndBackwardCompat(t *testing.T) {
 		}
 	}
 
-	// 7. muse.write + muse.edit work in isolated project without mutating serveRoot.
+	// 7. muse.write + muse.edit (hashline) work in isolated project without mutating serveRoot.
 	if _, err := CallTool("muse.write", map[string]any{"path": "sub/note.txt", "content": "v1", "project": "proj-b"}); err != nil {
 		t.Fatalf("muse.write in proj-b: %v", err)
 	}
-	if _, err := CallTool("muse.edit", map[string]any{"path": "sub/note.txt", "old_text": "v1", "new_text": "v2", "project": "proj-b"}); err != nil {
+	v1Hash := "1:" + HashlineLineHash("v1")
+	v1Snap := HashlineSnapshot([]byte("v1"))
+	if _, err := CallTool("muse.edit", map[string]any{
+		"path":     "sub/note.txt",
+		"snapshot": v1Snap,
+		"edits":    []any{map[string]any{"op": "replace", "start": v1Hash, "lines": []any{"v2"}}},
+		"project":  "proj-b",
+	}); err != nil {
 		t.Fatalf("muse.edit in proj-b: %v", err)
 	}
 	if b, err := os.ReadFile(filepath.Join(projB, "sub", "note.txt")); err != nil || string(b) != "v2" {
@@ -227,7 +241,7 @@ func TestResolveProjectRootGitWorktreeMCPRead(t *testing.T) {
 	SetServeRoot(mainRepo)
 	defer SetServeRoot(prevRoot)
 
-	got, err := CallTool("muse.read", map[string]any{"path": "wt.txt", "project": wtDir})
+	got, err := CallTool("muse.read", map[string]any{"path": "wt.txt", "project": wtDir, "raw": true})
 	if err != nil || got != "worktree-ok" {
 		t.Fatalf("legitimate git worktree should be allowed: got %q, err %v", got, err)
 	}

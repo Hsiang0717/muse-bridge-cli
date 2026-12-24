@@ -41,14 +41,29 @@ func newTestPolicyEditorModel(t *testing.T) *tuiModel {
 func TestApprovalsEditorTabsDiffAndSaveWarnings(t *testing.T) {
 	m := newTestPolicyEditorModel(t)
 
-	// Tab 1: switch profile -> smooth, and relax categories.exec.high_risk -> allow (warning).
+	// Tab 1: verify plain-language labels (no raw dotted JSON field names).
+	tab0 := m.approvalEditorView()
+	if strings.Contains(tab0, "unlisted_directory_defaults.exec_cwd") {
+		t.Fatalf("Tab 0 should not expose raw dotted JSON field name: %s", tab0)
+	}
+	if !strings.Contains(tab0, i18n.T("安全預設檔")) || !strings.Contains(tab0, i18n.T("背景啟動指令")) {
+		t.Fatalf("Tab 0 missing plain-language labels: %s", tab0)
+	}
+
+	// Switch profile -> smooth: must actually apply preset to draft and show info message.
 	m.handleApprovalEditorKey(tea.KeyPressMsg{Code: tea.KeySpace}) // balanced -> smooth
 	if m.editor.draftPolicy.Profile != mcp.ProfileSmooth {
 		t.Fatalf("profile = %q, want smooth", m.editor.draftPolicy.Profile)
 	}
+	if m.editor.draftPolicy.Categories.Exec.RoutineChange != mcp.ModeAllow || m.editor.draftPolicy.Categories.Exec.HighRisk != mcp.ModeAsk {
+		t.Fatalf("profile preset not applied to draft: %+v", m.editor.draftPolicy.Categories.Exec)
+	}
+	if m.editor.infoText == "" {
+		t.Fatal("expected status note after applying preset")
+	}
 	m.handleApprovalEditorKey(tea.KeyPressMsg{Code: tea.KeyEnd})
-	if m.editor.rowIdx != 15 {
-		t.Fatalf("End rowIdx = %d, want 15", m.editor.rowIdx)
+	if m.editor.rowIdx != 16 {
+		t.Fatalf("End rowIdx = %d, want 16", m.editor.rowIdx)
 	}
 	m.handleApprovalEditorKey(tea.KeyPressMsg{Code: tea.KeyHome})
 	if m.editor.rowIdx != 0 {
@@ -61,6 +76,15 @@ func TestApprovalsEditorTabsDiffAndSaveWarnings(t *testing.T) {
 	m.handleApprovalEditorKey(tea.KeyPressMsg{Code: tea.KeyLeft}) // ask -> allow
 	if m.editor.draftPolicy.Categories.Exec.HighRisk != mcp.ModeAllow {
 		t.Fatalf("high_risk = %q, want allow", m.editor.draftPolicy.Categories.Exec.HighRisk)
+	}
+	// rowIdx 11 is categories.exec.destructive -> allow triggers live amber warning.
+	m.handleApprovalEditorKey(tea.KeyPressMsg{Code: tea.KeyDown})
+	m.handleApprovalEditorKey(tea.KeyPressMsg{Code: tea.KeyLeft}) // ask -> allow
+	if m.editor.draftPolicy.Categories.Exec.Destructive != mcp.ModeAllow {
+		t.Fatalf("destructive = %q, want allow", m.editor.draftPolicy.Categories.Exec.Destructive)
+	}
+	if !strings.Contains(m.approvalEditorView(), i18n.T("⚠ 高風險：AI 可不經確認執行此類操作")) {
+		t.Fatalf("expected live high-risk warning when destructive=allow: %s", m.approvalEditorView())
 	}
 
 	// Tab 2: add directory and delete it.
@@ -79,31 +103,26 @@ func TestApprovalsEditorTabsDiffAndSaveWarnings(t *testing.T) {
 		t.Fatalf("dirs len after delete = %d, want 1", len(m.editor.draftPolicy.Directories))
 	}
 
-	// Tab 3: toggle tool exposure -> must show stateless HTTP MCP reconnect note.
+	// Tab 3: toggle tool exposure -> must show all 6 tools with descriptions and stateless HTTP MCP reconnect note.
 	m.handleApprovalEditorKey(tea.KeyPressMsg{Code: tea.KeyTab})
 	if m.editor.tab != editorTabTools {
 		t.Fatalf("tab = %d, want tools(2)", m.editor.tab)
 	}
-	if !strings.Contains(m.approvalEditorView(), "tools/list") {
-		t.Fatalf("tools tab missing stateless HTTP MCP reconnect notice: %s", m.approvalEditorView())
+	tv := m.approvalEditorView()
+	if !strings.Contains(tv, "tools/list") {
+		t.Fatalf("tools tab missing stateless HTTP MCP reconnect notice: %s", tv)
+	}
+	for _, toolName := range mcp.AllMCPTools {
+		if !strings.Contains(tv, toolName) {
+			t.Fatalf("tools tab missing tool %q: %s", toolName, tv)
+		}
+	}
+	if !strings.Contains(tv, i18n.T("執行指令（統一由 job 管理）")) || !strings.Contains(tv, i18n.T("hashline 精準修改檔案")) {
+		t.Fatalf("tools tab missing plain-language descriptions: %s", tv)
 	}
 	m.handleApprovalEditorKey(tea.KeyPressMsg{Code: tea.KeySpace}) // muse.read exposure -> hidden
 	if m.editor.draftPolicy.Tools["muse.read"].Exposure != mcp.ExposureHidden {
 		t.Fatalf("muse.read exposure = %q, want hidden", m.editor.draftPolicy.Tools["muse.read"].Exposure)
-	}
-
-	// Tab 4: Closed Jobs policy toggles remain editable without legacy inline template list.
-	m.handleApprovalEditorKey(tea.KeyPressMsg{Text: "4"})
-	if m.editor.tab != editorTabClosedJobs {
-		t.Fatalf("tab = %d, want closed_jobs(3)", m.editor.tab)
-	}
-	cv4 := m.approvalEditorView()
-	if !strings.Contains(cv4, "closed_jobs.enabled") || strings.Contains(cv4, "舊版內嵌範本") {
-		t.Fatalf("Tab 4 should show closed_jobs toggles and no legacy inline template list: %s", cv4)
-	}
-	m.handleApprovalEditorKey(tea.KeyPressMsg{Code: tea.KeySpace}) // toggle closed_jobs.enabled
-	if !m.editor.draftPolicy.ClosedJobs.IsEnabled() {
-		t.Fatal("expected Space on Tab 4 row 0 to toggle closed_jobs.enabled to true")
 	}
 
 	// Pressing S opens confirm diff & warning screen.

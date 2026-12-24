@@ -23,7 +23,7 @@ const (
 )
 
 // ExecDeclaration captures the four mandatory human-readable statements on
-// every muse.exec and muse.job_start call (regardless of allow/ask/deny).
+// every muse.exec call (regardless of allow/ask/deny).
 type ExecDeclaration struct {
 	Reason   string `json:"reason"`
 	Scope    string `json:"scope"`
@@ -52,7 +52,7 @@ type ExecClassification struct {
 }
 
 // ValidateExecDeclaration enforces mandatory non-empty reason/scope/risk/expected
-// fields (>= 3 runes each after trimming) on all muse.exec / muse.job_start calls.
+// fields (>= 3 runes each after trimming) on all muse.exec calls.
 func ValidateExecDeclaration(args map[string]any) (ExecDeclaration, error) {
 	decl := ExecDeclaration{
 		Reason:   strings.TrimSpace(strArg(args, "reason")),
@@ -74,7 +74,7 @@ func ValidateExecDeclaration(args map[string]any) (ExecDeclaration, error) {
 		missing = append(missing, "expected")
 	}
 	if len(missing) > 0 {
-		return ExecDeclaration{}, fmt.Errorf("missing or too-short required declaration field(s): %s (minimum 3 characters each; required on all muse.exec / muse.job_start calls)", strings.Join(missing, ", "))
+		return ExecDeclaration{}, fmt.Errorf("missing or too-short required declaration field(s): %s (minimum 3 characters each; required on all muse.exec calls)", strings.Join(missing, ", "))
 	}
 	return decl, nil
 }

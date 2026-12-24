@@ -26,6 +26,7 @@ import (
 	"time"
 
 	cfg "muse/internal/config"
+	sess "muse/internal/session"
 )
 
 const (
@@ -46,8 +47,8 @@ const (
 	tuiHeartbeatTTL = 15 * time.Second
 )
 
-// ApprovalError is returned by CallTool / batch pre-flight for structured gate
-// denials and approval_required responses. JSON never contains nonce.
+// ApprovalError is returned by CallTool for structured gate denials and
+// approval_required responses. JSON never contains nonce.
 type ApprovalError struct {
 	Code       string         `json:"code"` // approval_required | approval_denied | approval_unavailable | approval_expired | approval_invalid | approval_queue_full
 	ApprovalID string         `json:"approval_id,omitempty"`
@@ -57,7 +58,6 @@ type ApprovalError struct {
 	ExpiresAt  string         `json:"expires_at,omitempty"`
 	Guidance   string         `json:"guidance,omitempty"`
 	PolicyInfo map[string]any `json:"policy_summary,omitempty"`
-	DeniedOps  []BatchDenial  `json:"denied_ops,omitempty"`
 }
 
 func (e *ApprovalError) Error() string {
@@ -66,13 +66,6 @@ func (e *ApprovalError) Error() string {
 		return e.Code + ": " + e.Summary
 	}
 	return string(b)
-}
-
-type BatchDenial struct {
-	Index  int    `json:"index"`
-	Tool   string `json:"tool"`
-	RuleID string `json:"rule_id"`
-	Reason string `json:"reason"`
 }
 
 // PendingApproval represents an awaiting-user or approved_once request inside
@@ -94,7 +87,6 @@ type PendingApproval struct {
 	AgentNote       *ExecDeclaration   `json:"agent_note,omitempty"`
 	Contradiction   bool               `json:"contradiction,omitempty"`
 	ContradictCode  string             `json:"contradict_code,omitempty"`
-	BatchItems      []string           `json:"batch_items,omitempty"`
 	AllowGrant      bool               `json:"allow_grant"`
 	AllowPersistent bool               `json:"allow_persistent"`
 	MaxGrantTTL     time.Duration      `json:"max_grant_ttl_ns,omitempty"`
@@ -205,9 +197,8 @@ type EvalOutcome struct {
 	MaxGrantTTL     time.Duration
 	GrantKey        string
 	NotifySession   string
-	Guidance          string
-	PolicyInfo        map[string]any
-	resolvedClosedJob *ResolvedClosedJob
+	Guidance        string
+	PolicyInfo      map[string]any
 }
 
 type approvalNotifyEvent struct {
@@ -224,11 +215,9 @@ type ApprovalGate struct {
 	policyStatus      string // ok | hash_mismatch | corrupt
 	policyHash        string
 	baselineHash      string
-	policyDiff          []PolicyDiffItem
-	policyIssues        []PolicyIssue
-	closedJobsStatus    string // unsealed | sealed | tampered
-	closedJobsSealedSHA string
-	locked              bool
+	policyDiff        []PolicyDiffItem
+	policyIssues      []PolicyIssue
+	locked            bool
 	pauseUntil        time.Time
 	pauseMono         time.Time
 	pauseDur          time.Duration
@@ -271,21 +260,10 @@ func (g *ApprovalGate) InitFromDisk() {
 	g.policyDiff = loaded.Diff
 	g.policyIssues = loaded.Issues
 	g.initialized = true
-	effective, cjStatus, cjSHA := OverlaySealedClosedJobs(dir, loaded.Policy)
-	g.policy = effective
-	g.closedJobsStatus = cjStatus
-	g.closedJobsSealedSHA = cjSHA
-	// Sync closed-jobs retention & concurrency settings to DefaultJobManager.
-	syncJobRetentionFromPolicy(g.policy)
-	maxConc := 0
-	if g.policy.ClosedJobs != nil {
-		maxConc = g.policy.ClosedJobs.MaxConcurrentJobs
-	}
 	// Restart always clears pending/approved_once/grants (fail-closed).
 	g.pending = map[string]*PendingApproval{}
 	g.grants = map[string]*MemoryGrant{}
 	g.mu.Unlock()
-	DefaultJobManager.SetMaxConcurrent(maxConc)
 }
 
 func (g *ApprovalGate) ensureInitLocked() {
@@ -421,18 +399,6 @@ func (g *ApprovalGate) pruneLocked(now time.Time) []approvalNotifyEvent {
 	return events
 }
 
-func syncJobRetentionFromPolicy(p ApprovalPolicy) {
-	if p.ClosedJobs == nil {
-		DefaultJobManager.SetRetention(0, 0)
-		return
-	}
-	var dur time.Duration
-	if d, err := time.ParseDuration(strings.TrimSpace(p.ClosedJobs.RetainDuration)); err == nil && d > 0 {
-		dur = d
-	}
-	DefaultJobManager.SetRetention(dur, p.ClosedJobs.MaxRetained)
-}
-
 // ActivePolicyHash returns the normalized SHA-256 hash of the active policy.
 func (g *ApprovalGate) ActivePolicyHash() string {
 	g.mu.Lock()
@@ -441,55 +407,58 @@ func (g *ApprovalGate) ActivePolicyHash() string {
 	return g.policyHash
 }
 
-// ActiveClosedJobsPolicy returns a snapshot of the active closed_jobs policy.
-func (g *ApprovalGate) ActiveClosedJobsPolicy() ApprovalPolicy {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.ensureInitLocked()
-	return g.policy
-}
-
-// ActiveClosedJobsPolicyWithSeal returns the active policy alongside the
-// closed-jobs seal status (unsealed|sealed|tampered) and canonical SHA-256.
-func (g *ApprovalGate) ActiveClosedJobsPolicyWithSeal() (ApprovalPolicy, string, string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.ensureInitLocked()
-	return g.policy, g.closedJobsStatus, g.closedJobsSealedSHA
-}
-
-// BasePolicySnapshot returns the raw approval-policy.json policy without the
-// sealed closed-jobs overlay (used for legacy import).
-func (g *ApprovalGate) BasePolicySnapshot() ApprovalPolicy {
-	dir := cfg.EnsureMuseHomeDir()
-	projects, current := cfg.FreshProjects()
-	return LoadPolicyWithIntegrity(dir, projects, current).Policy
-}
-
-// ReloadSealedClosedJobs re-reads closed-jobs.locked.json/.sha256 and applies
-// it on top of approval-policy.json without disturbing panic_lock or grants.
-func (g *ApprovalGate) ReloadSealedClosedJobs() {
-	dir := cfg.EnsureMuseHomeDir()
-	projects, current := cfg.FreshProjects()
-	loaded := LoadPolicyWithIntegrity(dir, projects, current)
-	effective, cjStatus, cjSHA := OverlaySealedClosedJobs(dir, loaded.Policy)
-	g.mu.Lock()
-	g.policy = effective
-	g.closedJobsStatus = cjStatus
-	g.closedJobsSealedSHA = cjSHA
-	syncJobRetentionFromPolicy(g.policy)
-	maxConc := 0
-	if g.policy.ClosedJobs != nil {
-		maxConc = g.policy.ClosedJobs.MaxConcurrentJobs
-	}
-	g.mu.Unlock()
-	DefaultJobManager.SetMaxConcurrent(maxConc)
-}
+const herdrActiveCacheTTL = 30 * time.Second
 
 // lookPathHC checks whether the Herdr `hc` executable is on PATH.
 // Package-level var so tests can override it deterministically.
 var lookPathHC = func() (string, error) {
 	return exec.LookPath("hc")
+}
+
+// isHerdrActive reports whether an active Herdr environment is available.
+// Package-level var so tests can override it deterministically.
+var isHerdrActive = defaultIsHerdrActive
+
+var (
+	herdrActiveMu        sync.Mutex
+	herdrActiveCached    bool
+	herdrActiveCachedAt  time.Time
+	herdrActiveHasCached bool
+)
+
+// ResetHerdrActiveCache clears the cached Herdr environment probe result.
+func ResetHerdrActiveCache() {
+	herdrActiveMu.Lock()
+	herdrActiveHasCached = false
+	herdrActiveCached = false
+	herdrActiveCachedAt = time.Time{}
+	herdrActiveMu.Unlock()
+}
+
+func defaultIsHerdrActive() bool {
+	if os.Getenv("HC_TERMINAL_ID") != "" {
+		return true
+	}
+	if _, err := lookPathHC(); err != nil {
+		return false
+	}
+	herdrActiveMu.Lock()
+	if herdrActiveHasCached && time.Since(herdrActiveCachedAt) < herdrActiveCacheTTL {
+		v := herdrActiveCached
+		herdrActiveMu.Unlock()
+		return v
+	}
+	herdrActiveMu.Unlock()
+
+	st := sess.DetectHCStatus()
+	active := st.Available && st.Err == ""
+
+	herdrActiveMu.Lock()
+	herdrActiveCached = active
+	herdrActiveCachedAt = time.Now()
+	herdrActiveHasCached = true
+	herdrActiveMu.Unlock()
+	return active
 }
 
 // IsToolExposed reports whether tool is exposed in tools/list and callable.
@@ -498,27 +467,15 @@ func (g *ApprovalGate) IsToolExposed(name string) bool {
 		return false
 	}
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	g.ensureInitLocked()
-	if g.policy.ClosedJobs.DenyRawExecEffective() && (name == "muse.exec" || name == "muse.job_start") {
-		return false
-	}
 	ov, hasOv := g.policy.Tools[name]
+	g.mu.Unlock()
 	if hasOv && ov.Exposure == ExposureHidden {
 		return false
 	}
-	switch name {
-	case "herdr.hc":
-		// Explicit exposure="exposed" overrides PATH gating; unset auto-gates on hc availability.
-		if !hasOv || ov.Exposure != ExposureExposed {
-			if _, err := lookPathHC(); err != nil {
-				return false
-			}
-		}
-	case "muse.job_templates", "muse.job_run":
-		if !g.policy.ClosedJobs.IsEnabled() && g.closedJobsStatus != ClosedJobsStatusSealed {
-			return false
-		}
+	if name == "herdr.hc" && (!hasOv || ov.Exposure != ExposureExposed) {
+		// Explicit exposure="exposed" overrides dynamic Herdr environment gating.
+		return isHerdrActive()
 	}
 	return true
 }
@@ -530,7 +487,7 @@ func (g *ApprovalGate) EvaluateAndGate(tool, root string, args map[string]any) e
 	if !g.IsToolExposed(tool) {
 		return fmt.Errorf("unknown tool: %s", tool)
 	}
-	if tool == "muse.exec" || tool == "muse.job_start" {
+	if tool == "muse.exec" {
 		if _, err := ValidateExecDeclaration(args); err != nil {
 			return err
 		}
@@ -581,81 +538,10 @@ func (g *ApprovalGate) EvaluateAndGate(tool, root string, args map[string]any) e
 		}
 
 	default:
-		err := g.createPendingLocked(tool, root, opHash, out, nil, args, now)
+		err := g.createPendingLocked(tool, root, opHash, out, args, now)
 		g.mu.Unlock()
 		g.dispatchNotify(expiredEvents)
 		return err
-	}
-}
-
-// EvaluateAndGateClosedJob gates muse.job_run and returns the already-resolved
-// closed job spec so CallTool avoids a second ResolveClosedJob call (TOCTOU fix).
-func (g *ApprovalGate) EvaluateAndGateClosedJob(root string, args map[string]any) (*ResolvedClosedJob, ApprovalPolicy, string, error) {
-	const tool = "muse.job_run"
-	if !g.IsToolExposed(tool) {
-		return nil, ApprovalPolicy{}, "", fmt.Errorf("unknown tool: %s", tool)
-	}
-	opHash, err := ComputeOpHash(tool, root, args)
-	if err != nil {
-		return nil, ApprovalPolicy{}, "", err
-	}
-
-	g.mu.Lock()
-	now := time.Now()
-	expiredEvents := g.pruneLocked(now)
-
-	if aid := strings.TrimSpace(strArg(args, "approval_id")); aid != "" {
-		err := g.consumeApprovalLocked(aid, opHash, now)
-		pol := g.policy
-		polHash := g.policyHash
-		g.mu.Unlock()
-		g.dispatchNotify(expiredEvents)
-		if err != nil {
-			return nil, ApprovalPolicy{}, "", err
-		}
-		rawParams, _ := args["params"].(map[string]any)
-		resolved, rerr := ResolveClosedJob(pol, root, strArg(args, "name"), rawParams)
-		if rerr != nil {
-			return nil, ApprovalPolicy{}, "", rerr
-		}
-		return &resolved, pol, polHash, nil
-	}
-
-	out := g.evaluateLocked(tool, root, args)
-	out.NotifySession = strings.TrimSpace(strArg(args, "notify_session"))
-	pol := g.policy
-	polHash := g.policyHash
-	switch out.Mode {
-	case ModeAllow:
-		if g.policy.Defaults.AuditAllow {
-			RecordApprovalAudit(ApprovalAuditRecord{
-				Event: "allow", Tool: tool, Risk: out.Risk, RuleID: out.RuleID, Project: root, Summary: out.Summary,
-			})
-		}
-		g.mu.Unlock()
-		g.dispatchNotify(expiredEvents)
-		return out.resolvedClosedJob, pol, polHash, nil
-
-	case ModeDeny:
-		RecordApprovalAudit(ApprovalAuditRecord{
-			Event: "deny", Tool: tool, Risk: out.Risk, RuleID: out.RuleID, Project: root, Summary: out.Summary, Reason: out.Guidance,
-		})
-		g.mu.Unlock()
-		g.dispatchNotify(expiredEvents)
-		return nil, ApprovalPolicy{}, "", &ApprovalError{
-			Code:       "approval_denied",
-			Summary:    out.Summary,
-			Risk:       out.Risk,
-			RuleID:     out.RuleID,
-			Guidance:   out.Guidance,
-			PolicyInfo: out.PolicyInfo,
-		}
-
-	default:
-		err := g.createPendingLocked(tool, root, opHash, out, nil, args, now)
-		g.mu.Unlock()
-		g.dispatchNotify(expiredEvents)
-		return nil, ApprovalPolicy{}, "", err
 	}
 }
 
@@ -699,7 +585,7 @@ func (g *ApprovalGate) consumeApprovalLocked(id, opHash string, now time.Time) e
 	}
 }
 
-func (g *ApprovalGate) createPendingLocked(tool, root, opHash string, out EvalOutcome, batchItems []string, rawArgs map[string]any, now time.Time) error {
+func (g *ApprovalGate) createPendingLocked(tool, root, opHash string, out EvalOutcome, rawArgs map[string]any, now time.Time) error {
 	pendingCount := 0
 	for _, p := range g.pending {
 		if p.State == StatePending {
@@ -752,7 +638,6 @@ func (g *ApprovalGate) createPendingLocked(tool, root, opHash string, out EvalOu
 		AgentNote:       out.AgentNote,
 		Contradiction:   out.Contradiction,
 		ContradictCode:  out.ContradictCode,
-		BatchItems:      batchItems,
 		AllowGrant:      out.AllowGrant,
 		AllowPersistent: out.AllowPersistent,
 		MaxGrantTTL:     out.MaxGrantTTL,
@@ -782,132 +667,6 @@ func (g *ApprovalGate) createPendingLocked(tool, root, opHash string, out EvalOu
 	}
 }
 
-// PreFlightBatch evaluates all batch ops atomically BEFORE executing any op.
-// Rejects nested batches, child approval_ids, escalates mixed write+auto-exec
-// batches to ask, fails immediately on any deny, and creates a single pending
-// record when any op requires approval.
-func (g *ApprovalGate) PreFlightBatch(defaultRoot string, ops []batchOp, batchArgs map[string]any) error {
-	if !g.IsToolExposed("muse.batch") {
-		return errors.New("unknown tool: muse.batch")
-	}
-	for _, op := range ops {
-		if op.toolName == "muse.batch" {
-			return fmt.Errorf("nested muse.batch is not allowed (ops[%d])", op.index)
-		}
-		if _, hasAID := op.args["approval_id"]; hasAID && strings.TrimSpace(strArg(op.args, "approval_id")) != "" {
-			return fmt.Errorf("sub-op approval_id is forbidden in muse.batch (ops[%d]); pass a single approval_id on muse.batch itself", op.index)
-		}
-		if !g.IsToolExposed(op.toolName) {
-			return fmt.Errorf("unknown tool: %s (ops[%d])", op.toolName, op.index)
-		}
-		if op.toolName == "muse.exec" || op.toolName == "muse.job_start" {
-			if _, err := ValidateExecDeclaration(op.args); err != nil {
-				return fmt.Errorf("ops[%d]: %w", op.index, err)
-			}
-		}
-	}
-
-	opHash, err := ComputeOpHash("muse.batch", defaultRoot, batchArgs)
-	if err != nil {
-		return err
-	}
-
-	g.mu.Lock()
-	now := time.Now()
-	expiredEvents := g.pruneLocked(now)
-	defer func() { g.dispatchNotify(expiredEvents) }()
-	defer g.mu.Unlock()
-
-	if aid := strings.TrimSpace(strArg(batchArgs, "approval_id")); aid != "" {
-		return g.consumeApprovalLocked(aid, opHash, now)
-	}
-
-	var denied []BatchDenial
-	var askItems []string
-	hasWrite := false
-	hasAutoExec := false
-	worstRisk := RiskSafe
-	worstOut := EvalOutcome{
-		Mode:            ModeAllow,
-		Category:        "batch",
-		Risk:            RiskSafe,
-		RuleID:          "batch.allow",
-		Questions:       ThreeQuestions{ImpactScope: "in_project", NetworkEffect: "local_only", Reversibility: "reversible"},
-		AllowGrant:      false,
-		AllowPersistent: false,
-		PendingTTL:      parseDurOr(g.policy.Defaults.PendingTTL, 10*time.Minute),
-		ExecTTL:         parseDurOr(g.policy.Defaults.ExecTTL, 5*time.Minute),
-	}
-
-	for _, op := range ops {
-		root := defaultRoot
-		if p := strArg(op.args, "project"); p != "" {
-			r, rerr := cfg.ResolveProjectRoot(p)
-			if rerr != nil {
-				denied = append(denied, BatchDenial{Index: op.index, Tool: op.toolName, RuleID: "project.invalid", Reason: rerr.Error()})
-				continue
-			}
-			root = r
-		}
-		out := g.evaluateLocked(op.toolName, root, op.args)
-		if op.toolName == "muse.write" || op.toolName == "muse.edit" {
-			hasWrite = true
-		}
-		if (op.toolName == "muse.exec" || op.toolName == "muse.job_start" || op.toolName == "muse.job_run") && out.Mode == ModeAllow {
-			hasAutoExec = true
-		}
-		if out.Mode == ModeDeny {
-			denied = append(denied, BatchDenial{Index: op.index, Tool: op.toolName, RuleID: out.RuleID, Reason: out.Summary})
-			continue
-		}
-		if out.Mode == ModeAsk {
-			askItems = append(askItems, fmt.Sprintf("#%d %s: %s", op.index, op.toolName, out.Summary))
-			if riskRank(out.Risk) >= riskRank(worstRisk) {
-				worstRisk = out.Risk
-				worstOut.Risk = out.Risk
-				worstOut.RuleID = out.RuleID
-				worstOut.Questions = out.Questions
-				if out.Contradiction {
-					worstOut.Contradiction = true
-					worstOut.ContradictCode = out.ContradictCode
-				}
-			}
-		}
-	}
-
-	if len(denied) > 0 {
-		RecordApprovalAudit(ApprovalAuditRecord{Event: "deny", Tool: "muse.batch", Risk: RiskHighRisk, RuleID: "batch.denied_op", Project: defaultRoot, Summary: fmt.Sprintf("%d op(s) denied", len(denied))})
-		return &ApprovalError{
-			Code:      "approval_denied",
-			Summary:   fmt.Sprintf("batch rejected: %d operation(s) denied by policy", len(denied)),
-			Risk:      RiskHighRisk,
-			RuleID:    "batch.denied_op",
-			DeniedOps: denied,
-		}
-	}
-
-	// Mixed write/edit + auto-allowed exec/job_start forces whole batch to ask.
-	if hasWrite && hasAutoExec && len(askItems) == 0 {
-		worstOut.Risk = RiskRoutineChange
-		worstOut.RuleID = "batch.mixed_write_exec"
-		worstOut.Questions.Reversibility = "partially_reversible"
-		for _, op := range ops {
-			if op.toolName == "muse.write" || op.toolName == "muse.edit" || op.toolName == "muse.exec" || op.toolName == "muse.job_start" {
-				askItems = append(askItems, fmt.Sprintf("#%d %s", op.index, op.toolName))
-			}
-		}
-	}
-
-	if len(askItems) == 0 {
-		return nil
-	}
-	worstOut.Summary = fmt.Sprintf("batch (%d/%d ops require confirmation)", len(askItems), len(ops))
-	worstOut.AllowGrant = false
-	worstOut.AllowPersistent = false
-	worstOut.NotifySession = strings.TrimSpace(strArg(batchArgs, "notify_session"))
-	return g.createPendingLocked("muse.batch", defaultRoot, opHash, worstOut, askItems, nil, now)
-}
-
 func (g *ApprovalGate) autoExecBoundaryErrorLocked(tool string) error {
 	if g.policyStatus != "ok" {
 		return fmt.Errorf("approval policy status is %s (fail-closed)", g.policyStatus)
@@ -917,9 +676,6 @@ func (g *ApprovalGate) autoExecBoundaryErrorLocked(tool string) error {
 	}
 	if ov, ok := g.policy.Tools[tool]; ok && ov.Exposure == ExposureHidden {
 		return fmt.Errorf("tool %s is now hidden by policy", tool)
-	}
-	if (tool == "muse.exec" || tool == "muse.job_start") && g.policy.ClosedJobs.DenyRawExecEffective() {
-		return errors.New("raw exec/job_start is denied in closed jobs mode")
 	}
 	return nil
 }
@@ -942,12 +698,8 @@ type autoExecPlan struct {
 
 func (g *ApprovalGate) executeApprovedPlan(plan autoExecPlan) (JobSnapshot, error) {
 	switch plan.tool {
-	case "muse.job_start":
-		return startJobFromArgs(plan.project, plan.args, plan.approvalID, plan.opHash)
 	case "muse.exec":
 		return startExecJobFromArgs(plan.project, plan.args, plan.approvalID, plan.opHash)
-	case "muse.job_run":
-		return startClosedJobFromArgs(plan.policy, plan.policyHash, plan.project, plan.args, plan.approvalID, plan.opHash, true)
 	default:
 		return JobSnapshot{}, fmt.Errorf("unsupported auto-exec tool: %s", plan.tool)
 	}
@@ -1015,10 +767,6 @@ func (g *ApprovalGate) Decide(req DecideRequest) DecideResult {
 		// state transitioned below
 
 	case DecisionApproveGrant:
-		if g.policy.ClosedJobs.DisableGrantsEffective() {
-			unlockAndDispatch()
-			return DecideResult{Code: "invalid", Message: "timed grants are disabled in closed jobs mode (single approval only)"}
-		}
 		if !p.AllowGrant {
 			unlockAndDispatch()
 			return DecideResult{Code: "invalid", Message: "timed grants are disabled for this high-risk/single-use operation"}
@@ -1046,10 +794,6 @@ func (g *ApprovalGate) Decide(req DecideRequest) DecideResult {
 		}
 
 	case DecisionApprovePersistent:
-		if g.policy.ClosedJobs.DisableGrantsEffective() {
-			unlockAndDispatch()
-			return DecideResult{Code: "invalid", Message: "persistent grants are disabled in closed jobs mode (single approval only)"}
-		}
 		if !p.AllowGrant || !p.AllowPersistent || !req.ConfirmPersistent {
 			unlockAndDispatch()
 			return DecideResult{Code: "invalid", Message: "persistent grant is disabled or missing secondary confirmation"}
@@ -1313,7 +1057,6 @@ func (g *ApprovalGate) AckPolicyReload() error {
 	g.policyDiff = nil
 	g.policyIssues = val.Issues
 	g.initialized = true
-	syncJobRetentionFromPolicy(g.policy)
 	g.mu.Unlock()
 	RecordApprovalAudit(ApprovalAuditRecord{Event: "policy_change", Summary: "ack-reload baseline updated"})
 	return nil
@@ -1381,7 +1124,6 @@ func (g *ApprovalGate) ApplyPolicyBytesCAS(raw []byte, baseSHA256 string) (Polic
 	g.policyDiff = nil
 	g.policyIssues = val.Issues
 	g.initialized = true
-	syncJobRetentionFromPolicy(g.policy)
 	RecordApprovalAudit(ApprovalAuditRecord{Event: "policy_change", Summary: "policy updated via local admin"})
 	return val, newHash, nil
 }

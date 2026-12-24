@@ -170,7 +170,15 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 			out.Risk = RiskRoutineChange
 			out.RuleID = "directory.write"
 			out.Questions.Reversibility = "partially_reversible"
-			out.Summary = tool + " " + rawPath
+			if tool == "muse.edit" {
+				if rawEdits, ok := args["edits"].([]any); ok && len(rawEdits) > 0 {
+					out.Summary = fmt.Sprintf("muse.edit %s (%d edit(s))", rawPath, len(rawEdits))
+				} else {
+					out.Summary = "muse.edit " + rawPath
+				}
+			} else {
+				out.Summary = tool + " " + rawPath
+			}
 		} else {
 			out.Mode = stricterMode(p.Categories.Read, perms.Read)
 			out.Risk = RiskSafe
@@ -187,14 +195,6 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 		if p.Profile == ProfileCautious && isWrite && out.Mode == ModeAllow {
 			out.Mode = ModeAsk
 			out.RuleID = "profile.cautious"
-		}
-		if p.ClosedJobs.RequireApprovalForWritesEffective() && isWrite && out.Mode == ModeAllow {
-			out.Mode = ModeAsk
-			out.RuleID = "closed_jobs.write_requires_approval"
-		}
-		if p.ClosedJobs.DisableGrantsEffective() {
-			out.AllowGrant = false
-			out.AllowPersistent = false
 		}
 
 	case "muse.job":
@@ -219,9 +219,6 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 			out.Questions.Reversibility = "irreversible"
 			out.CommandOrPath = strArg(args, "job_id")
 			out.Summary = "kill background job " + out.CommandOrPath
-			if p.ClosedJobs.RequireApprovalForWritesEffective() && out.Mode == ModeAllow {
-				out.Mode = ModeAsk
-			}
 			if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
 				out.Mode = stricterMode(out.Mode, ov.Mode)
 			}
@@ -233,98 +230,6 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 			out.AllowGrant = false
 			out.AllowPersistent = false
 			out.Summary = fmt.Sprintf("invalid muse.job action %q (expected list|status|read|kill)", act)
-		}
-
-	case "muse.job_templates":
-		if p.ClosedJobs.IsEnabled() && !p.ClosedJobs.AllowReadOnlyEffective() {
-			out.Mode = ModeAsk
-		} else {
-			out.Mode = ModeAllow
-		}
-		out.Risk = RiskSafe
-		out.RuleID = "closed_jobs.templates"
-		out.Summary = "list closed job templates"
-		if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
-			out.Mode = stricterMode(out.Mode, ov.Mode)
-		}
-
-	case "muse.job_draft":
-		act := draftAction(args)
-		switch act {
-		case "get":
-			out.Category = "job_read"
-			out.Mode = ModeAllow
-			out.Risk = RiskSafe
-			out.RuleID = "closed_jobs.draft_get"
-			out.Summary = "read closed jobs draft"
-			if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
-				out.Mode = stricterMode(out.Mode, ov.Mode)
-			}
-		case "set":
-			out.Category = "job"
-			out.Mode = ModeAllow
-			out.Risk = RiskNormal
-			out.RuleID = "closed_jobs.draft_set"
-			out.Summary = "update closed jobs draft (requires human seal in /jobs to execute)"
-			if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
-				out.Mode = stricterMode(out.Mode, ov.Mode)
-			}
-		default:
-			out.Category = "unknown"
-			out.Mode = ModeDeny
-			out.Risk = RiskHighRisk
-			out.RuleID = "job_draft.invalid_action"
-			out.AllowGrant = false
-			out.AllowPersistent = false
-			out.Summary = fmt.Sprintf("invalid muse.job_draft action %q (expected get|set)", act)
-		}
-
-	case "muse.job_run":
-		if corruptLocked || g.closedJobsStatus == ClosedJobsStatusTampered {
-			out.Mode = ModeDeny
-			out.Risk = RiskHighRisk
-			out.RuleID = "gate.locked_exec_deny"
-			if g.closedJobsStatus == ClosedJobsStatusTampered {
-				out.Summary = "closed job denied: sealed snapshot hash mismatch (tampered)"
-			} else {
-				out.Summary = "closed job denied while approval policy is panic-locked/tampered"
-			}
-			out.AllowGrant = false
-			out.AllowPersistent = false
-			return out
-		}
-		rawParams, _ := args["params"].(map[string]any)
-		resolved, rerr := ResolveClosedJob(p, root, strArg(args, "name"), rawParams)
-		if rerr != nil {
-			out.Mode = ModeDeny
-			out.Risk = RiskHighRisk
-			out.RuleID = "closed_jobs.invalid_request"
-			out.Summary = rerr.Error()
-			out.AllowGrant = false
-			out.AllowPersistent = false
-			return out
-		}
-		out.Mode = resolved.Approval
-		out.resolvedClosedJob = &resolved
-		out.TargetDir = resolved.Cwd
-		out.CommandOrPath = strings.Join(resolved.Argv, " ")
-		out.Summary = "closed job " + resolved.Name
-		out.GrantKey = "closed_job:" + resolved.Name
-		out.AllowGrant = resolved.AllowGrant
-		out.AllowPersistent = false
-		if resolved.Template.Effect == ClosedJobEffectMutating {
-			out.Risk = RiskRoutineChange
-			out.RuleID = "closed_jobs.mutating"
-			out.Questions.Reversibility = "partially_reversible"
-			if p.ClosedJobs.RequireApprovalForWritesEffective() && out.Mode == ModeAllow {
-				out.Mode = ModeAsk
-			}
-		} else {
-			out.Risk = RiskNormal
-			out.RuleID = "closed_jobs.read_only"
-		}
-		if ov, ok := p.Tools[tool]; ok && ov.Mode != "" {
-			out.Mode = stricterMode(out.Mode, ov.Mode)
 		}
 
 	case "herdr.hc":
@@ -347,9 +252,6 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 			out.Summary = "hc read-only: " + strings.Join(argv, " ")
 		} else {
 			out.Mode = p.Categories.Herdr.Default
-			if p.ClosedJobs.IsEnabled() {
-				out.Mode = stricterMode(out.Mode, p.ClosedJobs.HerdrControlModeEffective())
-			}
 			out.Risk = RiskHighRisk
 			out.RuleID = "herdr.control"
 			out.AllowGrant = false
@@ -361,21 +263,12 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 			out.Mode = stricterMode(out.Mode, ov.Mode)
 		}
 
-	case "muse.exec", "muse.job_start":
-		if p.ClosedJobs.DenyRawExecEffective() {
-			out.Mode = ModeDeny
-			out.Risk = RiskHighRisk
-			out.RuleID = "closed_jobs.raw_exec_denied"
-			out.Summary = "raw exec/job_start is denied in closed jobs mode; use muse.job_templates / muse.job_run"
-			out.AllowGrant = false
-			out.AllowPersistent = false
-			return out
-		}
+	case "muse.exec":
 		if corruptLocked {
 			out.Mode = ModeDeny
 			out.Risk = RiskHighRisk
 			out.RuleID = "gate.locked_exec_deny"
-			out.Summary = "exec/job_start denied while approval policy is locked/tampered"
+			out.Summary = "exec denied while approval policy is locked/tampered"
 			out.AllowGrant = false
 			out.AllowPersistent = false
 			return out
@@ -481,6 +374,32 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 			mode = ModeAsk
 			out.RuleID = "profile.cautious"
 		}
+		// background=true respects categories.exec.background (default: by_risk).
+		// Explicit command_rules and tools["muse.exec"].mode overrides above remain effective.
+		if boolArg(args, "background", false) {
+			out.Summary = "[background] " + out.Summary
+			bgMode := bgModeOrDefault(p.Categories.Exec.Background)
+			switch bgMode {
+			case BgExecDeny:
+				mode = ModeDeny
+				out.RuleID = "exec.background_deny"
+				out.AllowGrant = false
+				out.AllowPersistent = false
+				out.Guidance = "Background execution is disabled by policy (categories.exec.background=deny). Run synchronously or change it in `/approvals`."
+			case BgExecAsk:
+				out.AllowGrant = false
+				out.AllowPersistent = false
+				if mode != ModeDeny {
+					out.RuleID = "exec.background"
+				}
+				mode = stricterMode(mode, ModeAsk)
+			default: // BgExecByRisk
+				if riskRank(cls.Risk) >= riskRank(RiskRoutineChange) || mode != ModeAllow {
+					out.AllowGrant = false
+					out.AllowPersistent = false
+				}
+			}
+		}
 		out.Mode = mode
 	}
 
@@ -493,7 +412,6 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 	// Smooth pause (time-boxed auto-resume): downgrades ask -> allow ONLY for non-hard-denied,
 	// non-destructive, non-high-risk, non-auto-exec-config calls.
 	if g.isPausedLocked(now) && out.Mode == ModeAsk && !corruptLocked &&
-		!p.ClosedJobs.DisablePauseEffective() &&
 		out.Risk != RiskHighRisk && out.Risk != RiskDestructive &&
 		out.RuleID != "auto_exec_config.write" && out.RuleID != "herdr.control" {
 		out.Mode = ModeAllow
@@ -513,7 +431,7 @@ func (g *ApprovalGate) evaluateLocked(tool, root string, args map[string]any) Ev
 					out.Guidance = "Denied by active session deny rule. Manage via `/approvals`."
 					return out
 				}
-				if gr.Action == ModeAllow && out.AllowGrant && !p.ClosedJobs.DisableGrantsEffective() {
+				if gr.Action == ModeAllow && out.AllowGrant {
 					out.Mode = ModeAllow
 					out.RuleID = "grant.allow"
 					return out

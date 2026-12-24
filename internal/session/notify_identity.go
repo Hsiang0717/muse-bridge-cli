@@ -12,9 +12,9 @@ package session
 //
 // The fix is to tell each session who it is at resident-instruction
 // injection time, when muse.exe knows the target session id, and to
-// instruct it to pass that id back as notify_session on muse.exec /
-// muse.job_start. The raw id resolves exactly in defaultNotify, so
-// no title ambiguity. The main chat uses the literal "main".
+// instruct it to pass that id back as notify_session on muse.exec
+// (every exec is job-managed). The raw id resolves exactly in
+// defaultNotify, so no title ambiguity. The main chat uses the literal "main".
 
 import (
 	"fmt"
@@ -43,7 +43,7 @@ func NotifySessionValue(sessionID string) string {
 func SessionIdentityBlock(sessionID string) string {
 	return fmt.Sprintf("%s\n"+
 		"你目前所在的 Muse session 的 notify_session 值是 %q。"+
-		"經本機 file MCP 派背景 job 時（muse.job_start，或可能 auto-detach 的 muse.exec），"+
+		"經本機 file MCP 執行 muse.exec 時（所有 exec 皆為 job 管理，可能背景執行或 auto-detach），"+
 		"請帶 notify_session: %q，完成事件才會回到這個 session；"+
 		"不帶的話事件會送到專案預設 session，不一定是你。\n%s\n",
 		sessionIdentityOpen, NotifySessionValue(sessionID),

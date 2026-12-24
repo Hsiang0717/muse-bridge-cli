@@ -314,7 +314,7 @@ func shortcutLines() []string {
 		shortcutRow("/ · n/N · x/K", i18n.T("搜尋日誌 · 上/下筆結果 · 強制停止任務 · q/F4/Esc 關閉")),
 		"",
 		sectionHeadStyle.Render(i18n.T("▸ /approvals 設定編輯器")),
-		shortcutRow("Tab / 1-4", i18n.T("切換分頁（Categories / Dirs / Tools / Closed Jobs）")),
+		shortcutRow("Tab / 1-3", i18n.T("切換分頁（Categories / Dirs / Tools）")),
 		shortcutRow("h/j/k/l", i18n.T("移動游標／調整欄位值；Enter/Space 循環選項")),
 		shortcutRow("a / d / r", i18n.T("Dirs 新增/刪除目錄 · Tools 重設覆寫（衝突時載入最新）")),
 		shortcutRow("Ctrl+S / s", i18n.T("預覽差異並儲存（Esc 有未儲存保護）")),

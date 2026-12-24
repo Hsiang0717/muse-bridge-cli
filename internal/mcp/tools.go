@@ -1,6 +1,6 @@
 package mcp
 
-// File MCP tool schema and handlers (muse.read/edit/write/exec + herdr.hc).
+// File MCP tool schema and handlers (muse.read/edit/write/exec/job + herdr.hc).
 // Every call resolves its allowed project root via cfg.ResolveProjectRoot and
 // enforces root/symlink confinement via ResolveInRoot (exec.go).
 
@@ -27,12 +27,36 @@ func ToolDefs() []any {
 	boolean := map[string]any{"type": "boolean"}
 	strArr := map[string]any{"type": "array", "items": str}
 	proj := map[string]any{"type": "string", "description": "Optional registered project name, path, or git worktree path. Defaults to current serve root."}
-	approvalID := map[string]any{"type": "string", "description": "Optional approval_id returned by a prior approval_required response after the user approves locally (for re-call tools such as muse.read/write/edit/batch/herdr.hc; muse.exec/job_start/job_run auto-execute on approval)."}
+	approvalID := map[string]any{"type": "string", "description": "Optional approval_id returned by a prior approval_required response after the user approves locally (for re-call tools such as muse.read/write/edit/herdr.hc; muse.exec auto-executes on approval)."}
 	notifySess := map[string]any{"type": "string", "description": "Optional session id (or \"main\") to wake with [MUSE-APPROVAL-EVENT] after local approval decision/expiry."}
 	reasonDesc := map[string]any{"type": "string", "description": "REQUIRED: Why this command is needed (min 3 chars)."}
 	scopeDesc := map[string]any{"type": "string", "description": "REQUIRED: Exact files, processes, or network affected (min 3 chars)."}
 	riskDesc := map[string]any{"type": "string", "description": "REQUIRED: Self-assessed risk and how to undo/recover (min 3 chars)."}
 	expectedDesc := map[string]any{"type": "string", "description": "REQUIRED: Expected outcome (min 3 chars)."}
+	editItem := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"op": map[string]any{
+				"type":        "string",
+				"enum":        []string{"replace", "insert_before", "insert_after", "delete"},
+				"description": "Edit operation.",
+			},
+			"start": map[string]any{
+				"type":        "string",
+				"description": "Start line anchor from muse.read (e.g. \"42:a3\"). Use \"0:00\" for empty files.",
+			},
+			"end": map[string]any{
+				"type":        "string",
+				"description": "Optional inclusive end line anchor for replace/delete ranges (e.g. \"48:f1\").",
+			},
+			"lines": map[string]any{
+				"type":        "array",
+				"items":       str,
+				"description": "Replacement or inserted lines (without line numbers or hashes).",
+			},
+		},
+		"required": []string{"op", "start"},
+	}
 	obj := func(props map[string]any, required ...string) map[string]any {
 		schema := map[string]any{"type": "object", "properties": props}
 		if len(required) > 0 {
@@ -41,33 +65,32 @@ func ToolDefs() []any {
 		return schema
 	}
 	all := []any{
-		map[string]any{"name": "muse.read", "description": "Read a file or list a directory under the root. Set format=\"json\" to include sha256 and line metadata.",
-			"inputSchema": obj(map[string]any{"path": str, "offset": num, "limit": num, "format": str, "project": proj, "approval_id": approvalID, "notify_session": notifySess}, "path")},
-		map[string]any{"name": "muse.edit", "description": "Replace old_text with new_text atomically. Supports if_match (sha256), replace_all, and require_unique.",
+		map[string]any{"name": "muse.read", "description": "Read a file or list a directory under the root. Plain text defaults to hashline format ([path#SNAPSHOT] header + LINE:HASH|content anchors for muse.edit); set raw=true for plain unannotated text, or format=\"json\" to include sha256, snapshot, and line metadata.",
 			"inputSchema": obj(map[string]any{
-				"path": str, "old_text": str, "new_text": str,
-				"if_match": str, "replace_all": boolean, "require_unique": boolean,
-				"project": proj, "approval_id": approvalID, "notify_session": notifySess}, "path", "old_text", "new_text")},
+				"path": str, "offset": num, "limit": num,
+				"raw": boolean, "format": map[string]any{"type": "string", "enum": []string{"", "hashline", "json"}},
+				"project": proj, "approval_id": approvalID, "notify_session": notifySess}, "path")},
 		map[string]any{"name": "muse.write", "description": "Write a file (overwrite atomically or append), creating parent dirs.",
 			"inputSchema": obj(map[string]any{"path": str, "content": str, "mode": str, "project": proj, "approval_id": approvalID, "notify_session": notifySess}, "path", "content")},
-		map[string]any{"name": "muse.exec", "description": "Run a bounded command in the root. Pass either command (with optional shell: cmd|pwsh|sh) or argv array (no shell). REQUIRED on EVERY call: reason, scope, risk, expected. Commands exceeding detach_after_seconds (default 20s; 0 disables) are handed off to the local job harness and notify on completion. Always pass notify_session with your own session id. Set format=\"json\" for structured output.",
+		map[string]any{"name": "muse.edit", "description": "Atomically apply content-hash anchored (hashline) edits to a file using LINE:HASH anchors returned by muse.read (e.g. \"12:a3\"). All anchors and optional snapshot tag are verified against the original file before any edit is applied. Prefer muse.edit over muse.write for partial changes.",
+			"inputSchema": obj(map[string]any{
+				"path":     str,
+				"edits":    map[string]any{"type": "array", "items": editItem, "description": "REQUIRED: Non-empty array of hashline edit operations."},
+				"snapshot": map[string]any{"type": "string", "description": "Optional 4-char uppercase snapshot tag from muse.read header [path#XXXX]."},
+				"project":  proj, "approval_id": approvalID, "notify_session": notifySess}, "path", "edits")},
+		map[string]any{"name": "muse.exec", "description": "Run a command managed by the local job harness (every call gets a job_id and persisted log). Pass either command (with optional shell: cmd|pwsh|sh) or argv array (no shell). REQUIRED on EVERY call: reason, scope, risk, expected. Set background=true to return immediately as a background job; when background=false (default), waits up to detach_after_seconds (default 20s; 0 waits up to timeout_seconds) before auto-detaching. Notify fires only if background=true or auto-detached. Always pass notify_session with your own session id. Set format=\"json\" for structured output.",
 			"inputSchema": obj(map[string]any{
 				"command": str, "argv": strArr, "shell": str, "cwd": str, "stdin": str,
 				"reason": reasonDesc, "scope": scopeDesc, "risk": riskDesc, "expected": expectedDesc,
-				"timeout_seconds": num, "detach_after_seconds": num, "idle_timeout_seconds": num,
+				"background": boolean, "timeout_seconds": num, "detach_after_seconds": num, "idle_timeout_seconds": num,
 				"notify": boolean, "notify_session": str, "label": str,
 				"format": str, "project": proj, "approval_id": approvalID}, "reason", "scope", "risk", "expected")},
-		map[string]any{"name": "muse.job_start", "description": "Start a long-running background job managed natively by muse serve (no hc required). REQUIRED on EVERY call: reason, scope, risk, expected. Wakes the Muse session once on completion/failure/timeout/stall when notify=true (default). Always pass notify_session with your own session id.",
-			"inputSchema": obj(map[string]any{
-				"command": str, "argv": strArr, "shell": str, "cwd": str, "stdin": str,
-				"reason": reasonDesc, "scope": scopeDesc, "risk": riskDesc, "expected": expectedDesc,
-				"label": str, "timeout_seconds": num, "idle_timeout_seconds": num,
-				"notify": boolean, "notify_session": str, "project": proj, "approval_id": approvalID}, "reason", "scope", "risk", "expected")},
-		map[string]any{"name": "muse.job", "description": "Manage background jobs (scoped to project). action: \"list\" | \"status\" | \"read\" | \"kill\". list/status/read are read-only; kill terminates a job and its process tree.",
+		map[string]any{"name": "muse.job", "description": "Manage job-managed executions and background jobs (scoped to project). action: \"list\" | \"status\" | \"read\" | \"kill\". list/status/read are read-only; kill terminates a job and its process tree.",
 			"inputSchema": obj(map[string]any{
 				"action":         map[string]any{"type": "string", "enum": []string{"list", "status", "read", "kill"}, "description": "REQUIRED: list | status | read | kill."},
 				"job_id":         str,
 				"status":         str,
+				"mode":           map[string]any{"type": "string", "enum": []string{JobModeSync, JobModeAutoDetached, JobModeBackground}, "description": "Optional mode filter for action=\"list\"."},
 				"offset":         num,
 				"limit":          num,
 				"tail_lines":     num,
@@ -75,36 +98,7 @@ func ToolDefs() []any {
 				"approval_id":    approvalID,
 				"notify_session": notifySess,
 			}, "action")},
-		map[string]any{"name": "muse.job_templates", "description": "List available user-defined closed job templates and their parameter schemas (read-only).",
-			"inputSchema": obj(map[string]any{"project": proj, "approval_id": approvalID, "notify_session": notifySess})},
-		map[string]any{"name": "muse.job_draft", "description": "Read or update the co-editable closed-jobs draft (human must seal in /jobs before templates can execute). action: \"get\" | \"set\".",
-			"inputSchema": obj(map[string]any{
-				"action":              map[string]any{"type": "string", "enum": []string{"get", "set"}, "description": "REQUIRED: get | set."},
-				"doc":                 map[string]any{"type": "object"},
-				"jobs":                map[string]any{"type": "object"},
-				"max_concurrent_jobs": num,
-				"default_timeout":     str,
-				"max_timeout":         str,
-				"retain_duration":     str,
-				"max_retained":        num,
-				"project":             proj,
-			}, "action")},
-		map[string]any{"name": "muse.job_run", "description": "Run a user-defined closed job template by name with validated parameters (argv-only, no shell). Mutating jobs require single-use local approval.",
-			"inputSchema": obj(map[string]any{
-				"name": str, "params": map[string]any{"type": "object"},
-				"reason": str, "scope": str, "risk": str, "expected": str,
-				"label": str, "notify": boolean, "notify_session": str,
-				"project": proj, "approval_id": approvalID}, "name")},
-		map[string]any{"name": "muse.batch", "description": "Run multiple MCP tool calls in a single round trip with atomic pre-flight approval check (sequential by default; set parallel=true for pure read-only ops: muse.read, muse.job with action=list|status|read).",
-			"inputSchema": obj(map[string]any{
-				"ops":             map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
-				"parallel":        boolean,
-				"stop_on_error":   boolean,
-				"timeout_seconds": num,
-				"project":         proj,
-				"approval_id":     approvalID,
-				"notify_session":  notifySess}, "ops")},
-		map[string]any{"name": "herdr.hc", "description": "Run Herdr hc with an args array (attach rejected). Read-only allowlist runs directly; control/send requires single-use local approval.",
+		map[string]any{"name": "herdr.hc", "description": "Run Herdr hc with an args array (attach rejected). Dynamically exposed only when running in an active Herdr environment. Read-only allowlist runs directly; control/send requires single-use local approval.",
 			"inputSchema": obj(map[string]any{
 				"args": strArr, "stdin": str, "timeout_seconds": num, "project": proj, "approval_id": approvalID, "notify_session": notifySess}, "args")},
 	}
@@ -166,28 +160,9 @@ func CallTool(name string, args map[string]any) (string, error) {
 	if !DefaultApprovalGate.IsToolExposed(name) {
 		return "", fmt.Errorf("unknown tool: %s", name)
 	}
-	if name == "muse.batch" {
-		return toolBatch(strArg(args, "project"), args)
-	}
 	root, err := cfg.ResolveProjectRoot(strArg(args, "project"))
 	if err != nil {
 		return "", err
-	}
-	if name == "muse.job_run" {
-		resolved, pol, polHash, err := DefaultApprovalGate.EvaluateAndGateClosedJob(root, args)
-		if err != nil {
-			return "", err
-		}
-		opHash, _ := ComputeOpHash("muse.job_run", root, args)
-		snap, err := startResolvedClosedJob(pol, polHash, root, *resolved, args, strArg(args, "approval_id"), opHash, false)
-		if err != nil {
-			return "", err
-		}
-		b, err := json.Marshal(snap)
-		if err != nil {
-			return "", err
-		}
-		return string(b), nil
 	}
 	if err := DefaultApprovalGate.EvaluateAndGate(name, root, args); err != nil {
 		return "", err
@@ -205,16 +180,8 @@ func callToolDirect(name, root string, args map[string]any) (string, error) {
 		return toolWrite(root, args)
 	case "muse.exec":
 		return toolExec(root, args)
-	case "muse.job_start":
-		return toolJobStart(root, args)
 	case "muse.job":
 		return toolJob(root, args)
-	case "muse.job_templates":
-		return toolJobTemplates(root, args)
-	case "muse.job_draft":
-		return toolJobDraft(root, args)
-	case "muse.job_run":
-		return toolJobRun(root, args)
 	case "herdr.hc":
 		return toolHerdrHC(root, args)
 	default:
@@ -266,24 +233,30 @@ func toolRead(root string, args map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	allLines := strings.Split(string(b), "\n")
-	totalLines := len(allLines)
 	offset := 1
 	if v, ok := args["offset"].(float64); ok && v > 1 {
 		offset = int(v)
 	}
-	var content string
-	if offset <= len(allLines) {
-		lines := allLines[offset-1:]
-		if v, ok := args["limit"].(float64); ok && v > 0 && int(v) < len(lines) {
-			lines = lines[:int(v)]
-		}
-		content = strings.Join(lines, "\n")
+	limit := 0
+	if v, ok := args["limit"].(float64); ok && v > 0 {
+		limit = int(v)
 	}
-	if strings.EqualFold(strArg(args, "format"), "json") {
+	format := strings.ToLower(strings.TrimSpace(strArg(args, "format")))
+	if format == "json" {
+		allLines := strings.Split(string(b), "\n")
+		totalLines := len(allLines)
+		var content string
+		if offset <= len(allLines) {
+			lines := allLines[offset-1:]
+			if limit > 0 && limit < len(lines) {
+				lines = lines[:limit]
+			}
+			content = strings.Join(lines, "\n")
+		}
 		out, err := json.Marshal(map[string]any{
 			"path":        path,
 			"sha256":      sha256Hex(b),
+			"snapshot":    HashlineSnapshot(b),
 			"size_bytes":  len(b),
 			"total_lines": totalLines,
 			"offset":      offset,
@@ -294,7 +267,39 @@ func toolRead(root string, args map[string]any) (string, error) {
 		}
 		return string(out), nil
 	}
-	return content, nil
+	if boolArg(args, "raw", false) {
+		allLines := strings.Split(string(b), "\n")
+		var content string
+		if offset <= len(allLines) {
+			lines := allLines[offset-1:]
+			if limit > 0 && limit < len(lines) {
+				lines = lines[:limit]
+			}
+			content = strings.Join(lines, "\n")
+		}
+		return content, nil
+	}
+	_, formatted, _ := FormatHashline(path, b, offset, limit)
+	return formatted, nil
+}
+
+func parseHashlineEditsArg(args map[string]any) ([]HashlineEdit, error) {
+	raw, ok := args["edits"]
+	if !ok || raw == nil {
+		return nil, fmt.Errorf("edits is required (non-empty array of {op, start, end?, lines?})")
+	}
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return nil, fmt.Errorf("invalid edits argument: %w", err)
+	}
+	var edits []HashlineEdit
+	if err := json.Unmarshal(b, &edits); err != nil {
+		return nil, fmt.Errorf("invalid edits schema: %w", err)
+	}
+	if len(edits) == 0 {
+		return nil, fmt.Errorf("edits must not be empty")
+	}
+	return edits, nil
 }
 
 func toolEdit(root string, args map[string]any) (string, error) {
@@ -310,48 +315,30 @@ func toolEdit(root string, args map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if info.IsDir() {
+		return "", fmt.Errorf("cannot edit directory: %s", path)
+	}
 	b, err := os.ReadFile(full)
 	if err != nil {
 		return "", err
 	}
-	if wantHash := strings.TrimSpace(strArg(args, "if_match")); wantHash != "" {
-		actual := sha256Hex(b)
-		if !strings.EqualFold(wantHash, actual) {
-			return "", fmt.Errorf("hash mismatch for %s: expected %s, actual %s", path, wantHash, actual)
-		}
+	edits, err := parseHashlineEditsArg(args)
+	if err != nil {
+		return "", err
 	}
-	old := strArg(args, "old_text")
-	if old == "" {
-		return "", fmt.Errorf("old_text must not be empty")
-	}
-	src := string(b)
-	count := strings.Count(src, old)
-	if count == 0 {
-		return "", fmt.Errorf("old_text not found")
-	}
-	replaceAll := boolArg(args, "replace_all", false)
-	requireUnique := boolArg(args, "require_unique", false)
-	if requireUnique && !replaceAll && count > 1 {
-		return "", fmt.Errorf("old_text matched %d times in %s; provide more context or set replace_all=true", count, path)
-	}
-	var out string
-	if replaceAll {
-		out = strings.ReplaceAll(src, old, strArg(args, "new_text"))
-	} else {
-		out = strings.Replace(src, old, strArg(args, "new_text"), 1)
+	out, newSnapshot, applied, err := ApplyHashlineEdits(b, strArg(args, "snapshot"), edits)
+	if err != nil {
+		return "", err
 	}
 	perm := info.Mode().Perm()
 	if perm == 0 {
 		perm = 0o644
 	}
-	if err := writeFileAtomic(full, []byte(out), perm); err != nil {
+	if err := writeFileAtomic(full, out, perm); err != nil {
 		return "", err
 	}
-	RecordDiff(path, src, out)
-	if replaceAll {
-		return fmt.Sprintf("edited %s (%d replacements)", path, count), nil
-	}
-	return "edited " + path, nil
+	RecordDiff(path, string(b), string(out))
+	return fmt.Sprintf("edited %s (%d edit(s)) [#%s]", path, applied, newSnapshot), nil
 }
 
 func toolWrite(root string, args map[string]any) (string, error) {
@@ -441,59 +428,169 @@ func resolveExecDetachAfter(args map[string]any, timeout time.Duration) time.Dur
 }
 
 func toolExec(root string, args map[string]any) (string, error) {
-	timeout := timeoutArg(args, 60*time.Second)
-	jobTimeout := DefaultJobTimeout
-	if _, hasExplicit := args["timeout_seconds"].(float64); hasExplicit {
-		jobTimeout = timeout
+	requestedNotify := boolArg(args, "notify", true)
+	notifySession := strArg(args, "notify_session")
+	opHash, _ := ComputeOpHash("muse.exec", root, args)
+	if boolArg(args, "background", false) {
+		snap, err := startExecJobFromArgs(root, args, strArg(args, "approval_id"), opHash)
+		if err != nil {
+			return "", err
+		}
+		if strings.EqualFold(strArg(args, "format"), "json") {
+			b, err := json.Marshal(struct {
+				JobSnapshot
+				Detached bool `json:"detached"`
+			}{JobSnapshot: snap, Detached: true})
+			if err != nil {
+				return "", err
+			}
+			return string(b), nil
+		}
+		notifyTarget := snap.NotifySession
+		if notifyTarget == "" {
+			notifyTarget = "(unset: project default session)"
+		}
+		return fmt.Sprintf("[JOB-STARTED] job_id=%s notify=%v notify_session=%s log=%s\nUse muse.job (action: status|read|kill) if needed.",
+			snap.JobID, snap.Notify, notifyTarget, snap.LogPath), nil
 	}
-	spec, err := parseExecSpec(root, args, timeout)
+
+	rawTimeout, hasTimeoutKey := args["timeout_seconds"].(float64)
+	hasExplicitTimeout := hasTimeoutKey && rawTimeout >= 1
+	parsedTimeout := durationArg(args, "timeout_seconds", 60*time.Second, MaxJobTimeout)
+	detachAfter := resolveExecDetachAfter(args, parsedTimeout)
+	var jobTimeout time.Duration
+	switch {
+	case hasExplicitTimeout:
+		jobTimeout = parsedTimeout
+	case detachAfter <= 0:
+		jobTimeout = 60 * time.Second
+	default:
+		jobTimeout = DefaultJobTimeout
+	}
+	canDetach := detachAfter > 0 && jobTimeout > detachAfter
+	waitWindow := detachAfter
+	if !canDetach {
+		waitWindow = jobTimeout + 5*time.Second
+	}
+
+	idleTimeout := durationArg(args, "idle_timeout_seconds", 0, MaxJobTimeout)
+	execSpecVal, err := parseExecSpec(root, args, jobTimeout)
 	if err != nil {
 		return "", err
 	}
-	detachAfter := resolveExecDetachAfter(args, timeout)
-	res, err := RunExecSpecWithAutoDetach(spec, AutoDetachOpts{
-		Manager:       DefaultJobManager,
-		DetachAfter:   detachAfter,
-		JobTimeout:    jobTimeout,
-		IdleTimeout:   durationArg(args, "idle_timeout_seconds", 0, MaxJobTimeout),
+	// Start with mode="sync" and notify=false so short synchronous runs never
+	// emit a duplicate wake-up notification; MarkAutoDetached flips mode to
+	// "auto_detached" and enables notify atomically only if we exceed waitWindow.
+	snap, err := DefaultJobManager.Start(JobSpec{
+		Exec:          execSpecVal,
 		ProjectRoot:   root,
-		Label:         strArg(args, "label"),
-		Notify:        boolArg(args, "notify", true),
-		NotifySession: strArg(args, "notify_session"),
+		Mode:          JobModeSync,
+		Label:         deriveExecJobLabel(execSpecVal, strArg(args, "label")),
+		Command:       deriveJobCommand(execSpecVal),
+		Cwd:           execSpecVal.Dir,
+		Reason:        strArg(args, "reason"),
+		Scope:         strArg(args, "scope"),
+		Risk:          strArg(args, "risk"),
+		Expected:      strArg(args, "expected"),
+		ApprovalID:    strings.TrimSpace(strArg(args, "approval_id")),
+		OpHash:        strings.TrimSpace(opHash),
+		Timeout:       jobTimeout,
+		IdleTimeout:   idleTimeout,
+		Notify:        false,
+		NotifySession: notifySession,
 	})
 	if err != nil {
 		return "", err
 	}
+
+	finSnap, finished := DefaultJobManager.Wait(snap.JobID, waitWindow)
+	if !finished {
+		detachedSnap, stillRunning := DefaultJobManager.MarkAutoDetached(snap.JobID, requestedNotify)
+		if stillRunning {
+			elapsedLabel := detachAfter.Round(time.Second)
+			if !canDetach {
+				elapsedLabel = waitWindow.Round(time.Second)
+			}
+			msg := fmt.Sprintf("command exceeded %s and was automatically handed off to local job harness (%s); you will be notified on completion", elapsedLabel, detachedSnap.JobID)
+			if !detachedSnap.Notify {
+				msg = fmt.Sprintf("command exceeded %s and was automatically handed off to local job harness (%s)", elapsedLabel, detachedSnap.JobID)
+			}
+			if strings.EqualFold(strArg(args, "format"), "json") {
+				res := map[string]any{
+					"detached":       true,
+					"job_id":         detachedSnap.JobID,
+					"status":         detachedSnap.Status,
+					"log_path":       detachedSnap.LogPath,
+					"notify":         detachedSnap.Notify,
+					"notify_session": detachedSnap.NotifySession,
+					"duration_ms":    detachedSnap.DurationMs,
+					"message":        msg,
+				}
+				if detachedSnap.NotifyWarning != "" {
+					res["notify_warning"] = detachedSnap.NotifyWarning
+				}
+				b, err := json.Marshal(res)
+				if err != nil {
+					return "", err
+				}
+				return string(b), nil
+			}
+			notifyTarget := detachedSnap.NotifySession
+			if notifyTarget == "" {
+				notifyTarget = "(unset: project default session)"
+			}
+			return fmt.Sprintf("[AUTO-DETACHED] job_id=%s notify=%v notify_session=%s log=%s\n%s\nUse muse.job (action: status|read|kill) if needed.",
+				detachedSnap.JobID, detachedSnap.Notify, notifyTarget, detachedSnap.LogPath, msg), nil
+		}
+		finSnap = detachedSnap
+	}
+
+	logRes, readErr := DefaultJobManager.ReadLog(finSnap.JobID, 0, maxCmdOutputBytes, 0)
+	content := ""
+	truncated := finSnap.Truncated
+	if readErr == nil {
+		content = logRes.Content
+		if !logRes.EOF {
+			truncated = true
+		}
+	}
+	exitCode := -1
+	if finSnap.ExitCode != nil {
+		exitCode = *finSnap.ExitCode
+	}
+	timedOut := finSnap.Status == "timeout"
 	if strings.EqualFold(strArg(args, "format"), "json") {
-		b, err := json.Marshal(res)
+		b, err := json.Marshal(map[string]any{
+			"job_id":      finSnap.JobID,
+			"status":      finSnap.Status,
+			"exit_code":   exitCode,
+			"timed_out":   timedOut,
+			"stdout":      content,
+			"duration_ms": finSnap.DurationMs,
+			"log_path":    finSnap.LogPath,
+			"truncated":   truncated,
+		})
 		if err != nil {
 			return "", err
 		}
 		return string(b), nil
 	}
-	if res.Detached {
-		notifyTarget := strArg(args, "notify_session")
-		if notifyTarget == "" {
-			notifyTarget = "(unset: project default session)"
-		}
-		return fmt.Sprintf("[AUTO-DETACHED] job_id=%s notify=%v notify_session=%s log=%s\n%s\nUse muse.job (action: status|read|kill) if needed.",
-			res.JobID, res.Notify, notifyTarget, res.LogPath, res.Message), nil
+	if truncated && readErr == nil && !logRes.EOF {
+		content += fmt.Sprintf("\n…(output truncated at %d bytes; full log at %s)", maxCmdOutputBytes, finSnap.LogPath)
 	}
-	// Legacy plain-text mode: combine stdout + stderr and surface errors.
-	combined := res.Stdout
-	if res.Stderr != "" {
-		if combined != "" && !strings.HasSuffix(combined, "\n") {
-			combined += "\n"
-		}
-		combined += res.Stderr
+	if timedOut {
+		return content, fmt.Errorf("timeout after %s (job_id=%s)", jobTimeout, finSnap.JobID)
 	}
-	if res.TimedOut {
-		return combined, fmt.Errorf("timeout after %s", timeout)
+	if finSnap.Status == "killed" || finSnap.Status == "interrupted" {
+		return content, fmt.Errorf("job %s (job_id=%s)\n%s", finSnap.Status, finSnap.JobID, content)
 	}
-	if res.ExitCode != 0 {
-		return combined, fmt.Errorf("exit status %d\n%s", res.ExitCode, combined)
+	if exitCode != 0 {
+		return content, fmt.Errorf("exit status %d (job_id=%s)\n%s", exitCode, finSnap.JobID, content)
 	}
-	return combined, nil
+	if content == "" {
+		return fmt.Sprintf("[job_id=%s]", finSnap.JobID), nil
+	}
+	return fmt.Sprintf("[job_id=%s]\n%s", finSnap.JobID, content), nil
 }
 
 func deriveExecJobLabel(spec ExecSpec, explicit string) string {
@@ -513,31 +610,8 @@ func deriveExecJobLabel(spec ExecSpec, explicit string) string {
 	return label
 }
 
-func startJobFromArgs(root string, args map[string]any, approvalID, opHash string) (JobSnapshot, error) {
-	timeout := durationArg(args, "timeout_seconds", DefaultJobTimeout, MaxJobTimeout)
-	idleTimeout := durationArg(args, "idle_timeout_seconds", 0, MaxJobTimeout)
-	execSpecVal, err := parseExecSpec(root, args, timeout)
-	if err != nil {
-		return JobSnapshot{}, err
-	}
-	return DefaultJobManager.Start(JobSpec{
-		Exec:          execSpecVal,
-		ProjectRoot:   root,
-		Label:         strArg(args, "label"),
-		ApprovalID:    strings.TrimSpace(approvalID),
-		OpHash:        strings.TrimSpace(opHash),
-		Timeout:       timeout,
-		IdleTimeout:   idleTimeout,
-		Notify:        boolArg(args, "notify", true),
-		NotifySession: strArg(args, "notify_session"),
-	})
-}
-
 func startExecJobFromArgs(root string, args map[string]any, approvalID, opHash string) (JobSnapshot, error) {
-	jobTimeout := DefaultJobTimeout
-	if _, hasExplicit := args["timeout_seconds"].(float64); hasExplicit {
-		jobTimeout = timeoutArg(args, 60*time.Second)
-	}
+	jobTimeout := durationArg(args, "timeout_seconds", DefaultJobTimeout, MaxJobTimeout)
 	idleTimeout := durationArg(args, "idle_timeout_seconds", 0, MaxJobTimeout)
 	execSpecVal, err := parseExecSpec(root, args, jobTimeout)
 	if err != nil {
@@ -546,7 +620,14 @@ func startExecJobFromArgs(root string, args map[string]any, approvalID, opHash s
 	return DefaultJobManager.Start(JobSpec{
 		Exec:          execSpecVal,
 		ProjectRoot:   root,
+		Mode:          JobModeBackground,
 		Label:         deriveExecJobLabel(execSpecVal, strArg(args, "label")),
+		Command:       deriveJobCommand(execSpecVal),
+		Cwd:           execSpecVal.Dir,
+		Reason:        strArg(args, "reason"),
+		Scope:         strArg(args, "scope"),
+		Risk:          strArg(args, "risk"),
+		Expected:      strArg(args, "expected"),
 		ApprovalID:    strings.TrimSpace(approvalID),
 		OpHash:        strings.TrimSpace(opHash),
 		Timeout:       jobTimeout,
@@ -554,71 +635,6 @@ func startExecJobFromArgs(root string, args map[string]any, approvalID, opHash s
 		Notify:        boolArg(args, "notify", true),
 		NotifySession: strArg(args, "notify_session"),
 	})
-}
-
-func startResolvedClosedJob(pol ApprovalPolicy, policyHash, root string, resolved ResolvedClosedJob, args map[string]any, approvalID, opHash string, denyOnPolicy bool) (JobSnapshot, error) {
-	if denyOnPolicy {
-		if resolved.Approval == ModeDeny {
-			return JobSnapshot{}, fmt.Errorf("closed job %q is now denied by policy", resolved.Name)
-		}
-		if ov, ok := pol.Tools["muse.job_run"]; ok && ov.Mode == ModeDeny {
-			return JobSnapshot{}, fmt.Errorf("muse.job_run is now denied by policy")
-		}
-	}
-	label := strings.TrimSpace(strArg(args, "label"))
-	if label == "" {
-		label = resolved.Name
-	}
-	maxConc := 0
-	if pol.ClosedJobs != nil {
-		maxConc = pol.ClosedJobs.MaxConcurrentJobs
-	}
-	_, _, sealedSHA := DefaultApprovalGate.ActiveClosedJobsPolicyWithSeal()
-	return DefaultJobManager.StartOrEnqueue(JobSpec{
-		Exec: ExecSpec{
-			Argv:       resolved.Argv,
-			Dir:        resolved.Cwd,
-			Timeout:    resolved.Timeout,
-			Env:        resolved.Env,
-			ReplaceEnv: len(resolved.Template.EnvAllowlist) > 0,
-		},
-		ProjectRoot:   root,
-		Label:         label,
-		JobName:       resolved.Name,
-		Params:        resolved.Params,
-		Cwd:           resolved.Cwd,
-		PolicyHash:    policyHash,
-		SealedSHA256:  sealedSHA,
-		ApprovalID:    strings.TrimSpace(approvalID),
-		OpHash:        strings.TrimSpace(opHash),
-		TriggerSource: "mcp",
-		Timeout:       resolved.Timeout,
-		IdleTimeout:   resolved.IdleTimeout,
-		Notify:        boolArg(args, "notify", true),
-		NotifySession: strArg(args, "notify_session"),
-	}, maxConc)
-}
-
-func startClosedJobFromArgs(pol ApprovalPolicy, policyHash, root string, args map[string]any, approvalID, opHash string, denyOnPolicy bool) (JobSnapshot, error) {
-	rawParams, _ := args["params"].(map[string]any)
-	resolved, err := ResolveClosedJob(pol, root, strArg(args, "name"), rawParams)
-	if err != nil {
-		return JobSnapshot{}, err
-	}
-	return startResolvedClosedJob(pol, policyHash, root, resolved, args, approvalID, opHash, denyOnPolicy)
-}
-
-func toolJobStart(root string, args map[string]any) (string, error) {
-	opHash, _ := ComputeOpHash("muse.job_start", root, args)
-	snap, err := startJobFromArgs(root, args, strArg(args, "approval_id"), opHash)
-	if err != nil {
-		return "", err
-	}
-	b, err := json.Marshal(snap)
-	if err != nil {
-		return "", err
-	}
-	return string(b), nil
 }
 
 func toolJob(root string, args map[string]any) (string, error) {
@@ -636,20 +652,6 @@ func toolJob(root string, args map[string]any) (string, error) {
 		return "", fmt.Errorf("action is required for muse.job (list|status|read|kill)")
 	default:
 		return "", fmt.Errorf("invalid action %q for muse.job (expected list|status|read|kill)", act)
-	}
-}
-
-func toolJobDraft(root string, args map[string]any) (string, error) {
-	act := draftAction(args)
-	switch act {
-	case "get":
-		return toolJobDraftGet(root, args)
-	case "set":
-		return toolJobDraftSet(root, args)
-	case "":
-		return "", fmt.Errorf("action is required for muse.job_draft (get|set)")
-	default:
-		return "", fmt.Errorf("invalid action %q for muse.job_draft (expected get|set)", act)
 	}
 }
 
@@ -723,91 +725,11 @@ func toolJobKill(root string, args map[string]any) (string, error) {
 func toolJobList(root string, args map[string]any) (string, error) {
 	// Always scope to resolved project root to prevent cross-project job leakage.
 	projFilter := root
-	jobs := DefaultJobManager.List(projFilter, strArg(args, "status"))
+	jobs := DefaultJobManager.ListFiltered(projFilter, strArg(args, "status"), strArg(args, "mode"))
 	if jobs == nil {
 		jobs = []JobSnapshot{}
 	}
 	b, err := json.Marshal(map[string]any{"jobs": jobs})
-	if err != nil {
-		return "", err
-	}
-	return string(b), nil
-}
-
-func toolJobTemplates(root string, args map[string]any) (string, error) {
-	pol := DefaultApprovalGate.ActiveClosedJobsPolicy()
-	list := ListClosedJobTemplates(pol)
-	b, err := json.Marshal(map[string]any{
-		"closed_jobs_enabled": pol.ClosedJobs.IsEnabled(),
-		"templates":           list,
-	})
-	if err != nil {
-		return "", err
-	}
-	return string(b), nil
-}
-
-func toolJobDraftGet(root string, args map[string]any) (string, error) {
-	st := GetClosedJobsState(cfg.EnsureMuseHomeDir())
-	b, err := json.Marshal(map[string]any{
-		"status":               st.Status,
-		"sealed_sha256":        st.SealedSHA256,
-		"has_unsealed_changes": st.HasUnsealedChanges(),
-		"draft":                st.Draft,
-		"diff":                 st.Diff,
-		"issues":               st.Issues,
-		"next_step":            "Ask the user to open /jobs and press s (seal & enable) to activate changes.",
-	})
-	if err != nil {
-		return "", err
-	}
-	return string(b), nil
-}
-
-func toolJobDraftSet(root string, args map[string]any) (string, error) {
-	var doc ClosedJobsDraftDoc
-	var rawSrc []byte
-	var err error
-	if sub, ok := args["doc"].(map[string]any); ok {
-		rawSrc, err = json.Marshal(sub)
-	} else {
-		rawSrc, err = json.Marshal(args)
-	}
-	if err != nil {
-		return "", err
-	}
-	if err := json.Unmarshal(rawSrc, &doc); err != nil {
-		return "", fmt.Errorf("invalid draft schema: %w", err)
-	}
-	dir := cfg.EnsureMuseHomeDir()
-	issues, err := SaveClosedJobsDraft(dir, doc, "agent")
-	if err != nil {
-		b, _ := json.Marshal(map[string]any{"ok": false, "error": err.Error(), "issues": issues})
-		return "", fmt.Errorf("%s", string(b))
-	}
-	st := GetClosedJobsState(dir)
-	b, err := json.Marshal(map[string]any{
-		"ok":                   true,
-		"status":               st.Status,
-		"has_unsealed_changes": st.HasUnsealedChanges(),
-		"diff_count":           len(st.Diff),
-		"issues":               issues,
-		"next_step":            "Draft saved. Ask the user to open /jobs and press s (seal & enable) to activate.",
-	})
-	if err != nil {
-		return "", err
-	}
-	return string(b), nil
-}
-
-func toolJobRun(root string, args map[string]any) (string, error) {
-	pol := DefaultApprovalGate.ActiveClosedJobsPolicy()
-	opHash, _ := ComputeOpHash("muse.job_run", root, args)
-	snap, err := startClosedJobFromArgs(pol, DefaultApprovalGate.ActivePolicyHash(), root, args, strArg(args, "approval_id"), opHash, false)
-	if err != nil {
-		return "", err
-	}
-	b, err := json.Marshal(snap)
 	if err != nil {
 		return "", err
 	}

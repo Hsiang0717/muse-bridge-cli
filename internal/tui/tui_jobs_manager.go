@@ -2,9 +2,9 @@ package tui
 
 // Interactive split-pane /jobs manager overlay inspired by mprocs,
 // process-compose, pui/pueue, and oh-my-pi:
-//   - Left/top pane: selectable job list with status filter (all/running/failed/done)
+//   - Left/top pane: selectable job list with status/mode filter (bg/all/running/failed/done)
 //   - Right/bottom pane: live log tail (follow, scroll, zoom, search) or metadata details
-//   - Safe per-job force-stop (`x`/`K`) with inline confirmation via local admin IPC
+//   - Safe per-job force-stop (`x`/`K`) and bulk clear finished (`c`) with inline confirmation via local admin IPC
 //   - Auto-refreshes on the 2s tick while keeping cursor pinned to the selected job_id
 
 import (
@@ -30,13 +30,31 @@ const (
 	jobViewLog     = 0
 	jobViewDetails = 1
 
+	jobFilterBG      = "bg"
 	jobFilterAll     = "all"
 	jobFilterRunning = "running"
 	jobFilterFailed  = "failed"
 	jobFilterDone    = "done"
 )
 
-var jobFilterOrder = []string{jobFilterAll, jobFilterRunning, jobFilterFailed, jobFilterDone}
+var jobFilterOrder = []string{jobFilterBG, jobFilterAll, jobFilterRunning, jobFilterFailed, jobFilterDone}
+
+func jobFilterLabel(f string) string {
+	switch f {
+	case jobFilterBG:
+		return i18n.T("背景")
+	case jobFilterAll:
+		return i18n.T("全部")
+	case jobFilterRunning:
+		return i18n.T("執行中")
+	case jobFilterFailed:
+		return i18n.T("異常")
+	case jobFilterDone:
+		return i18n.T("已完成")
+	default:
+		return f
+	}
+}
 
 type jobKilledMsg struct {
 	id      string
@@ -44,34 +62,48 @@ type jobKilledMsg struct {
 	err     error
 }
 
+type jobClearedMsg struct {
+	filter  string
+	cleared int
+	err     error
+}
+
 type jobManagerState struct {
-	open           bool
-	openedByID     bool
-	focus          int    // jobPaneList | jobPaneLog
-	viewMode       int    // jobViewLog | jobViewDetails
-	filter         string // all | running | failed | done
-	zoomed         bool
-	follow         bool
-	selectedID     string
-	listIdx        int
-	logOffset      int
-	logLines       []string
-	logForID       string
-	searching      bool
-	searchInput    string
-	searchQuery    string
-	searchMatches  []int
-	searchMatchIdx int
-	confirmKillID  string
-	killing        bool
-	statusMsg      string
-	ctrl           jobsControlState
+	open               bool
+	openedByID         bool
+	focus              int    // jobPaneList | jobPaneLog
+	viewMode           int    // jobViewLog | jobViewDetails
+	filter             string // bg | all | running | failed | done
+	zoomed             bool
+	follow             bool
+	selectedID         string
+	listIdx            int
+	logOffset          int
+	logLines           []string
+	logForID           string
+	searching          bool
+	searchInput        string
+	searchQuery        string
+	searchMatches      []int
+	searchMatchIdx     int
+	confirmKillID      string
+	killing            bool
+	confirmClearFilter string
+	clearing           bool
+	statusMsg          string
 }
 
 func killJobAdminCmd(id string) tea.Cmd {
 	return func() tea.Msg {
 		_, outcome, err := mcp.KillAdminJob(id)
 		return jobKilledMsg{id: id, outcome: outcome, err: err}
+	}
+}
+
+func clearJobsAdminCmd(filter string) tea.Cmd {
+	return func() tea.Msg {
+		n, err := mcp.ClearAdminJobs("", filter)
+		return jobClearedMsg{filter: filter, cleared: n, err: err}
 	}
 }
 
@@ -84,25 +116,12 @@ func (m *tuiModel) openJobManager() {
 	m.jobMgr = jobManagerState{
 		open:   true,
 		focus:  jobPaneList,
-		filter: jobFilterAll,
+		filter: jobFilterBG,
 		follow: true,
-	}
-	m.jobMgr.ctrl = jobsControlState{
-		queue:  readTUIQueue(config.MuseHomeDir()),
-		closed: mcp.GetClosedJobsState(config.MuseHomeDir()),
-		outbox: readTUIOutbox(config.MuseHomeDir()),
-		audit:  mcp.ReadApprovalAuditTail(config.MuseHomeDir(), 50),
-	}
-	m.jobMgr.ctrl = jobsControlState{
-		queue:  readTUIQueue(config.MuseHomeDir()),
-		closed: mcp.GetClosedJobsState(config.MuseHomeDir()),
-		outbox: readTUIOutbox(config.MuseHomeDir()),
-		audit:  mcp.ReadApprovalAuditTail(config.MuseHomeDir(), 50),
 	}
 	m.syncJobManagerAfterRefresh()
 	m.layout()
 	m.refresh()
-	return
 }
 
 func (m *tuiModel) openJobManagerForID(id string) bool {
@@ -139,19 +158,8 @@ func (m *tuiModel) filteredJobs() []tuiJob {
 	}
 	var out []tuiJob
 	for _, j := range m.jobs {
-		switch f {
-		case jobFilterRunning:
-			if j.Status == "running" {
-				out = append(out, j)
-			}
-		case jobFilterFailed:
-			if j.Status == "failed" || j.Status == "timeout" || j.Status == "killed" || j.Status == "interrupted" || j.Stalled {
-				out = append(out, j)
-			}
-		case jobFilterDone:
-			if j.Status == "done" {
-				out = append(out, j)
-			}
+		if mcp.MatchesJobFilter(j.Status, j.Mode, j.Stalled, f) {
+			out = append(out, j)
 		}
 	}
 	return out
@@ -259,10 +267,10 @@ func (m tuiModel) jobManagerLogBodyRows() int {
 	h := max(m.view.Height(), 4)
 	w := m.jobManagerWidth()
 	if m.jobMgr.zoomed || w >= 84 {
-		return max(h-4, 1)
+		return max(h-3, 1)
 	}
-	listH := max((h-4)*2/5, 2)
-	return max(h-4-listH-1, 1)
+	listH := max((h-3)*2/5, 2)
+	return max(h-3-listH-1, 1)
 }
 
 func padToWidth(s string, width int) string {
@@ -315,6 +323,22 @@ func (m *tuiModel) handleJobKilledMsg(msg jobKilledMsg) tea.Cmd {
 	return jobsCmd()
 }
 
+func (m *tuiModel) handleJobClearedMsg(msg jobClearedMsg) tea.Cmd {
+	m.jobMgr.clearing = false
+	m.jobMgr.confirmClearFilter = ""
+	if msg.err != nil {
+		m.jobMgr.statusMsg = i18n.Tf("清除任務失敗: %s", msg.err.Error())
+		m.setNotice(m.jobMgr.statusMsg)
+	} else {
+		m.jobMgr.statusMsg = i18n.Tf("已清除 %d 筆已結束任務（%s）", msg.cleared, jobFilterLabel(msg.filter))
+		m.setNotice(m.jobMgr.statusMsg)
+	}
+	m.jobs = readTUIJobs(config.MuseHomeDir())
+	m.syncJobManagerAfterRefresh()
+	m.refresh()
+	return jobsCmd()
+}
+
 func (m *tuiModel) selectJobAt(idx int) {
 	list := m.filteredJobs()
 	if len(list) == 0 {
@@ -325,6 +349,7 @@ func (m *tuiModel) selectJobAt(idx int) {
 	m.jobMgr.selectedID = list[idx].ID
 	m.jobMgr.follow = true
 	m.jobMgr.confirmKillID = ""
+	m.jobMgr.confirmClearFilter = ""
 	m.reloadSelectedJobLog()
 }
 
@@ -335,9 +360,6 @@ func (m *tuiModel) handleJobManagerKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	key := msg.String()
 	if key == "ctrl+c" {
 		return true, tea.Quit
-	}
-	if handled, cmd := m.handleJobsControlKey(key, msg); handled {
-		return true, cmd
 	}
 
 	// Inline log search input mode.
@@ -388,10 +410,29 @@ func (m *tuiModel) handleJobManagerKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		return true, nil
 	}
 
+	// Inline clear-finished confirmation mode.
+	if m.jobMgr.confirmClearFilter != "" {
+		switch key {
+		case "y", "Y", "enter":
+			filter := m.jobMgr.confirmClearFilter
+			m.jobMgr.confirmClearFilter = ""
+			m.jobMgr.clearing = true
+			m.jobMgr.statusMsg = i18n.Tf("正在清除已結束任務（%s）…", jobFilterLabel(filter))
+			m.refresh()
+			return true, clearJobsAdminCmd(filter)
+		case "n", "N", "esc":
+			m.jobMgr.confirmClearFilter = ""
+			m.jobMgr.statusMsg = ""
+			m.refresh()
+			return true, nil
+		}
+		return true, nil
+	}
+
 	list := m.filteredJobs()
 	page := m.jobManagerLogBodyRows()
 	// Clear transient status banner on the next interaction so key hints return.
-	if key != "r" && key != "R" && key != "x" && key != "K" {
+	if key != "r" && key != "R" && key != "x" && key != "K" && key != "c" && key != "C" {
 		m.jobMgr.statusMsg = ""
 	}
 	switch key {
@@ -462,11 +503,28 @@ func (m *tuiModel) handleJobManagerKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 			m.jobMgr.filter = jobFilterOrder[(cur+1)%len(jobFilterOrder)]
 			m.jobMgr.listIdx = 0
 			m.jobMgr.selectedID = ""
+			m.jobMgr.confirmClearFilter = ""
 			m.syncJobManagerAfterRefresh()
 		} else {
 			m.jobMgr.follow = !m.jobMgr.follow
 			if m.jobMgr.follow {
 				m.jobMgr.logOffset = max(len(m.jobMgr.logLines)-page, 0)
+			}
+		}
+	case "c", "C":
+		if m.jobMgr.filter == jobFilterRunning {
+			m.jobMgr.statusMsg = i18n.T("執行中的任務無法清除")
+		} else {
+			finishedCount := 0
+			for _, j := range list {
+				if j.Status != "running" {
+					finishedCount++
+				}
+			}
+			if finishedCount == 0 {
+				m.jobMgr.statusMsg = i18n.T("沒有可清除的已結束任務")
+			} else {
+				m.jobMgr.confirmClearFilter = m.jobMgr.filter
 			}
 		}
 	case "r", "R":
@@ -570,7 +628,7 @@ func (m *tuiModel) handleJobManagerMouse(msg tea.MouseMsg) (bool, tea.Cmd) {
 	w := m.jobManagerWidth()
 	wide := w >= 84 && !m.jobMgr.zoomed
 	leftW := max(min(w*38/100, 44), 28)
-	bodyStart := m.bodyTop() + 3
+	bodyStart := m.bodyTop() + 2
 
 	switch ev.Button {
 	case tea.MouseWheelUp, tea.MouseWheelDown:
@@ -618,15 +676,24 @@ func (m tuiModel) jobDetailsLines(j tuiJob, now time.Time) []string {
 	if j.ExitCode != nil {
 		exitStr = fmt.Sprintf("%d", *j.ExitCode)
 	}
+	modeLabel := j.Mode
+	if modeLabel == "" {
+		modeLabel = mcp.JobModeBackground + " (legacy)"
+	}
+	redact := config.RedactSensitiveOutput
 	lines := []string{
 		fmt.Sprintf("job_id:       %s", j.ID),
 		fmt.Sprintf("status:       %s %s", jobStatusIcon(j.Status), j.Status),
+		fmt.Sprintf("mode:         %s", redact(modeLabel)),
 		fmt.Sprintf("exit_code:    %s", exitStr),
 		fmt.Sprintf("duration:     %s", j.elapsed(now)),
 		fmt.Sprintf("pid:          %d", j.PID),
 	}
+	if j.Command != "" {
+		lines = append(lines, "command:      "+redact(j.Command))
+	}
 	if j.JobName != "" {
-		lines = append(lines, fmt.Sprintf("job_name:     %s (closed job)", j.JobName))
+		lines = append(lines, fmt.Sprintf("job_name:     %s", redact(j.JobName)))
 	}
 	if len(j.Params) > 0 {
 		keys := make([]string, 0, len(j.Params))
@@ -636,15 +703,27 @@ func (m tuiModel) jobDetailsLines(j tuiJob, now time.Time) []string {
 		sort.Strings(keys)
 		var parts []string
 		for _, k := range keys {
-			parts = append(parts, fmt.Sprintf("%s=%s", k, j.Params[k]))
+			parts = append(parts, fmt.Sprintf("%s=%s", k, redact(j.Params[k])))
 		}
 		lines = append(lines, "params:       "+strings.Join(parts, ", "))
 	}
 	if j.Project != "" {
-		lines = append(lines, "project:      "+j.Project)
+		lines = append(lines, "project:      "+redact(j.Project))
 	}
 	if j.Cwd != "" {
-		lines = append(lines, "cwd:          "+j.Cwd)
+		lines = append(lines, "cwd:          "+redact(j.Cwd))
+	}
+	if j.Reason != "" {
+		lines = append(lines, "reason:       "+redact(j.Reason))
+	}
+	if j.Scope != "" {
+		lines = append(lines, "scope:        "+redact(j.Scope))
+	}
+	if j.Risk != "" {
+		lines = append(lines, "risk:         "+redact(j.Risk))
+	}
+	if j.Expected != "" {
+		lines = append(lines, "expected:     "+redact(j.Expected))
 	}
 	lines = append(lines, fmt.Sprintf("started_at:   %s", j.StartedAt.Format(time.RFC3339)))
 	if !j.FinishedAt.IsZero() {
@@ -658,10 +737,17 @@ func (m tuiModel) jobDetailsLines(j tuiJob, now time.Time) []string {
 		lines = append(lines, "stalled:      true")
 	}
 	if j.NotifyStatus != "" {
-		lines = append(lines, "notify:       "+j.NotifyStatus+" ("+j.NotifySession+")")
+		notifyLine := "notify_status: " + redact(j.NotifyStatus)
+		if j.NotifySession != "" {
+			notifyLine += " (" + redact(j.NotifySession) + ")"
+		}
+		lines = append(lines, notifyLine)
+	}
+	if j.NotifyError != "" {
+		lines = append(lines, "notify_error: "+redact(j.NotifyError))
 	}
 	if j.ApprovalID != "" {
-		lines = append(lines, "approval_id:  "+j.ApprovalID)
+		lines = append(lines, "approval_id:  "+redact(j.ApprovalID))
 	}
 	if j.PolicyHash != "" {
 		ph := j.PolicyHash
@@ -670,7 +756,7 @@ func (m tuiModel) jobDetailsLines(j tuiJob, now time.Time) []string {
 		}
 		lines = append(lines, "policy_hash:  "+ph)
 	}
-	lines = append(lines, "log_path:     "+j.LogPath)
+	lines = append(lines, "log_path:     "+redact(j.LogPath))
 	return lines
 }
 
@@ -773,9 +859,6 @@ func (m tuiModel) renderJobInspectorPane(j *tuiJob, w, h int, now time.Time) []s
 func (m tuiModel) jobManagerView() string {
 	h := max(m.view.Height(), 4)
 	w := m.jobManagerWidth()
-	if m.jobMgr.ctrl.tab != jobsTabJobs {
-		return m.renderJobsControlView(w, h)
-	}
 	now := time.Now()
 	list := m.filteredJobs()
 	var selPtr *tuiJob
@@ -791,7 +874,7 @@ func (m tuiModel) jobManagerView() string {
 		}
 	}
 	title := brandBadgeStyle.Render("✦ " + i18n.T("/jobs 任務管理"))
-	title += " " + subtleStyle.Render(fmt.Sprintf("(%d · ▶ %d · %s)", len(list), runningCount, m.jobMgr.filter))
+	title += " " + subtleStyle.Render(fmt.Sprintf("(%d · ▶ %d · %s)", len(list), runningCount, jobFilterLabel(m.jobMgr.filter)))
 	if m.jobMgr.zoomed {
 		title += " " + accentStyle.Render("[ZOOM]")
 	}
@@ -808,19 +891,19 @@ func (m tuiModel) jobManagerView() string {
 	switch {
 	case m.jobMgr.confirmKillID != "":
 		hint = warnStyle.Render(i18n.Tf("確認強制停止 %s？[y/Enter] 確定 · [n/Esc] 取消", m.jobMgr.confirmKillID))
+	case m.jobMgr.confirmClearFilter != "":
+		hint = warnStyle.Render(i18n.Tf("確認清除符合「%s」的已結束任務？[y/Enter] 確定 · [n/Esc] 取消", jobFilterLabel(m.jobMgr.confirmClearFilter)))
 	case m.jobMgr.searching:
 		hint = accentStyle.Render(i18n.T("搜尋 log: ") + m.jobMgr.searchInput + "█")
 	case m.jobMgr.searchQuery != "":
 		hint = subtleStyle.Render(i18n.Tf("搜尋 %q (%d 筆) · n/N 跳轉 · Esc 清除", m.jobMgr.searchQuery, len(m.jobMgr.searchMatches)))
 	default:
-		if mh, ok := m.jobsControlModalHint(w); ok {
-			hint = mh
-		} else if m.jobMgr.statusMsg != "" {
+		if m.jobMgr.statusMsg != "" {
 			hint = noticeStyle.Render(m.jobMgr.statusMsg)
 		} else if m.jobMgr.focus == jobPaneList {
-			hint = subtleStyle.Render(i18n.T("s 封存啟用 · u 解封停用 · t 手動觸發 · x/K 停/取消 · a 確認回條 · m 進階 · q/Esc 關"))
+			hint = subtleStyle.Render(i18n.T("↑↓ 選 · Enter/→/Tab log · i 詳情 · f 篩選 · c 清除 · z 放大 · x 停止 · r 刷新 · Esc 關閉"))
 		} else {
-			hint = subtleStyle.Render(i18n.T("↑↓/Space 捲 · ←/Tab 清單 · s 封存啟用 · t 觸發 · / 搜 · x/K 停 · m 進階 · q/Esc 關"))
+			hint = subtleStyle.Render(i18n.T("↑↓/PgUp/PgDn 捲 · ←/Tab 清單 · f 追尾 · i 詳情 · c 清除 · z 放大 · / 搜尋 · x 停止 · Esc 關閉"))
 		}
 	}
 
@@ -841,11 +924,10 @@ func (m tuiModel) jobManagerView() string {
 
 	rows := []string{
 		padToWidth(title, w),
-		m.jobsStatusBanner(w),
 		padToWidth("  "+hint, w),
 	}
 
-	bodyH := max(h-4, 1)
+	bodyH := max(h-3, 1)
 	if m.jobMgr.zoomed {
 		rows = append(rows, labeledDivider(rightTitle, w, true))
 		rows = append(rows, m.renderJobInspectorPane(selPtr, w, bodyH, now)...)

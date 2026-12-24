@@ -65,17 +65,23 @@ func TestToolExecArgvStdinCwdAndStructuredJSON(t *testing.T) {
 		t.Fatalf("expected root escape error, got %v", err)
 	}
 
-	// 3. Structured JSON separates stdout/stderr and returns exit_code with err==nil.
+	// 3. Structured JSON returns job_id, merged stdout/stderr log output, and exit_code with err==nil.
 	cmdStr := "echo out-line; echo err-line >&2; exit 7"
 	if runtime.GOOS == "windows" {
 		cmdStr = "echo out-line & echo err-line 1>&2 & exit /b 7"
 	}
-	// Approve chained shell exec explicitly via balanced policy normal/safe override?
-	// Test ExecResult directly via approval flow by allowing routine/high_risk in this unit test.
 	pol := DefaultApprovalPolicy([]cfg.Project{{Name: filepath.Base(dir), Path: dir}}, dir)
 	pol.Categories.Exec.HighRisk = ModeAllow
 	pol.Categories.Exec.RoutineChange = ModeAllow
 	DefaultApprovalGate.SetPolicyForTest(pol)
+
+	jm := NewJobManager(t.TempDir())
+	oldJM := DefaultJobManager
+	DefaultJobManager = jm
+	t.Cleanup(func() {
+		jm.StopAll()
+		DefaultJobManager = oldJM
+	})
 
 	raw, err := CallTool("muse.exec", testExecDecl(map[string]any{
 		"command": cmdStr,
@@ -85,18 +91,30 @@ func TestToolExecArgvStdinCwdAndStructuredJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("format=json should not fail on non-zero exit, got err: %v", err)
 	}
-	var res ExecResult
+	var res struct {
+		JobID      string `json:"job_id"`
+		Status     string `json:"status"`
+		ExitCode   int    `json:"exit_code"`
+		TimedOut   bool   `json:"timed_out"`
+		Stdout     string `json:"stdout"`
+		DurationMs int64  `json:"duration_ms"`
+		LogPath    string `json:"log_path"`
+		Truncated  bool   `json:"truncated"`
+	}
 	if err := json.Unmarshal([]byte(raw), &res); err != nil {
-		t.Fatalf("unmarshal ExecResult: %v (raw=%q)", err, raw)
+		t.Fatalf("unmarshal exec json: %v (raw=%q)", err, raw)
+	}
+	if res.JobID == "" || res.LogPath == "" {
+		t.Fatalf("expected job_id and log_path in exec result: %+v", res)
+	}
+	if _, ok := jm.Get(res.JobID); !ok {
+		t.Fatalf("expected job %s recorded in DefaultJobManager", res.JobID)
 	}
 	if res.ExitCode != 7 {
 		t.Fatalf("exit_code = %d, want 7", res.ExitCode)
 	}
-	if !strings.Contains(res.Stdout, "out-line") {
-		t.Fatalf("stdout missing out-line: %q", res.Stdout)
-	}
-	if !strings.Contains(res.Stderr, "err-line") {
-		t.Fatalf("stderr missing err-line: %q", res.Stderr)
+	if !strings.Contains(res.Stdout, "out-line") || !strings.Contains(res.Stdout, "err-line") {
+		t.Fatalf("stdout missing out-line/err-line: %q", res.Stdout)
 	}
 
 	// 4. Argv + stdin (Unix/Linux test runner uses `cat`).
@@ -113,25 +131,50 @@ func TestToolExecArgvStdinCwdAndStructuredJSON(t *testing.T) {
 		if err := json.Unmarshal([]byte(rawArgv), &argvRes); err != nil {
 			t.Fatal(err)
 		}
-		if argvRes.ExitCode != 0 || argvRes.Stdout != "hello-from-stdin\n" {
+		if argvRes.JobID == "" || argvRes.ExitCode != 0 || argvRes.Stdout != "hello-from-stdin\n" {
 			t.Fatalf("unexpected argv result: %+v", argvRes)
 		}
 	}
 }
 
-func TestToolReadEditHashAndAtomicSafety(t *testing.T) {
+func TestToolReadEditHashlineEndToEnd(t *testing.T) {
 	dir := t.TempDir()
 	withTempConfig(t, dir)
 	withServeRoot(t, dir)
 
+	orig := "alpha\nbeta\nalpha\n"
 	if _, err := CallTool("muse.write", map[string]any{
 		"path":    "doc.txt",
-		"content": "alpha\nbeta\nalpha\n",
+		"content": orig,
 	}); err != nil {
 		t.Fatalf("write failed: %v", err)
 	}
 
-	raw, err := CallTool("muse.read", map[string]any{
+	// 1. Default muse.read returns hashline format with snapshot header + LINE:HASH|content.
+	hashOut, err := CallTool("muse.read", map[string]any{"path": "doc.txt"})
+	if err != nil {
+		t.Fatalf("default read failed: %v", err)
+	}
+	wantSnap := HashlineSnapshot([]byte(orig))
+	wantHeader := "[doc.txt#" + wantSnap + "]"
+	if !strings.HasPrefix(hashOut, wantHeader+"\n") {
+		t.Fatalf("default read missing hashline header %q: %q", wantHeader, hashOut)
+	}
+	h1 := "1:" + HashlineLineHash("alpha")
+	h2 := "2:" + HashlineLineHash("beta")
+	h3 := "3:" + HashlineLineHash("alpha")
+	if !strings.Contains(hashOut, h1+"|alpha") || !strings.Contains(hashOut, h2+"|beta") || !strings.Contains(hashOut, h3+"|alpha") {
+		t.Fatalf("default read missing expected hashline entries: %q", hashOut)
+	}
+
+	// 2. raw=true returns unannotated plain text.
+	rawOut, err := CallTool("muse.read", map[string]any{"path": "doc.txt", "raw": true})
+	if err != nil || rawOut != orig {
+		t.Fatalf("raw read mismatch: got=%q want=%q err=%v", rawOut, orig, err)
+	}
+
+	// 3. format="json" includes sha256, snapshot, total_lines, and clean content.
+	rawJSON, err := CallTool("muse.read", map[string]any{
 		"path":   "doc.txt",
 		"format": "json",
 	})
@@ -140,53 +183,67 @@ func TestToolReadEditHashAndAtomicSafety(t *testing.T) {
 	}
 	var meta struct {
 		SHA256     string `json:"sha256"`
+		Snapshot   string `json:"snapshot"`
 		TotalLines int    `json:"total_lines"`
 		Content    string `json:"content"`
 	}
-	if err := json.Unmarshal([]byte(raw), &meta); err != nil {
+	if err := json.Unmarshal([]byte(rawJSON), &meta); err != nil {
 		t.Fatal(err)
 	}
-	if len(meta.SHA256) != 64 || meta.TotalLines != 4 {
+	if len(meta.SHA256) != 64 || meta.Snapshot != wantSnap || meta.TotalLines != 4 || meta.Content != orig {
 		t.Fatalf("unexpected read metadata: %+v", meta)
 	}
 
-	// Wrong hash must fail without mutating the file.
+	// 4. Stale snapshot must fail without mutating the file.
 	if _, err := CallTool("muse.edit", map[string]any{
 		"path":     "doc.txt",
-		"old_text": "beta",
-		"new_text": "BETA",
-		"if_match": "0000000000000000000000000000000000000000000000000000000000000000",
-	}); err == nil || !strings.Contains(err.Error(), "hash mismatch") {
-		t.Fatalf("expected hash mismatch error, got %v", err)
+		"snapshot": "0000",
+		"edits": []any{
+			map[string]any{"op": "replace", "start": h2, "lines": []any{"BETA"}},
+		},
+	}); err == nil || !strings.Contains(err.Error(), "snapshot mismatch") {
+		t.Fatalf("expected snapshot mismatch error, got %v", err)
 	}
 
-	// require_unique rejects ambiguous match.
+	// 5. Bad line hash must fail without mutating the file.
+	badHash := "2:00"
+	if HashlineLineHash("beta") == "00" {
+		badHash = "2:ff"
+	}
 	if _, err := CallTool("muse.edit", map[string]any{
-		"path":           "doc.txt",
-		"old_text":       "alpha",
-		"new_text":       "ALPHA",
-		"if_match":       meta.SHA256,
-		"require_unique": true,
-	}); err == nil || !strings.Contains(err.Error(), "matched 2 times") {
-		t.Fatalf("expected unique match error, got %v", err)
+		"path":     "doc.txt",
+		"snapshot": meta.Snapshot,
+		"edits": []any{
+			map[string]any{"op": "replace", "start": badHash, "lines": []any{"BETA"}},
+		},
+	}); err == nil || !strings.Contains(err.Error(), "anchor mismatch") {
+		t.Fatalf("expected anchor mismatch error, got %v", err)
+	}
+	if cur, _ := os.ReadFile(filepath.Join(dir, "doc.txt")); string(cur) != orig {
+		t.Fatalf("rejected edits mutated file: %q", string(cur))
 	}
 
-	// replace_all with valid if_match succeeds atomically.
+	// 6. Valid atomic multi-edit with matching snapshot succeeds and updates snapshot.
 	out, err := CallTool("muse.edit", map[string]any{
-		"path":        "doc.txt",
-		"old_text":    "alpha",
-		"new_text":    "ALPHA",
-		"if_match":    meta.SHA256,
-		"replace_all": true,
+		"path":     "doc.txt",
+		"snapshot": meta.Snapshot,
+		"edits": []any{
+			map[string]any{"op": "replace", "start": h1, "lines": []any{"ALPHA"}},
+			map[string]any{"op": "replace", "start": h3, "lines": []any{"ALPHA"}},
+		},
 	})
-	if err != nil || !strings.Contains(out, "2 replacements") {
-		t.Fatalf("replace_all failed: out=%q err=%v", out, err)
+	if err != nil || !strings.Contains(out, "2 edit(s)") {
+		t.Fatalf("hashline edit failed: out=%q err=%v", out, err)
+	}
+	wantEdited := "ALPHA\nbeta\nALPHA\n"
+	if !strings.Contains(out, "[#"+HashlineSnapshot([]byte(wantEdited))+"]") {
+		t.Fatalf("edit output missing updated snapshot: %q", out)
 	}
 	gotBytes, err := os.ReadFile(filepath.Join(dir, "doc.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(gotBytes) != "ALPHA\nbeta\nALPHA\n" {
+	if string(gotBytes) != wantEdited {
 		t.Fatalf("unexpected edited content: %q", string(gotBytes))
 	}
 	entries, _ := os.ReadDir(dir)
@@ -194,6 +251,176 @@ func TestToolReadEditHashAndAtomicSafety(t *testing.T) {
 		if strings.HasPrefix(e.Name(), ".muse-atomic-") {
 			t.Fatalf("leftover atomic temp file: %s", e.Name())
 		}
+	}
+}
+
+func TestToolExecShortCommandJobNoDuplicateNotify(t *testing.T) {
+	dir := t.TempDir()
+	withTempConfig(t, dir)
+	withServeRoot(t, dir)
+
+	jm := NewJobManager(t.TempDir())
+	oldJM := DefaultJobManager
+	DefaultJobManager = jm
+	t.Cleanup(func() {
+		jm.StopAll()
+		DefaultJobManager = oldJM
+	})
+
+	notified := make(chan string, 4)
+	jm.notifyFn = func(projectRoot, sessionTarget, text string) error {
+		notified <- text
+		return nil
+	}
+
+	out, err := CallTool("muse.exec", testExecDecl(map[string]any{
+		"command":        "echo short-ok",
+		"notify":         true,
+		"notify_session": "sess-short-1",
+	}))
+	if err != nil {
+		t.Fatalf("short muse.exec failed: %v", err)
+	}
+	if !strings.HasPrefix(out, "[job_id=job-") || !strings.Contains(out, "short-ok") {
+		t.Fatalf("expected [job_id=...] prefix and output, got %q", out)
+	}
+	jobs := jm.List(dir, "")
+	if len(jobs) != 1 {
+		t.Fatalf("expected exactly 1 job record, got %d", len(jobs))
+	}
+	if jobs[0].Status != "done" || jobs[0].Notify || jobs[0].NotifyStatus != "disabled" {
+		t.Fatalf("short sync job should be done with notify disabled: %+v", jobs[0])
+	}
+	select {
+	case msg := <-notified:
+		t.Fatalf("short synchronous muse.exec must not emit duplicate notification, got %q", msg)
+	case <-time.After(150 * time.Millisecond):
+	}
+}
+
+func TestToolExecBackgroundRequiresAskAndReturnsImmediately(t *testing.T) {
+	dir := t.TempDir()
+	withTempConfig(t, dir)
+	withServeRoot(t, dir)
+
+	jm := NewJobManager(t.TempDir())
+	oldJM := DefaultJobManager
+	DefaultJobManager = jm
+	t.Cleanup(func() {
+		jm.StopAll()
+		DefaultJobManager = oldJM
+	})
+
+	notified := make(chan string, 4)
+	jm.notifyFn = func(projectRoot, sessionTarget, text string) error {
+		notified <- text
+		return nil
+	}
+
+	// 1. With categories.exec.background=ask, an otherwise-allowed command requires ask + no grant when background=true.
+	bgPol := DefaultApprovalPolicy([]cfg.Project{{Name: "p", Path: dir}}, dir)
+	bgPol.Categories.Exec.Background = BgExecAsk
+	DefaultApprovalGate.SetPolicyForTest(bgPol)
+	allowArgs := testExecDecl(map[string]any{
+		"command":        "echo bg-ok",
+		"background":     true,
+		"notify_session": "sess-bg-1",
+	})
+	_, err := CallTool("muse.exec", allowArgs)
+	if err == nil {
+		t.Fatal("background=true must default to approval_required")
+	}
+	var ae ApprovalError
+	if jerr := json.Unmarshal([]byte(err.Error()), &ae); jerr != nil {
+		t.Fatalf("expected ApprovalError JSON, got %q", err.Error())
+	}
+	if ae.Code != "approval_required" || ae.RuleID != "exec.background" {
+		t.Fatalf("unexpected background approval error: %+v", ae)
+	}
+	pend := DefaultApprovalGate.ListPending()
+	if len(pend) != 1 || pend[0].AllowGrant || pend[0].AllowPersistent {
+		t.Fatalf("background exec pending item must disallow grants: %+v", pend)
+	}
+
+	// 2. Direct toolExec (post-approval execution) returns immediately with job_id.
+	sleepCmd := "sleep 5"
+	if runtime.GOOS == "windows" {
+		sleepCmd = "ping -n 6 127.0.0.1 >nul"
+	}
+	args := testExecDecl(map[string]any{
+		"command":        sleepCmd,
+		"background":     true,
+		"notify_session": "sess-bg-1",
+	})
+	start := time.Now()
+	out, err := toolExec(dir, args)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("toolExec background failed: %v", err)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("background exec should return immediately, took %s", elapsed)
+	}
+	if !strings.HasPrefix(out, "[JOB-STARTED] job_id=job-") {
+		t.Fatalf("unexpected background exec response: %q", out)
+	}
+	jobs := jm.List(dir, "")
+	if len(jobs) != 1 || !jobs[0].Notify || jobs[0].NotifySession != "sess-bg-1" {
+		t.Fatalf("unexpected background job snapshot: %+v", jobs)
+	}
+	_, _ = jm.Kill(jobs[0].JobID)
+}
+
+func TestToolExecAutoDetachReturnsTagAndNotifies(t *testing.T) {
+	dir := t.TempDir()
+	withTempConfig(t, dir)
+	withServeRoot(t, dir)
+
+	jm := NewJobManager(t.TempDir())
+	oldJM := DefaultJobManager
+	DefaultJobManager = jm
+	jm.notifyTTL = 2 * time.Second
+	jm.retryDelays = []time.Duration{20 * time.Millisecond}
+	t.Cleanup(func() {
+		jm.StopAll()
+		DefaultJobManager = oldJM
+	})
+
+	notified := make(chan string, 4)
+	jm.notifyFn = func(projectRoot, sessionTarget, text string) error {
+		notified <- text
+		return nil
+	}
+
+	cmdStr := "echo before; sleep 0.6; echo after"
+	if runtime.GOOS == "windows" {
+		cmdStr = "echo before & ping -n 2 127.0.0.1 >nul & echo after"
+	}
+	pol := DefaultApprovalPolicy([]cfg.Project{{Name: filepath.Base(dir), Path: dir}}, dir)
+	pol.Categories.Exec.HighRisk = ModeAllow
+	pol.Categories.Exec.RoutineChange = ModeAllow
+	DefaultApprovalGate.SetPolicyForTest(pol)
+
+	out, err := CallTool("muse.exec", testExecDecl(map[string]any{
+		"command":              cmdStr,
+		"detach_after_seconds": float64(0.15),
+		"timeout_seconds":      float64(10),
+		"notify":               true,
+		"notify_session":       "sess-detach-1",
+	}))
+	if err != nil {
+		t.Fatalf("auto-detach muse.exec failed: %v", err)
+	}
+	if !strings.HasPrefix(out, "[AUTO-DETACHED] job_id=job-") || !strings.Contains(out, "notify=true") {
+		t.Fatalf("expected [AUTO-DETACHED] response with notify=true, got %q", out)
+	}
+	select {
+	case msg := <-notified:
+		if !strings.Contains(msg, "[MUSE-JOB-EVENT]") || !strings.Contains(msg, "status=done") {
+			t.Fatalf("unexpected auto-detach notification: %q", msg)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for auto-detach completion notification")
 	}
 }
 
@@ -341,58 +568,13 @@ func TestJobManagerNotifyRetryAndExpiry(t *testing.T) {
 	t.Fatalf("expected notify_status=sent, got %+v", s)
 }
 
-func TestToolBatchAndAdminJobs(t *testing.T) {
+func TestAdminJobsEndpoint(t *testing.T) {
 	dir := t.TempDir()
 	withTempConfig(t, dir)
 	withServeRoot(t, dir)
 	withServeToken(t, "test-secret-token-123456")
 
-	// 1. Multi-op batch succeeds sequentially.
-	raw, err := CallTool("muse.batch", map[string]any{
-		"ops": []any{
-			map[string]any{"id": "w1", "tool": "muse.write", "args": map[string]any{"path": "b.txt", "content": "one two"}},
-			map[string]any{"id": "e1", "tool": "muse.edit", "args": map[string]any{"path": "b.txt", "old_text": "two", "new_text": "TWO"}},
-			map[string]any{"id": "r1", "tool": "muse.read", "args": map[string]any{"path": "b.txt"}},
-		},
-	})
-	if err != nil {
-		t.Fatalf("batch failed: %v", err)
-	}
-	var resp BatchResponse
-	if err := json.Unmarshal([]byte(raw), &resp); err != nil {
-		t.Fatal(err)
-	}
-	if !resp.OK || resp.Completed != 3 || resp.Results[2].Result != "one TWO" {
-		t.Fatalf("unexpected batch response: %+v", resp)
-	}
-
-	// 2. stop_on_error halts cleanly and reports ok=false with err==nil.
-	rawErr, err := CallTool("muse.batch", map[string]any{
-		"stop_on_error": true,
-		"ops": []any{
-			map[string]any{"tool": "muse.read", "args": map[string]any{"path": "missing.txt"}},
-			map[string]any{"tool": "muse.read", "args": map[string]any{"path": "b.txt"}},
-		},
-	})
-	if err != nil {
-		t.Fatalf("batch with op error should return structured response, got err: %v", err)
-	}
-	var errResp BatchResponse
-	if err := json.Unmarshal([]byte(rawErr), &errResp); err != nil {
-		t.Fatal(err)
-	}
-	if errResp.OK || errResp.Completed != 1 {
-		t.Fatalf("expected stop_on_error to stop at 1, got %+v", errResp)
-	}
-
-	// 3. Nested muse.batch is rejected.
-	if _, err := CallTool("muse.batch", map[string]any{
-		"ops": []any{map[string]any{"tool": "muse.batch", "args": map[string]any{}}},
-	}); err == nil {
-		t.Fatal("expected nested muse.batch to fail")
-	}
-
-	// 4. /admin/jobs enforces admin bearer auth and returns JSON.
+	// /admin/jobs enforces admin bearer auth and returns JSON.
 	withAdminToken(t, "test-secret-token-123456")
 	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/admin/jobs", nil)
 	rec := httptest.NewRecorder()
@@ -481,11 +663,8 @@ func TestWindowsNativePwshUTF8AndBatchGuard(t *testing.T) {
 	if res.ExitCode != 3 {
 		t.Fatalf("exit_code = %d, want 3", res.ExitCode)
 	}
-	if !strings.Contains(res.Stdout, "測試UTF8-OK") {
-		t.Fatalf("stdout missing CJK UTF-8 text: %q", res.Stdout)
-	}
-	if !strings.Contains(res.Stderr, "err-中文") {
-		t.Fatalf("stderr missing CJK UTF-8 text: %q", res.Stderr)
+	if !strings.Contains(res.Stdout, "測試UTF8-OK") || !strings.Contains(res.Stdout, "err-中文") {
+		t.Fatalf("stdout missing CJK UTF-8 stdout/stderr text: %q", res.Stdout)
 	}
 
 	// 2. .cmd file with newline in argv must be rejected by validateArgvSafety.

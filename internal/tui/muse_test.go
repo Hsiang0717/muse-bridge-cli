@@ -87,9 +87,13 @@ func TestProjectSwitchAndServeRoot(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir2, "hello.txt"), []byte("hi"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, err := mcp.CallTool("muse.read", map[string]any{"path": "hello.txt"})
+	out, err := mcp.CallTool("muse.read", map[string]any{"path": "hello.txt", "raw": true})
 	if err != nil || out != "hi" {
 		t.Fatalf("read in project: %q %v", out, err)
+	}
+	hashOut, err := mcp.CallTool("muse.read", map[string]any{"path": "hello.txt"})
+	if err != nil || !strings.HasPrefix(hashOut, "[hello.txt#") || !strings.Contains(hashOut, "|hi") {
+		t.Fatalf("hashline read in project: %q %v", hashOut, err)
 	}
 	if _, err := mcp.CallTool("muse.read", map[string]any{"path": "../etc/passwd"}); err == nil ||
 		!strings.Contains(err.Error(), "escapes") {

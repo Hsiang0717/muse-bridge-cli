@@ -1,6 +1,6 @@
 package mcp
 
-// File MCP server: muse.read/edit/write/exec + herdr.hc over HTTP
+// File MCP server: muse.read/edit/write/exec/job + herdr.hc over HTTP
 // JSON-RPC on 127.0.0.1:8765, root-confined, bearer serveToken, audit log.
 // Exposed to Muse through Tailscale Serve HTTPS.
 
@@ -511,7 +511,7 @@ func AuditTarget(args map[string]any) string {
 	if p := strings.TrimSpace(strArg(args, "project")); p != "" {
 		projPrefix = "[" + filepath.Base(p) + "] "
 	}
-	for _, key := range []string{"path", "command", "args"} {
+	for _, key := range []string{"path", "command", "argv", "args"} {
 		v, ok := args[key]
 		if !ok {
 			continue

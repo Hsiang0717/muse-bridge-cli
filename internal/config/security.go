@@ -66,10 +66,7 @@ var (
 		"muse-diff.log":          true,
 		"approval-audit.jsonl":   true,
 		"jobs.json":                  true,
-		"queue.json":                 true,
 		"outbox.json":                true,
-		"closed-jobs.locked.json":    true,
-		"closed-jobs.locked.sha256":  true,
 		"approval-policy.json":       true,
 		"approval-policy.sha256":     true,
 		"approval-grants.json":       true,
@@ -79,8 +76,6 @@ var (
 		"approval-policy.json":      true,
 		"approval-policy.sha256":    true,
 		"approval-grants.json":      true,
-		"closed-jobs.locked.json":   true,
-		"closed-jobs.locked.sha256": true,
 	}
 
 	autoExecConfigExactNames = map[string]bool{

@@ -57,12 +57,7 @@ func hasHerdrAttach(argv []string) bool {
 }
 
 func isAutoExecTool(tool string) bool {
-	switch tool {
-	case "muse.job_start", "muse.job_run", "muse.exec":
-		return true
-	default:
-		return false
-	}
+	return tool == "muse.exec"
 }
 
 func deepCopyArgs(args map[string]any) map[string]any {
@@ -178,10 +173,6 @@ func isJobReadOnlyAction(action string) bool {
 	}
 }
 
-func draftAction(args map[string]any) string {
-	return strings.ToLower(strings.TrimSpace(strArg(args, "action")))
-}
-
 func parseDurOr(raw string, fallback time.Duration) time.Duration {
 	if d, err := time.ParseDuration(strings.TrimSpace(raw)); err == nil && d > 0 {
 		return d
@@ -193,18 +184,14 @@ func toolCategory(tool string) string {
 	switch tool {
 	case "muse.read":
 		return "read"
-	case "muse.job_templates":
-		return "job_read"
-	case "muse.job", "muse.job_draft":
+	case "muse.job":
 		return "job"
 	case "muse.write", "muse.edit":
 		return "write"
-	case "muse.exec", "muse.job_start", "muse.job_run":
+	case "muse.exec":
 		return "exec"
 	case "herdr.hc":
 		return "herdr"
-	case "muse.batch":
-		return "batch"
 	default:
 		return "unknown"
 	}
@@ -280,12 +267,11 @@ func canonicalOpPayload(tool, canonicalRoot string, args map[string]any) map[str
 		p["mode"] = strArg(args, "mode")
 	case "muse.edit":
 		p["path"] = canonPath(strArg(args, "path"))
-		p["old_text"] = strArg(args, "old_text")
-		p["new_text"] = strArg(args, "new_text")
-		p["if_match"] = strArg(args, "if_match")
-		p["replace_all"] = boolArg(args, "replace_all", false)
-		p["require_unique"] = boolArg(args, "require_unique", false)
-	case "muse.exec", "muse.job_start":
+		p["snapshot"] = strings.TrimSpace(strArg(args, "snapshot"))
+		if edits, ok := args["edits"]; ok {
+			p["edits"] = edits
+		}
+	case "muse.exec":
 		p["command"] = strArg(args, "command")
 		if argv, ok := strSliceArg(args, "argv"); ok {
 			p["argv"] = argv
@@ -297,6 +283,7 @@ func canonicalOpPayload(tool, canonicalRoot string, args map[string]any) map[str
 		p["scope"] = strings.TrimSpace(strArg(args, "scope"))
 		p["risk"] = strings.TrimSpace(strArg(args, "risk"))
 		p["expected"] = strings.TrimSpace(strArg(args, "expected"))
+		p["background"] = boolArg(args, "background", false)
 		p["timeout_seconds"] = args["timeout_seconds"]
 		p["detach_after_seconds"] = args["detach_after_seconds"]
 		p["idle_timeout_seconds"] = args["idle_timeout_seconds"]
@@ -319,69 +306,11 @@ func canonicalOpPayload(tool, canonicalRoot string, args map[string]any) map[str
 			p["job_id"] = strings.TrimSpace(strArg(args, "job_id"))
 			p["status"] = strings.TrimSpace(strArg(args, "status"))
 		}
-	case "muse.job_templates":
-		p["status"] = strings.TrimSpace(strArg(args, "status"))
-	case "muse.job_draft":
-		act := draftAction(args)
-		p["action"] = act
-		if act == "set" {
-			p["version"] = args["version"]
-			p["jobs"] = args["jobs"]
-			p["doc"] = args["doc"]
-			p["max_concurrent_jobs"] = args["max_concurrent_jobs"]
-			p["default_timeout"] = args["default_timeout"]
-			p["max_timeout"] = args["max_timeout"]
-			p["retain_duration"] = args["retain_duration"]
-			p["max_retained"] = args["max_retained"]
-		}
-	case "muse.job_run":
-		p["name"] = strings.TrimSpace(strArg(args, "name"))
-		if rawParams, ok := args["params"].(map[string]any); ok {
-			p["params"] = rawParams
-		}
-		p["reason"] = strings.TrimSpace(strArg(args, "reason"))
-		p["scope"] = strings.TrimSpace(strArg(args, "scope"))
-		p["risk"] = strings.TrimSpace(strArg(args, "risk"))
-		p["expected"] = strings.TrimSpace(strArg(args, "expected"))
-		p["notify"] = boolArg(args, "notify", true)
-		p["notify_session"] = strings.TrimSpace(strArg(args, "notify_session"))
 	case "herdr.hc":
 		if argv, ok := strSliceArg(args, "args"); ok {
 			p["args"] = argv
 		}
 		p["stdin"] = strArg(args, "stdin")
-	case "muse.batch":
-		parallel := boolArg(args, "parallel", false)
-		stopOnError := !parallel
-		if v, ok := args["stop_on_error"].(bool); ok {
-			stopOnError = v
-		}
-		p["parallel"] = parallel
-		p["stop_on_error"] = stopOnError
-		if rawOps, ok := args["ops"].([]any); ok {
-			items := make([]any, 0, len(rawOps))
-			for _, raw := range rawOps {
-				om, ok := raw.(map[string]any)
-				if !ok {
-					continue
-				}
-				tn := strArg(om, "tool")
-				subArgs := map[string]any{}
-				if ra, ok := om["args"].(map[string]any); ok {
-					for k, v := range ra {
-						subArgs[k] = v
-					}
-				}
-				subRoot := canonicalRoot
-				if sp := strArg(subArgs, "project"); sp != "" {
-					if r, err := cfg.ResolveProjectRoot(sp); err == nil {
-						subRoot = r
-					}
-				}
-				items = append(items, canonicalOpPayload(tn, subRoot, subArgs))
-			}
-			p["ops"] = items
-		}
 	}
 	return p
 }

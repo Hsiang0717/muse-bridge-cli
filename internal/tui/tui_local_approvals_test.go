@@ -128,7 +128,7 @@ func TestLocalApprovalMultiPendingSwitcher(t *testing.T) {
 	}
 	items := []mcp.PendingApproval{
 		makeItem("apr-1", "muse.exec", "cmd-one"),
-		makeItem("apr-2", "muse.job_start", "cmd-two"),
+		makeItem("apr-2", "muse.exec", "cmd-two"),
 		makeItem("apr-3", "muse.write", "file-three.go"),
 	}
 	m.handleLocalApprovalsMsg(localApprovalsMsg{state: mcp.AdminApprovalsState{
