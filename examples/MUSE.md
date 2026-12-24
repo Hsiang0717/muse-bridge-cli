@@ -18,7 +18,7 @@
 
 - **檔案操作**：優先用 `muse.read` / `muse.edit` / `muse.write`。`muse.read` 預設回傳 hashline（`[path#SNAPSHOT]` + `LINE:HASH|content`）；要原文可帶 `raw: true`，要中繼資料與乾淨 `content` 可帶 `format: "json"`。`muse.edit` 使用 hashline `edits` + 選填 `snapshot` 防撞（無 `old_text`/`new_text`）。
 - **指令執行**：優先用 `muse.exec`（支援 `argv`、`shell: "pwsh"`、`stdin`、`cwd`、`format: "json"`），避免多層引號轉譯。**每次呼叫 `muse.exec` 一律必填四欄聲明**：`reason`（目的）、`scope`（影響範圍）、`risk`（風險與回復方式）、`expected`（預期結果）。
-- **本機授權確認（Approval Gate）**：敏感操作會回傳 `approval_required` 與 `approval_id`；`muse.exec`（含 `background: true`，預設強制 `ask` 且禁止 grant）核准後自動執行（切勿重呼）；re-call 工具等待使用者於本機 TUI（`F3`）核准後，再以相同參數加上 `approval_id` 重呼叫。不可試圖修改 `approval-policy.json` / token / 稽核檔。
+- **本機授權確認（Approval Gate）**：敏感操作會回傳 `approval_required` 與 `approval_id`；`muse.exec` 核准後自動執行（切勿重呼）；`background: true` 依 `categories.exec.background` 政策決定（預設 `by_risk`，可於 `/approvals` 改為 `ask` 或 `deny`）；re-call 工具等待使用者於本機 TUI（`F3`）核准後，再以相同參數加上 `approval_id` 重呼叫。不可試圖修改 `approval-policy.json` / token / 稽核檔。
 - **長任務交給本機監控**：
   - 每次 `muse.exec` 皆會在本機 Job Harness 建立 job 紀錄與持久化 log：`background: false`（預設）最多等待 `detach_after_seconds`（20 秒）後回傳輸出與 `job_id` 且不重複通知；`background: true` 立即回傳 `job_id`；超過等待視窗會自動轉交背景（`[AUTO-DETACHED]`）並啟用通知，結束、失敗、超時或卡住時本機會主動推送 `[MUSE-JOB-EVENT]` 喚醒。
   - **不要反覆輪詢 `muse.job`（`action: "status"`）**；收到事件後再視需要用 `muse.job`（`action: "read"`）補看 log 或 `action: "kill"` 中止。
